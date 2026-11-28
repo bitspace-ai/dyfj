@@ -81,7 +81,7 @@ test("nullable schemas refuse malformed enums rather than dropping them", () => 
 });
 
 test("nullable scalar annotations do not withhold the tool", () => {
-  assert.doesNotThrow(() => sanitizeMcpInputSchema({
+  const schema = sanitizeMcpInputSchema({
     type: "object",
     properties: {
       filter: {
@@ -90,5 +90,9 @@ test("nullable scalar annotations do not withhold the tool", () => {
         writeOnly: false, $comment: "An annotation",
       },
     },
-  }));
+  });
+  assert.deepEqual(schema.properties?.filter, { type: "string", nullable: true });
+  assert.deepEqual(standardInputSchema(schema).properties?.filter, {
+    type: ["string", "null"],
+  });
 });

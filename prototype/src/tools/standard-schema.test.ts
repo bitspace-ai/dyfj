@@ -1,8 +1,7 @@
 // The runtime's input-schema shape published as standard JSON Schema, and the
-// standards validator in the installed MCP SDK that rejects the runtime's own
-// `nullable` keyword (BIT-998). Every output boundary goes through
-// `standardInputSchema`, because a consumer that validates the schema it is
-// handed must see the standard null union, never the internal flag.
+// installed MCP SDK validator ignores the runtime's `nullable` keyword
+// (BIT-998). The provider projection, MCP call definition and bridge listing
+// use `standardInputSchema` to express null admission in standard JSON Schema.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -29,6 +28,36 @@ const UPSTREAM = {
 };
 
 describe("standardInputSchema", () => {
+  it("omits empty anyOf on nullable properties to match runtime validation", () => {
+    for (const type of [undefined, "string"] as const) {
+      for (const values of [undefined, ["all", null], ["all"]]) {
+        const schema: JsonSchemaObject = {
+          type: "object",
+          properties: {
+            value: {
+              ...(type === undefined ? {} : { type }),
+              nullable: true,
+              anyOf: [],
+              ...(values === undefined ? {} : { enum: values }),
+            },
+          },
+        };
+        const original = JSON.stringify(schema);
+        const published = standardInputSchema(schema);
+        for (const value of [null, "all", "other", 1, false, {}, []]) {
+          assert.equal(
+            valid(published, { value }),
+            validateCommandArguments(schema, { value }) === null,
+            JSON.stringify({ type, values, value }),
+          );
+        }
+        assert.equal(Object.hasOwn(published.properties!.value!, "anyOf"), false);
+        assert.equal(JSON.stringify(published).includes('"nullable"'), false);
+        assert.equal(JSON.stringify(schema), original);
+      }
+    }
+  });
+
   it("publishes null alongside nullable anyOf while preserving enum restrictions", () => {
     for (const type of [undefined, "string"] as const) {
       for (const values of [undefined, ["all", null], ["all"]]) {
@@ -151,7 +180,7 @@ describe("standardInputSchema", () => {
     });
   });
 
-  it("leaves a schema without the keyword byte-identical", () => {
+  it("returns a schema without the keyword by reference", () => {
     const plain: JsonSchemaObject = {
       type: "object",
       required: ["id"],
@@ -162,11 +191,12 @@ describe("standardInputSchema", () => {
       JSON.parse(JSON.stringify(standardInputSchema(plain))),
       plain,
     );
+    assert.strictEqual(standardInputSchema(plain), plain);
   });
 });
 
 describe("the standards validator at the boundary", () => {
-  it("rejects the internal keyword and admits the published union", () => {
+  it("ignores the internal keyword and admits null through the published union", () => {
     const internal = sanitizeMcpInputSchema(UPSTREAM);
     // The reason the conversion exists: `nullable` is not JSON Schema, so an
     // engine reads the property as string-only.
@@ -181,9 +211,8 @@ describe("the standards validator at the boundary", () => {
     assert.equal(valid(UPSTREAM, { assignee: null }), true);
   });
 
-  // The MCP call boundary: `callMcpTool` hands the SDK a `toolDefinition`,
-  // and the SDK compiles it with the same standards validator. Built through
-  // the exported seam so the assertion is on what the call actually sends.
+  // This checks the definition builder with the SDK validator. The adapter's
+  // integration test exercises discovery and the actual SDK call path.
   it("the MCP call's toolDefinition carries the standard form", () => {
     const internal = sanitizeMcpInputSchema(UPSTREAM);
     const definition = callToolDefinition("list_issues", internal);

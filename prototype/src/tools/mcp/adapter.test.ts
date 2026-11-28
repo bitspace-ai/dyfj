@@ -874,8 +874,7 @@ describe("MCP HTTP containment", () => {
       decision: "allow",
       isError: false,
     });
-    // The null filter reaches the server as the null the model sent, not as
-    // a stringified placeholder.
+    // The injected call receives the model's null without stringification.
     assert.deepStrictEqual(sent, {
       query: "BIT-998",
       state: "Backlog",

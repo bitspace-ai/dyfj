@@ -29,8 +29,10 @@ README are tracked separately in its Revision history section.
   The provider projection, MCP call's `toolDefinition` and Workbench bridge
   listing convert nullable scalar types to JSON Schema null unions, because
   the installed MCP SDK validator ignores the internal flag. Conversion
-  also strips `nullable: false`. Command-authored nullable `anyOf` schemas
+  also strips `nullable: false`. Command-authored nullable schemas with non-empty `anyOf`
   publish a null alternative while retaining sibling enum restrictions.
+  On nullable properties, an empty `anyOf` is omitted to match runtime
+  validation, with declared type and enum constraints retained.
   The tool conformance kit accepts nullable enum null entries, and the
   published property type omits the internal flag.
 

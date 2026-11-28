@@ -14,11 +14,13 @@
  * `toolDefinition` schema (`tools/mcp/adapter.ts`) and the Workbench bridge's
  * `tools/list` (`workbench-tool-bridge.ts`) convert through `standardInputSchema`.
  * The conversion publishes the scalar union as `{"type":["string","null"]}`;
- * an `anyOf` with the flag gains a null alternative, subject to a sibling enum.
+ * a non-empty `anyOf` with the flag gains a null alternative, subject to a
+ * sibling enum. An empty `anyOf` is omitted on nullable properties, as the
+ * runtime ignores it.
  *
  * The two shapes are named apart (`JsonSchemaProperty` and
  * `StandardJsonSchemaProperty` in `definition.ts`), so the published one says
- * what it carries: one type, or that type and `"null"`.
+ * what it carries: a type, a scalar-plus-null union, or an `anyOf` alternative.
  */
 
 import type {
@@ -60,9 +62,9 @@ function own<T extends object>(target: T, key: string, value: unknown): void {
 
 /**
  * `property` with its nullable flag converted to a type union or a null
- * alternative around `anyOf`. Nested shapes are converted recursively. The nested
- * containers are rebuilt rather than mutated, so nothing here writes to the
- * command's own schema.
+ * alternative around non-empty `anyOf`. Properties, items and anyOf branches
+ * are rebuilt recursively; leaf arrays may be shared. This function does not
+ * write to the command's schema.
  */
 function standardProperty(
   property: JsonSchemaProperty,
@@ -89,6 +91,13 @@ function standardProperty(
         own(output, key, standardProperty(value as JsonSchemaProperty));
         break;
       case "anyOf":
+        // The runtime ignores empty anyOf; JSON Schema validators reject it.
+        if (
+          property.nullable === true &&
+          (value as JsonSchemaProperty[]).length === 0
+        ) {
+          break;
+        }
         own(
           output,
           key,

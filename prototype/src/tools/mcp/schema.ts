@@ -3,15 +3,16 @@
  *
  * A discovered input schema is untrusted data, so it is re-built against fixed
  * limits before the model ever sees it: bounded size, nesting, property count
- * and enum values; only the JSON Schema vocabulary the runtime can honour; and
- * argument names that cannot collide with a prototype. A schema that breaks a
+ * and enum values; a reduced JSON Schema vocabulary; and bounded identifier
+ * argument names stored in null-prototype maps. A schema that breaks a
  * rule is refused with a reason naming the rule, and discovery reports that
  * reason at boot (`adapter.ts`).
  *
  * One upstream form is *normalized* rather than refused: a `type` array naming
  * one scalar type and `"null"` becomes that scalar type plus the runtime's own
- * `nullable` flag, so the runtime holds one type per property. Every output
- * boundary converts the flag back to the standard union
+ * `nullable` flag, so the runtime holds one type per property. The provider
+ * projection, MCP call definition and bridge listing convert the flag back
+ * to the standard union
  * (`tools/standard-schema.ts`); `validate.ts` admits `null` for a flagged
  * property.
  */

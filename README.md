@@ -1102,9 +1102,11 @@ For this nullable scalar form, discovery preserves `enum` and finite numeric
 and composition constraints. Annotations are omitted from the runtime shape;
 this does not change the existing handling of non-nullable schemas. Output
 conversion removes the internal `nullable` keyword for either boolean value.
-For command-authored nullable `anyOf` properties, publication wraps the
+For command-authored nullable properties with a non-empty `anyOf`, publication wraps the
 non-null constraints with a null alternative and keeps any sibling enum
 applicable to both alternatives.
+On nullable properties, conversion omits an empty `anyOf`, which the runtime
+ignores, and retains any declared type and enum constraints.
 
 `minimum_clearance = "loopback"` withholds the tools from remote-clearance
 turns. `minimum_clearance = "remote"` declares eligibility for both remote and
@@ -4099,3 +4101,4 @@ Document revisions only. Code and behavior changes are tracked in
   Clarify preserved numeric bounds, rejected nullable constraint keywords,
   omitted annotations, and removal of the internal flag for either boolean.
   State the changed null-array/anyOf rejection and nullable anyOf publication.
+  Clarify publication of empty anyOf on nullable command-authored properties.
