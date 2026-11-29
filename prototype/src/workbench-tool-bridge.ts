@@ -153,9 +153,8 @@ export function bridgedTools(
       description: command.id.startsWith("dispatch/")
         ? `${command.description} ${DISPATCH_COORDINATOR_CONTEXT_LINE}`
         : command.description,
-      // `tools/list` is a protocol boundary: an MCP client validates the
-      // schema it is handed, so the runtime's own `nullable` keyword is
-      // published as the standard `type` union it was normalized from.
+      // Publish null admission in JSON Schema for consumers that do not
+      // interpret the runtime's nullable extension.
       inputSchema: standardInputSchema(command.inputSchema),
     });
   }

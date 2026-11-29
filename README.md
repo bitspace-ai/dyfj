@@ -1078,8 +1078,11 @@ naming one scalar type and `"null"` (`{"type": ["string","null"]}`) and only
 supported sibling keywords. It becomes that scalar type plus a `nullable`
 flag in the runtime's schema shape. The provider tool projection, the MCP
 call's `toolDefinition` and the Workbench bridge's `tools/list` convert the
-flag to a standard `type` union. The installed MCP SDK validator ignores the
-internal flag and otherwise treats a string property as string-only.
+flag to a standard `type` union. The SDK's cf-worker validator used in schema
+comparison tests ignores the internal flag and treats a string property as
+string-only. The installed Node MCP client uses input schemas for header
+declarations and validates output schemas; it does not validate call arguments
+against `toolDefinition.inputSchema`.
 
 Null type arrays over structured types (`object`, `array`) or multiple
 non-null types are rejected. A null type array with a sibling `anyOf` is
@@ -1102,9 +1105,10 @@ For this nullable scalar form, discovery preserves `enum` and finite numeric
 and composition constraints. Annotations are omitted from the runtime shape;
 this does not change the existing handling of non-nullable schemas. Output
 conversion removes the internal `nullable` keyword for either boolean value.
-For command-authored nullable properties with a non-empty `anyOf`, publication wraps the
-non-null constraints with a null alternative and keeps any sibling enum
-applicable to both alternatives.
+For command-authored nullable properties with a non-empty `anyOf`, publication
+wraps the non-null constraints with a null alternative and keeps any sibling
+enum applicable to both alternatives. The property description is retained on
+the wrapper.
 On nullable properties, conversion omits an empty `anyOf`, which the runtime
 ignores, and retains any declared type and enum constraints.
 
@@ -4102,3 +4106,5 @@ Document revisions only. Code and behavior changes are tracked in
   omitted annotations, and removal of the internal flag for either boolean.
   State the changed null-array/anyOf rejection and nullable anyOf publication.
   Clarify publication of empty anyOf on nullable command-authored properties.
+  Distinguish cf-worker schema comparisons from MCP client output validation
+  and document preservation of nullable anyOf property descriptions.

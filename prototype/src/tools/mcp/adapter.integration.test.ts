@@ -221,7 +221,7 @@ test("external MCP discovery and call stay strict, allowlisted, and framed", asy
   );
 });
 
-test("a discovered nullable filter reaches the MCP server through SDK validation", async () => {
+test("a discovered nullable filter reaches the MCP server through the SDK call path", async () => {
   const calls: Array<string | null> = [];
   const http = await startLoopbackMcpServer(() => {
     const server = new McpServer({

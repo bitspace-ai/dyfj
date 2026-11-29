@@ -2,14 +2,14 @@
  * The wire form of a command's input schema.
  *
  * `CommandDefinition.inputSchema` is the runtime's own shape, and it is what
- * the shared validator reads (`validate.ts`). One keyword in it is not JSON
- * Schema: `nullable`, which marks a property that also accepts `null`
+ * the shared validator reads (`validate.ts`). Its `nullable` extension marks
+ * a property that also accepts `null`
  * (`tools/mcp/schema.ts` normalizes an upstream `["string","null"]` union to
- * one scalar type plus that flag, so the runtime never holds a property with
- * two types).
+ * one scalar type plus that flag, so a sanitized discovered property has
+ * one `type`). Other runtime extension keywords are copied unchanged.
  *
- * The installed MCP SDK validator ignores the internal flag and rejects null
- * for `{"type":"string","nullable":true}`. The provider tool projection
+ * The SDK's cf-worker validator used in the comparison tests ignores the flag
+ * and rejects null for `{"type":"string","nullable":true}`. The provider tool projection
  * (`registry.ts`), the call's
  * `toolDefinition` schema (`tools/mcp/adapter.ts`) and the Workbench bridge's
  * `tools/list` (`workbench-tool-bridge.ts`) convert through `standardInputSchema`.
@@ -31,7 +31,7 @@ import type {
   StandardTypeName,
 } from "./definition.ts";
 
-/** A schema in standard JSON Schema, for an output boundary. */
+/** A published schema with nullable converted; other extensions are retained. */
 export type StandardInputSchema = StandardJsonSchemaObject;
 
 /** Whether `property` or anything nested in it carries the internal keyword. */
@@ -116,6 +116,9 @@ function standardProperty(
       anyOf: [output, { type: "null" }],
     };
     if (property.enum !== undefined) widened.enum = property.enum;
+    if (property.description !== undefined) {
+      widened.description = property.description;
+    }
     return widened;
   }
   if (property.nullable === true && property.type !== undefined) {

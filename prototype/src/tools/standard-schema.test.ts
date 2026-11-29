@@ -1,5 +1,5 @@
 // The runtime's input-schema shape published as standard JSON Schema, and the
-// installed MCP SDK validator ignores the runtime's `nullable` keyword
+// SDK's cf-worker validator used here ignores the runtime's `nullable` keyword
 // (BIT-998). The provider projection, MCP call definition and bridge listing
 // use `standardInputSchema` to express null admission in standard JSON Schema.
 
@@ -15,7 +15,7 @@ import { validateCommandArguments } from "./validate.ts";
 
 const validator = new CfWorkerJsonSchemaValidator();
 
-/** Whether the SDK's standards validator admits `value` for `schema`. */
+/** Whether the SDK's cf-worker validator admits `value` for `schema`. */
 function valid(schema: unknown, value: unknown): boolean {
   const validate = validator.getValidator(schema as never);
   return (validate as (input: unknown) => { valid: boolean })(value).valid;
@@ -28,6 +28,29 @@ const UPSTREAM = {
 };
 
 describe("standardInputSchema", () => {
+  it("preserves the property description around nullable anyOf constraints", () => {
+    const schema: JsonSchemaObject = {
+      type: "object",
+      properties: {
+        filter: {
+          nullable: true,
+          description: "Select a filter",
+          anyOf: [{ type: "string" }, { type: "integer" }],
+        },
+      },
+    };
+    const original = JSON.stringify(schema);
+    const published = standardInputSchema(schema);
+    assert.equal(published.properties?.filter?.description, "Select a filter");
+    for (const value of [null, "all", 1, false]) {
+      assert.equal(
+        valid(published, { filter: value }),
+        validateCommandArguments(schema, { filter: value }) === null,
+      );
+    }
+    assert.equal(JSON.stringify(schema), original);
+  });
+
   it("omits empty anyOf on nullable properties to match runtime validation", () => {
     for (const type of [undefined, "string"] as const) {
       for (const values of [undefined, ["all", null], ["all"]]) {
@@ -195,7 +218,7 @@ describe("standardInputSchema", () => {
   });
 });
 
-describe("the standards validator at the boundary", () => {
+describe("the cf-worker validator on published schemas", () => {
   it("ignores the internal keyword and admits null through the published union", () => {
     const internal = sanitizeMcpInputSchema(UPSTREAM);
     // The reason the conversion exists: `nullable` is not JSON Schema, so an
@@ -211,7 +234,7 @@ describe("the standards validator at the boundary", () => {
     assert.equal(valid(UPSTREAM, { assignee: null }), true);
   });
 
-  // This checks the definition builder with the SDK validator. The adapter's
+  // This checks the definition builder with the cf-worker validator. The adapter's
   // integration test exercises discovery and the actual SDK call path.
   it("the MCP call's toolDefinition carries the standard form", () => {
     const internal = sanitizeMcpInputSchema(UPSTREAM);

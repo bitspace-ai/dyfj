@@ -39,7 +39,8 @@ export type JsonSchemaProperty = {
    * sets this flag from an admitted scalar-plus-null type array; command
    * authors may also declare it directly. `standardInputSchema` removes the
    * flag for the provider projection, MCP call definition and bridge listing,
-   * expressing null admission through a type union or an `anyOf` alternative.
+   * Typed properties use a type union; non-empty `anyOf` gains a null alternative.
+   * A property without either admits null without an additional keyword.
    * Non-null values remain subject to the property's declared constraints.
    */
   nullable?: boolean;

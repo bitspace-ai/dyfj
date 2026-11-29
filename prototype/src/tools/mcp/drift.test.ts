@@ -249,7 +249,7 @@ describe("external MCP schema limits", () => {
     );
   });
 
-  it("carries a nullable property's sibling constraints through untouched", () => {
+  it("carries a nullable property's enum through untouched", () => {
     assert.deepStrictEqual(
       plain(sanitizeMcpInputSchema({
         type: "object",

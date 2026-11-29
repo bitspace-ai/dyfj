@@ -195,10 +195,10 @@ export async function discoverMcpTools(
 }
 
 /**
- * The tool definition handed to the MCP client with a call. `toolDefinition`
- * is compiled by the SDK's standards validator, which does not know the
- * runtime's own `nullable` keyword, so the schema is converted here exactly as
- * the provider projection and the bridge's `tools/list` convert theirs.
+ * The tool definition handed to the MCP client with a call, using the same
+ * nullable conversion as the provider projection and bridge listing. The
+ * installed client uses inputSchema for header declarations, not argument
+ * validation; its schema validator checks outputSchema.
  */
 export function callToolDefinition(
   tool: string,

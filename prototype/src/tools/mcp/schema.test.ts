@@ -48,7 +48,7 @@ test("nullable numeric bounds must be finite numbers", () => {
   }
 });
 
-test("null type arrays with anyOf are rejected before legacy collapse", () => {
+test("null type arrays with anyOf are rejected by type or sibling keyword rules", () => {
   for (const type of [
     ["string", "null"], ["object", "null"], ["string", "number", "null"],
   ]) {

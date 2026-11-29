@@ -18,8 +18,8 @@ README are tracked separately in its Revision history section.
   that previously failed discovery on that type array. The internal shape
   uses one scalar type plus `nullable`; validation accepts null subject to
   any declared enum and checks non-null values against the retained
-  constraints. Finite numeric `minimum` and `maximum` bounds and enums are
-  preserved. Other constraint keywords are rejected on nullable scalars
+  constraints. On nullable numeric scalars, finite `minimum` and `maximum`
+  bounds are preserved; nullable scalar enums are also preserved. Other constraint keywords are rejected on nullable scalars
   instead of being dropped; supported annotations are omitted.
   Null type arrays with a sibling `anyOf` are now rejected, including forms
   that previously collapsed to string. Structured null unions and unions
@@ -27,10 +27,11 @@ README are tracked separately in its Revision history section.
   legacy `anyOf` collapse remains, including multi-type arrays with an
   `anyOf` sibling; this behavior does not preserve the branches' constraints.
   The provider projection, MCP call's `toolDefinition` and Workbench bridge
-  listing convert nullable scalar types to JSON Schema null unions, because
-  the installed MCP SDK validator ignores the internal flag. Conversion
-  also strips `nullable: false`. Command-authored nullable schemas with non-empty `anyOf`
-  publish a null alternative while retaining sibling enum restrictions.
+  listing convert nullable scalar types to JSON Schema null unions for
+  consumers that do not interpret the internal flag. Conversion also strips
+  `nullable: false`. Command-authored nullable schemas with non-empty `anyOf`
+  publish a null alternative while retaining sibling enum restrictions and
+  the property description on the wrapper.
   On nullable properties, an empty `anyOf` is omitted to match runtime
   validation, with declared type and enum constraints retained.
   The tool conformance kit accepts nullable enum null entries, and the
