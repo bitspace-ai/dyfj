@@ -221,6 +221,55 @@ test("external MCP discovery and call stay strict, allowlisted, and framed", asy
   );
 });
 
+test("a discovered nullable filter reaches the MCP server through the SDK call path", async () => {
+  const calls: Array<string | null> = [];
+  const http = await startLoopbackMcpServer(() => {
+    const server = new McpServer({
+      name: "nullable-filter-fixture",
+      version: "1.0.0",
+    });
+    server.registerTool(
+      "get_issue",
+      { inputSchema: z.object({ id: z.string().nullable() }) },
+      ({ id }) => {
+        calls.push(id);
+        return { content: [{ type: "text" as const, text: "matched" }] };
+      },
+    );
+    return server;
+  });
+  try {
+    const built = await buildCommandsFor(
+      [fixtureConfig(http.url)],
+      { fixture_mcp: "fixture-secret" },
+    );
+    const command = built.commands[0];
+    assert(command !== undefined, "nullable tool was not discovered");
+    assertEquals(command.inputSchema.properties?.id, {
+      type: "string",
+      nullable: true,
+    });
+    for (const id of [null, "fixture-1"]) {
+      const result = await command.executor(
+        {
+          commandId: command.id,
+          callId: "call-nullable",
+          caller: { principalId: "operator", principalType: "human" },
+          arguments: { id },
+        },
+        { authzBasis: "policy:allow:operator-configured-external-read" },
+      );
+      assert(
+        typeof result === "string" && result.includes("matched"),
+        "nullable call failed",
+      );
+    }
+    assertEquals(calls, [null, "fixture-1"]);
+  } finally {
+    await http.close();
+  }
+});
+
 test("a tool call waits out a server that takes longer than the 5 s discovery bound to answer", async () => {
   // Linear can be slow to answer the first request. Discovery keeps its 5 s
   // bound, but a tool call connects under the 30 s call bound, so a slow
