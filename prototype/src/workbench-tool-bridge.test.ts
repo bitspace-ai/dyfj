@@ -49,9 +49,8 @@ describe("bridged tools", () => {
     assert.match(bridgedToolName("mcp.a.b-c_d"), /^[A-Za-z0-9_-]+$/);
   });
 
-  // The bridge publishes `tools/list`, which an MCP client validates. The
-  // runtime's own `nullable` keyword is not JSON Schema, so it must leave here
-  // as the standard null union it was normalized from.
+  // The bridge listing expresses null admission in JSON Schema for consumers
+  // that do not interpret the runtime's nullable extension.
   it("publishes a nullable command's schema in standard JSON Schema", () => {
     const nullable: CommandDefinition = {
       ...command("mcp.linear.query_issues"),

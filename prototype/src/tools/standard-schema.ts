@@ -6,7 +6,9 @@
  * a property that also accepts `null`
  * (`tools/mcp/schema.ts` normalizes an upstream `["string","null"]` union to
  * one scalar type plus that flag, so a sanitized discovered property has
- * one `type`). Other runtime extension keywords are copied unchanged.
+ * one `type`). Other property extension keywords are copied; a nullable
+ * `anyOf` wrapper places them in its non-null branch, with `enum` and
+ * `description` also retained on the wrapper.
  *
  * The SDK's cf-worker validator used in the comparison tests ignores the flag
  * and rejects null for `{"type":"string","nullable":true}`. The provider tool projection

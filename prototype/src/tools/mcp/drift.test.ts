@@ -230,8 +230,8 @@ describe("external MCP schema limits", () => {
   });
 
   // The observed list_issues schema: an optional filter advertised as a
-  // nullable scalar. Refusing that shape withheld the whole tool, so no
-  // configured query tool could reach the model. The union becomes one scalar
+  // nullable scalar. Refusing that shape withheld tools carrying such filters.
+  // The union becomes one scalar
   // type plus `nullable`; output boundaries restore the standard type union.
   it("normalizes an observed nullable scalar union into one type plus nullable", () => {
     assert.deepStrictEqual(
