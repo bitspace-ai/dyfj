@@ -126,14 +126,15 @@ is actually needed.
   not only per prompt.
 - The decision record is additive to the outcome already recorded: the same
   call's `tool_call` event keeps its `authz_basis`, and the new event repeats it
-  as the final basis, so existing receipt and corpus readers are unaffected.
+  as the final basis, preserving the value consumed by existing readers of
+  `tool_call.authz_basis`.
 - Session grants stay in memory for one session. They are not reconstructible
   from the log, and a dispatched child never inherits them.
 - A model-based classifier can tighten an outcome, add a prompt or label an
   unknown effect. Making a call run without a prompt stays an operator act,
   either by posture and configured effect or by an explicit grant.
-- Session grants cover declared scoping values exactly. Two calls that differ in
-  a scoped value are two decisions, and the second asks.
+- Session grants cover declared scoping values exactly. A later call with a
+  different scoped value is not covered by that grant and falls back to policy.
 - MCP tool annotations that contradict the configured effect produce a boot
   warning rather than a refusal: the configured effect decides, and the warning
   tells the operator the tool's own claim disagrees.
