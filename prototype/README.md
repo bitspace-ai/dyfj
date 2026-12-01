@@ -455,9 +455,9 @@ with a final `completed` or `failed` status, checked identity and input, and
 checked output within the field bounds. Terminal commands can supply output
 through `_meta.terminal_output_delta.data` (string chunks) and an exit through
 `_meta.terminal_exit.exit_code` (integer or `null`), without `rawOutput`.
-This shape was checked against `@agentclientprotocol/codex-acp` **2.12.1** source
-and tested with `FIXTURE_TERMINAL_COMMAND` through the real protocol parser
-and stored events in isolated Dolt. The maintainer verified terminal command
+These keys were inspected in the `@agentclientprotocol/codex-acp` **2.12.1**
+bundle; `FIXTURE_TERMINAL_COMMAND` exercises the real protocol parser and stored
+events in isolated Dolt. The maintainer verified terminal command
 evidence in an acceptance test with real agent turns on the `codex-chatgpt`
 route with adapter 2.5.0.
 The stable result fields are `exitCode` (default `null`) and `output` (default
@@ -480,8 +480,10 @@ retain the existing argument/result redaction, including terminal metadata.
 See the root README's external-agent section for the
 complete evidence bounds and checks.
 
-Cold turns with a session map can now be `durably-resumed` with the pinned
-codex-acp 2.12.1 adapter. Only the latest `agent_response` is eligible: it must
+Cold turns with a session map can be `durably-resumed` when the adapter
+advertises `session/load` (present in the pinned codex-acp 2.12.1 bundle;
+exercised with fixture tests and 2.5.0, not yet re-exercised live on 2.12.1).
+Only the latest `agent_response` is eligible: it must
 have an external session id, nonempty recorded content and a matching `runner_resume_digest`. The digest
 binds the workspace and canonical profile with the Workbench bridge token and
 runtime-generated socket path (`mcp_servers.workbench.args[1]`) removed from
