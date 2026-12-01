@@ -11,6 +11,29 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Decision-gate contract and configuration (`BIT-1010`).** Workbench gains
+  the provider-neutral seam for a non-generative decision model, and the
+  configuration that will select one. `prototype/src/contract/decision.ts`
+  defines the in-process `DecisionGate` interface and payload types:
+  `DecisionRequest`, `DecisionEvaluation`, `DecisionAnswer` and the three
+  `DecisionQuestion` shapes (`predicate`, `choice`, `score`) over the
+  `pre_turn` and `post_tool` hook points. The payload types describe data
+  for the Rust JSON-RPC boundary; the interface and cancellation signal stay
+  in process, and adapters remain responsible for validating payload values.
+  `prototype/src/config/decisions-config.ts` parses a `[decisions]` table
+  (`mode`, `provider`, `model`, `timeout_ms`, `max_state_bytes`, `hooks`),
+  exported from `config/mod.ts` and loaded into `WorkbenchConfig.decisions`.
+  An absent table leaves the setting null; a present table is validated
+  strictly, so an unknown key, a mode outside `off` and `shadow`, an
+  unsupported provider, an empty model, an out-of-range timeout or state
+  ceiling, or an unknown hook name fails the config load. Date/time scalars
+  are rejected in place of the table. The backend's
+  credential is the declared secret pointer `TYPESAFE_API_KEY`, and its host
+  `api.typesafe.ai:443` is a static `provider` entry in the runtime network
+  policy. The host and environment grants apply regardless of table presence
+  or mode. This slice constructs no gate, initiates no decision call, writes
+  no decision event and adds no agent-routing behavior.
+
 - **One decision contract is recorded for Workbench permissions.** README
   Section 1 ("Authority and policy") and
   `docs/adr/0002-one-decision-contract-for-workbench-permissions.md` now state
