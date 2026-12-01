@@ -59,9 +59,8 @@ export function isDecisionHookName(value: unknown): value is DecisionHookName {
 }
 
 /**
- * Whether the gate is configured to run at all, and (in the intended later
- * gate) whether its answers may change routing. Both modes are configuration
- * only in this slice: nothing evaluates them yet.
+ * The disabled and shadow postures. Neither permits agent-routing changes;
+ * both are configuration only in this slice, with no evaluator built yet.
  */
 export type DecisionsMode = "off" | "shadow";
 
@@ -218,7 +217,10 @@ export function parseDecisionsConfig(
   if (table === null) return null;
   const section = table["decisions"];
   if (section === undefined) return null;
-  if (typeof section !== "object" || section === null || Array.isArray(section)) {
+  if (
+    typeof section !== "object" || section === null ||
+    Array.isArray(section) || section instanceof Date
+  ) {
     throw new Error(
       `config: [decisions] must be a table in ${configLabel(where)}`,
     );

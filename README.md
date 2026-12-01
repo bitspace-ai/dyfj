@@ -810,7 +810,8 @@ and environment grants apply regardless of table presence or mode. Every key
 is optional within a present table. An unknown key, a mode
 outside `off` and `shadow`, an unsupported provider, an empty or over-long
 model, a `timeout_ms` or `max_state_bytes` outside its range, or a hook name
-that is not `pre_turn` or `post_tool` fails the config load loudly. `hooks`
+that is not `pre_turn` or `post_tool` fails the config load loudly. A non-table
+value, including a TOML date/time scalar, also fails the load. `hooks`
 accepts at most two input entries, and that bound is applied before duplicates
 collapse: `["post_tool", "post_tool"]` loads and collapses to one hook, while a
 list of three entries fails the load even if two of them repeat. A hook repeated
@@ -822,9 +823,9 @@ makes no call and records no event. A gate backend, the `decision_evaluated`
 event and the engine hooks land in later changes.
 
 The backend's credential is a declared secret pointer, `TYPESAFE_API_KEY`
-(`CONFIG_SCHEMA` in `prototype/src/config/schema.ts`), so it is declared in
-`[secrets.pointers]` like any provider key and resolved at boot; its plaintext
-never enters the config surface. `api.typesafe.ai:443` is a static `provider`
+(`CONFIG_SCHEMA` in `prototype/src/config/schema.ts`). A `[secrets.pointers]`
+entry stores a pointer resolved at boot; startup environment values can also
+supply plaintext. The `[decisions]` table has no credential-value field. `api.typesafe.ai:443` is a static `provider`
 entry in the runtime's shared network policy (`prototype/src/config/runtime-policy.ts`,
 `RUNTIME_NET_GRANT_TABLE`) - the same allowlist that already carries the other
 provider hosts. The grant is additive and policy-wide: it adds one host to the

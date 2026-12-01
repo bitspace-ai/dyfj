@@ -167,6 +167,23 @@ describe("decisions config: a present table", () => {
 });
 
 describe("decisions config: invalid tables fail loud at load", () => {
+  it("rejects TOML date/time scalars in place of a decisions table", async () => {
+    for (const value of [
+      "2026-01-01T00:00:00Z",
+      "2026-01-01T00:00:00",
+      "2026-01-01",
+      "12:34:56",
+    ]) {
+      await assert.rejects(
+        loadDecisionsConfig({
+          env: new MapEnv({ DYFJ_ROOT: "/fixture" }),
+          readTextFile: async () => `decisions = ${value}\n`,
+        }),
+        /config: \[decisions\] must be a table/,
+      );
+    }
+  });
+
   it("refuses a non-table section", () => {
     for (const bad of ["shadow", [], 3]) {
       assert.throws(

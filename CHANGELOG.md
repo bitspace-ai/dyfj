@@ -26,7 +26,8 @@ README are tracked separately in its Revision history section.
   An absent table leaves the setting null; a present table is validated
   strictly, so an unknown key, a mode outside `off` and `shadow`, an
   unsupported provider, an empty model, an out-of-range timeout or state
-  ceiling, or an unknown hook name fails the config load. The backend's
+  ceiling, or an unknown hook name fails the config load. Date/time scalars
+  are rejected in place of the table. The backend's
   credential is the declared secret pointer `TYPESAFE_API_KEY`, and its host
   `api.typesafe.ai:443` is a static `provider` entry in the runtime network
   policy. The host and environment grants apply regardless of table presence

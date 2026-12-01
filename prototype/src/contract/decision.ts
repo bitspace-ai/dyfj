@@ -143,9 +143,9 @@ export interface DecisionGate {
   /** The configured model identifier. */
   readonly model: string;
   /**
-   * Answer every question in `request` in one call. Rejects when the backend
-   * is unreachable, refuses the request, or the signal aborts; a caller
-   * running in shadow mode treats any rejection as "no answer".
+   * Implementations must answer every question in `request` in one call and
+   * reject when the backend is unreachable, refuses the request, times out, or
+   * the signal aborts. Shadow callers must treat a rejection as "no answer".
    */
   evaluate(
     request: DecisionRequest,
