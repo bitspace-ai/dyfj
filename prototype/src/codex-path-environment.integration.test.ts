@@ -15,7 +15,7 @@ async function fixture() {
   const home = join(root, "operator");
   await mkdir(home, { mode: 0o700 });
   for (const [name, content] of [
-    ["node_modules/@agentclientprotocol/codex-acp/package.json", '{"version":"2.5.0"}'],
+    ["node_modules/@agentclientprotocol/codex-acp/package.json", '{"version":"2.12.1"}'],
     ["node_modules/@agentclientprotocol/codex-acp/dist/index.js", ""],
     ["node_modules/@openai/codex/bin/codex.js", ""], ["node", ""],
   ]) {

@@ -1032,6 +1032,18 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **The Codex ChatGPT route runs on `@agentclientprotocol/codex-acp` 2.12.1
+  (`BIT-1021`).** `prototype/package.json` and `CODEX_ACP_VERSION` move from
+  `2.5.0` to `2.12.1`, bringing the bundled `@openai/codex` CLI from `0.165.0`
+  to `0.172.0` (which includes the GPT-6.2 generation in its bundled catalog).
+  The runtime's own `@agentclientprotocol/sdk` pin stays at `2.7.0`, while the
+  adapter carries `2.9.1`. Re-verified against the `2.12.1` bundle: ACP v1 and
+  `session/load` advertisement, `_meta.terminal_output_delta` /
+  `_meta.terminal_exit` metadata keys, `McpToolReporter`'s
+  `{server, tool, arguments}` raw input shape, `CODEX_CONFIG` `mcp_servers`
+  projection, and the saved-approval option IDs withheld by
+  `CODEX_SAVED_APPROVAL_OPTION_IDS`.
+
 - **The configured tool-step limit is a soft limit.** `[agent] max_tool_steps`
   and `DYFJ_MAX_TOOL_STEPS` set the count a turn starts with, not the count it
   must stop at; a productive turn may now run to the ceiling. A configuration

@@ -290,7 +290,7 @@ function optionalToolField(value: unknown): string | undefined {
 export const ACP_MCP_REDACTED = "[redacted]";
 
 /**
- * Whether `value` is the raw input codex-acp 2.5.0 reports for an MCP tool
+ * Whether `value` is the raw input codex-acp 2.12.1 reports for an MCP tool
  * call: `{server, tool, arguments}`. It reports the call's title as
  * `mcp.<server>.<tool>`.
  */
