@@ -15,6 +15,10 @@
 
 import { readCodexEnvironmentConfig } from "./codex-environment.ts";
 import {
+  type DecisionsConfig,
+  parseDecisionsConfig,
+} from "./decisions-config.ts";
+import {
   parseWorkspacesConfig,
   type WorkspacesConfig,
 } from "./workspaces-config.ts";
@@ -147,6 +151,13 @@ export interface WorkbenchConfig {
    */
   openRouterConfig: OpenRouterConfig | null;
   /**
+   * The `[decisions]` section: the provider-neutral decision gate's mode,
+   * backend, model and bounds. Null when the section is absent, which builds
+   * no gate and makes no call. A parsed section with `mode = "off"` is
+   * likewise inert - nothing in this runtime evaluates it yet.
+   */
+  decisions: DecisionsConfig | null;
+  /**
    * The hard token ceiling for proactive transcript compression
    * ([context] compression_trigger_tokens), in estimated tokens. The effective
    * trigger is the smaller of this and the model window's proportional
@@ -203,6 +214,7 @@ export const CONFIG_DEFAULTS: WorkbenchConfig = {
   codexToolTimeoutSeconds: 300,
   codexInteractiveIdleSeconds: DEFAULT_CODEX_INTERACTIVE_IDLE_SECONDS,
   openRouterConfig: null,
+  decisions: null,
   compressionTriggerTokens: null,
   operatorInstructions: null,
   // Replaced by `loadConfig` from the same parsed file; a bare default has no
@@ -523,6 +535,7 @@ export async function loadConfig(
     }
     applyCodexFileConfig(config, table, configLabel(path));
     config.openRouterConfig = parseOpenRouterConfig(table, path);
+    config.decisions = parseDecisionsConfig(table, path);
     config.workspaces = parseWorkspacesConfig(table, path, env);
     const fileCompressionTrigger = readNumber(
       table,

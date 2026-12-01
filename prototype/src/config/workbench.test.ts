@@ -708,3 +708,61 @@ test("operator context config: rejects non-boolean", async () => {
     }
   });
 }
+
+{ // "[decisions]" - the decision-gate configuration reaches WorkbenchConfig
+  test("loadConfig: an absent [decisions] table leaves decisions null", async () => {
+    const cfg = await loadConfig({
+      env: env(HOME),
+      readTextFile: present,
+      parseToml: table({ agent: {} }),
+    });
+    assert.strictEqual(cfg.decisions, null);
+  });
+
+  test("loadConfig: a present [decisions] table reaches WorkbenchConfig with every explicit value", async () => {
+    const cfg = await loadConfig({
+      env: env(HOME),
+      readTextFile: present,
+      parseToml: table({
+        decisions: {
+          mode: "shadow",
+          provider: "typesafe-jev",
+          model: "jev-1.13.0",
+          timeout_ms: 750,
+          max_state_bytes: 8_192,
+          hooks: ["post_tool"],
+        },
+      }),
+    });
+    assert.deepStrictEqual(cfg.decisions, {
+      mode: "shadow",
+      provider: "typesafe-jev",
+      model: "jev-1.13.0",
+      timeoutMs: 750,
+      maxStateBytes: 8_192,
+      hooks: ["post_tool"],
+    });
+  });
+
+  test("loadConfig: a present [decisions] table with no keys still loads, defaulting to off", async () => {
+    const cfg = await loadConfig({
+      env: env(HOME),
+      readTextFile: present,
+      parseToml: table({ decisions: {} }),
+    });
+    assert.ok(cfg.decisions !== null);
+    assert.strictEqual(cfg.decisions.mode, "off");
+    assert.deepStrictEqual([...cfg.decisions.hooks], ["pre_turn", "post_tool"]);
+  });
+
+  test("loadConfig: the active decisions mode is refused at config load", async () => {
+    await assert.rejects(
+      loadConfig({
+        env: env(HOME),
+        readTextFile: present,
+        parseToml: table({ decisions: { mode: "active" } }),
+      }),
+      /config: decisions\.mode must be one of off, shadow/,
+    );
+  });
+}

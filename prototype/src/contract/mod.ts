@@ -5,8 +5,9 @@
  * Responsibility: turn request and result types, the stream-frame union,
  * receipt types, history-omission notices, runtime input/event/auth types, the
  * persisted session-event read shape, `DomainError`, the `Runner` interface,
- * and the trust-boundary policy that decides what crosses the wire
- * (`summarizeError`, `workspaceRootForTransport`).
+ * the provider-neutral decision-gate seam (`DecisionGate` and the typed
+ * question/answer shapes it exchanges), and the trust-boundary policy that
+ * decides what crosses the wire (`summarizeError`, `workspaceRootForTransport`).
  * No I/O. Wire types stay plain data (JSON-serializable, no functions or class
  * instances), so a client in any language can speak them.
  *
@@ -19,6 +20,18 @@ export type {
   AcpPermissionSelection,
   Runner,
 } from "./runner.ts";
+export {
+  DECISION_HOOK_POINTS,
+  type DecisionAnswer,
+  type DecisionEvaluation,
+  type DecisionGate,
+  type DecisionHookPoint,
+  type DecisionQuestion,
+  type DecisionQuestionType,
+  type DecisionRequest,
+  type DecisionUsage,
+  isDecisionHookPoint,
+} from "./decision.ts";
 export { CODEX_WORKSPACE_TRUST_REQUIRED } from "./runner.ts";
 export * from "./runtime.ts";
 export type { WorkbenchSessionEvent } from "./session-event.ts";

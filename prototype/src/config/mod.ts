@@ -83,6 +83,28 @@ export {
   resolveOpenRouterPolicyForModel,
 } from "./openrouter-config.ts";
 export {
+  DEFAULT_DECISIONS_HOOKS,
+  DEFAULT_DECISIONS_MODE,
+  DEFAULT_DECISIONS_PROVIDER,
+  DEFAULT_DECISION_MAX_STATE_BYTES,
+  DEFAULT_DECISION_MODEL,
+  DEFAULT_DECISION_TIMEOUT_MS,
+  DECISION_HOOK_NAMES,
+  type DecisionHookName,
+  type DecisionsConfig,
+  DECISIONS_MODES,
+  DECISIONS_PROVIDERS,
+  type DecisionsMode,
+  type DecisionsProvider,
+  isDecisionHookName,
+  loadDecisionsConfig,
+  MAX_DECISION_MAX_STATE_BYTES,
+  MAX_DECISION_TIMEOUT_MS,
+  MIN_DECISION_MAX_STATE_BYTES,
+  MIN_DECISION_TIMEOUT_MS,
+  parseDecisionsConfig,
+} from "./decisions-config.ts";
+export {
   DEFAULT_SECRET_TIMEOUT_MS,
   loadSecretsConfig,
   parseSecretsConfig,

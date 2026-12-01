@@ -66,6 +66,7 @@ export const RUNTIME_NET_GRANT_TABLE: readonly TaggedGrant<StaticNetRole>[] =
     { entry: "openrouter.ai:443", role: "provider" },
     { entry: "generativelanguage.googleapis.com:443", role: "provider" },
     { entry: "api.x.ai:443", role: "provider" },
+    { entry: "api.typesafe.ai:443", role: "provider" },
   ]);
 
 /** Hosts every runtime may reach, in table order. */
@@ -130,6 +131,7 @@ export const RUNTIME_ENV_GRANTS: readonly string[] = Object.freeze([
   "OPENROUTER_API_KEY",
   "GEMINI_API_KEY",
   "XAI_API_KEY",
+  "TYPESAFE_API_KEY",
   "DOLT_HOST",
   "DOLT_PORT",
   "DOLT_USER",

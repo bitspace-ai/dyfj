@@ -380,6 +380,13 @@ export const CONFIG_SCHEMA: readonly ConfigKeySpec[] = [
     kind: "secret-pointer",
   },
   {
+    key: "typesafeApiKey",
+    envVar: "TYPESAFE_API_KEY",
+    domain: "engine",
+    type: "string",
+    kind: "secret-pointer",
+  },
+  {
     key: "doltPassword",
     envVar: "DOLT_PASSWORD",
     domain: "engine",

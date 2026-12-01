@@ -676,7 +676,7 @@ OPENAI_API_KEY     = "op://<vault>/<item>/credential"
 OPENROUTER_API_KEY = "op://<vault>/<item>/credential"
 GEMINI_API_KEY     = "op://<vault>/<item>/credential"
 XAI_API_KEY        = "op://<vault>/<item>/credential"
-# Also resolvable this way: DYFJ_MEMORY_MCP_TOKEN, DOLT_PASSWORD.
+# Also resolvable this way: TYPESAFE_API_KEY, DYFJ_MEMORY_MCP_TOKEN, DOLT_PASSWORD.
 ```
 
 **`config.toml` is a trust boundary.** `[secrets].command` is trusted executable
@@ -771,6 +771,69 @@ service account is what actually avoids the prompt.)
 ANTHROPIC_API_KEY="op://<vault>/<item>/credential" \
   op run -- dyfj start
 ```
+
+### Decision gate (`[decisions]`)
+
+Workbench has a provider-neutral seam for a **decision gate**: a
+non-generative decision model that answers typed questions about a bounded state
+packet with calibrated numbers, rather than generating text
+(`prototype/src/contract/decision.ts`). A question is a `predicate` (a
+probability that a statement holds), a `choice` (one of named alternatives with
+per-choice probabilities) or a `score` (a position on a rubric, fractional
+positions allowed). An answer never carries free text, and a provider-reported
+`confidence` is meant for observability only - in the later gate that records it,
+it is not a gate. Nothing evaluates a question today.
+
+`prototype/src/config/decisions-config.ts` parses the section:
+
+```toml
+[decisions]
+# "off" (default) | "shadow". Neither mode changes what the runtime does yet.
+mode = "shadow"
+# The only backend the table accepts today.
+provider = "typesafe-jev"
+# Model identifier passed to the backend. Default "jev-latest".
+model = "jev-latest"
+# Per-call timeout in milliseconds, an integer from 250 through 10000.
+timeout_ms = 3000
+# UTF-8 byte ceiling for the state packet, an integer from 1024 through 32768.
+max_state_bytes = 16384
+# Hook points the gate is asked at, from "pre_turn" and "post_tool". At most
+# two entries, counted before duplicates collapse.
+hooks = ["pre_turn", "post_tool"]
+```
+
+An absent `[decisions]` table leaves the setting null: no gate is built, no
+call is made, and the runtime behaves exactly as it did before the table
+existed. Every key is optional within a present table. An unknown key, a mode
+outside `off` and `shadow`, an unsupported provider, an empty or over-long
+model, a `timeout_ms` or `max_state_bytes` outside its range, or a hook name
+that is not `pre_turn` or `post_tool` fails the config load loudly. `hooks`
+accepts at most two input entries, and that bound is applied before duplicates
+collapse: `["post_tool", "post_tool"]` loads and collapses to one hook, while a
+list of three entries fails the load even if two of them repeat. A hook repeated
+within the bound collapses to one, and the returned hooks use the contract's
+fixed order (`pre_turn`, then `post_tool`) whatever order the file lists.
+
+The section is configuration only in this surface: parsing it builds no gate,
+makes no call and records no event. A gate backend, the `decision_evaluated`
+event and the engine hooks land in later changes.
+
+The backend's credential is a declared secret pointer, `TYPESAFE_API_KEY`
+(`CONFIG_SCHEMA` in `prototype/src/config/schema.ts`), so it is declared in
+`[secrets.pointers]` like any provider key and resolved at boot; its plaintext
+never enters the config surface. `api.typesafe.ai:443` is a static `provider`
+entry in the runtime's shared network policy (`prototype/src/config/runtime-policy.ts`,
+`RUNTIME_NET_GRANT_TABLE`) - the same allowlist that already carries the other
+provider hosts. The grant is additive and policy-wide: it adds one host to the
+set the runtime may reach, and it creates no per-provider or per-feature
+endpoint boundary. Nothing in this surface sends anything, because no adapter
+exists yet.
+
+Pinning the gate's egress to that endpoint alone, and transmitting the bounded,
+already redacted state packet to it, are later adapter work. Whether the backend
+retains what it receives is a matter of that service's own data-retention terms,
+which are not configured here either.
 
 ### Egress, spawn and environment limits
 
@@ -4108,3 +4171,10 @@ Document revisions only. Code and behavior changes are tracked in
   Clarify publication of empty anyOf on nullable command-authored properties.
   Distinguish cf-worker schema comparisons from MCP client output validation
   and document preservation of nullable anyOf property descriptions.
+- 2026-11-29 - Document the decision-gate seam: the provider-neutral
+  `DecisionGate` contract, the `[decisions]` configuration section with its
+  defaults and bounds and its null-when-absent behavior, the
+  `TYPESAFE_API_KEY` secret pointer, and `api.typesafe.ai:443` as an additive
+  entry in the shared runtime network policy. State that this surface is
+  configuration and types only: no adapter, endpoint pinning, state
+  transmission, event or engine hook exists yet.

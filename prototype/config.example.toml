@@ -146,6 +146,36 @@ level = "strict"
 # The [anomaly] table (turn_multiple, scope_multiple) was retired by BIT-785;
 # a config file that still has one fails to load.
 
+[decisions]
+# The provider-neutral decision gate (src/contract/decision.ts,
+# src/config/decisions-config.ts): a non-generative decision model that answers
+# typed predicate/choice/score questions about a bounded, already-redacted
+# state packet. Configuration only today: parsing this table builds no gate,
+# makes no call and records no event, and no key here changes routing.
+#
+# Omit the whole table to leave it disabled (null). Every key below is optional
+# within a present table; an unknown key, an out-of-range value, or an unknown
+# hook name fails the config load.
+#
+# "off" | "shadow". Default "off". Shadow is the intended evaluate-and-record-
+# without-routing posture; neither mode does anything yet.
+# mode = "off"
+# The only backend accepted today. Default "typesafe-jev".
+# provider = "typesafe-jev"
+# Model identifier passed to the backend. Default "jev-latest".
+# model = "jev-latest"
+# Per-call timeout in milliseconds, an integer from 250 through 10000.
+# Default 3000.
+# timeout_ms = 3000
+# UTF-8 byte ceiling for the state packet sent to the decision model, an
+# integer from 1024 through 32768. Default 16384 (~4K tokens).
+# max_state_bytes = 16384
+# Hook points the gate is asked at in the later gate, from "pre_turn" and
+# "post_tool". At most two entries, counted before duplicates collapse; the
+# returned list uses contract order.
+# Default both.
+# hooks = ["pre_turn", "post_tool"]
+
 [secrets]
 # Declared secret POINTERS, resolved into the process environment at boot so
 # `dyfj start` alone yields a fully capable runtime (hosted + local). A declared
@@ -193,6 +223,7 @@ level = "strict"
 # OPENROUTER_API_KEY    = "op://<vault>/<item>/credential"
 # GEMINI_API_KEY        = "op://<vault>/<item>/credential"
 # XAI_API_KEY           = "op://<vault>/<item>/credential"
+# TYPESAFE_API_KEY      = "op://<vault>/<item>/credential"
 # DYFJ_MEMORY_MCP_TOKEN = "op://<vault>/<item>/credential"
 # DOLT_PASSWORD         = "op://<vault>/<item>/credential"
 
