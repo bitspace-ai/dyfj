@@ -35,7 +35,7 @@ async function fixture() {
     await writeFile(path, "not projected");
   }
   for (const [name, content] of [
-    ["node_modules/@agentclientprotocol/codex-acp/package.json", '{"version":"2.5.0"}'],
+    ["node_modules/@agentclientprotocol/codex-acp/package.json", '{"version":"2.12.1"}'],
     ["node_modules/@agentclientprotocol/codex-acp/dist/index.js", ""],
     ["node_modules/@openai/codex/bin/codex.js", ""],
     ["node", ""],

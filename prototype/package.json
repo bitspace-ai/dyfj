@@ -19,7 +19,7 @@
     "memory-recall-uat-fixture": "node scripts/memory-recall-uat-fixture.ts"
   },
   "dependencies": {
-    "@agentclientprotocol/codex-acp": "2.5.0",
+    "@agentclientprotocol/codex-acp": "2.12.1",
     "@agentclientprotocol/sdk": "2.7.0",
     "@anthropic-ai/sandbox-runtime": "0.0.83",
     "@modelcontextprotocol/client": "2.4.0",

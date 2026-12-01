@@ -1692,7 +1692,9 @@ that session's own earlier turns into the replacement prompt and labels the turn
 `reconstructed`; a live handle is `warm-reused` and receives no replay; a
 session without prior turns is `new`; and `durably-resumed` is claimed only when
 the runner advertises ACP `session/load` and Workbench can verify the resumed
-external session identity. The pinned codex-acp 2.5.0 adapter supports this:
+external session identity. The pinned codex-acp 2.12.1 bundle advertises
+`session/load` (durable resume was exercised with fixture tests and 2.5.0, not
+yet re-exercised live on 2.12.1):
 Workbench considers only the latest `agent_response` event, requiring an external
 session id, nonempty recorded content and a matching `runner_resume_digest`. This SHA-256 digest binds the
 workspace and canonical execution profile after removing only
@@ -1767,9 +1769,9 @@ within the 8 KiB bound, no
 other capture problem, and values that pass the credential-shape gate.
 For terminal commands, capture also reads `_meta.terminal_output_delta.data`
 (a string, appended in update order) and `_meta.terminal_exit.exit_code`
-(an integer or `null`). This protocol shape was checked against the
-`@agentclientprotocol/codex-acp` **2.5.0** bundle and exercised with the fixture
-agent through the real protocol parser; fixture tests also cover stored events.
+(an integer or `null`). These keys were inspected in the
+`@agentclientprotocol/codex-acp` **2.12.1** bundle; the real protocol parser and
+stored events are exercised with fixture output.
 The maintainer verified terminal command evidence in an acceptance test with
 real agent turns on the `codex-chatgpt` route with adapter 2.5.0.
 When either key is present and valid, the output uses stable fields
@@ -2472,10 +2474,10 @@ resolve and run without a `PATH` set by hand, and that `RUSTUP_HOME` is the
 operator's. `extra_path`, `env_allow`, minimal mode and the receipt lines are
 covered by tests with temporary directories only.
 
-The project configuration pins adapter version `2.5.0` exactly, and the root
+The project configuration pins adapter version `2.12.1` exactly, and the root
 `package-lock.json` records its transitive graph and registry integrity. The runtime reads
 the installed package metadata and rejects metadata that does not declare
-version `2.5.0`.
+version `2.12.1`.
 
 On start and autostart routes, the launcher considers `DYFJ_NODE_PATH` first and
 otherwise asks ambient `PATH` for Node. It projects the optional executable
@@ -4203,3 +4205,7 @@ Document revisions only. Code and behavior changes are tracked in
   entry in the shared runtime network policy. State that this surface is
   configuration and types only: no adapter, endpoint pinning, state
   transmission, event or engine hook exists yet.
+- 2026-12-01 - Update the pinned `@agentclientprotocol/codex-acp` adapter
+  version in the `codex-chatgpt` route documentation from `2.5.0` to `2.12.1`
+  (lockfile resolving `@openai/codex` to `0.172.0`), while preserving the
+  historical `2.5.0` maintainer acceptance records.

@@ -280,9 +280,10 @@ describe("ACP tool evidence capture", () => {
   });
 });
 
-// codex-acp 2.5.0's report of an MCP tool call, as its McpToolReporter
-// renders it: a start with the `mcp.<server>.<tool>` title and the raw input,
-// then an update with the raw input again and the opaque result.
+// Fixture modeled on codex-acp's McpToolReporter output (written against 2.5.0
+// and inspected unchanged in the 2.12.1 bundle): a start with the
+// `mcp.<server>.<tool>` title and the raw input, then an update with the raw
+// input again and the opaque result.
 describe("ACP evidence of an MCP tool call", () => {
   const canary = "Private comment for Dana about the Q3 layoffs";
   const start = {
