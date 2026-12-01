@@ -149,8 +149,8 @@ level = "strict"
 [decisions]
 # The provider-neutral decision gate (src/contract/decision.ts,
 # src/config/decisions-config.ts): a non-generative decision model that answers
-# typed predicate/choice/score questions about a bounded, already-redacted
-# state packet. Configuration only today: parsing this table builds no gate,
+# typed predicate/choice/score questions. Callers must redact and bound the
+# state packet before evaluation. Configuration only today: parsing this table builds no gate,
 # makes no call and records no event, and no key here changes routing.
 #
 # Omit the whole table to leave it disabled (null). Every key below is optional

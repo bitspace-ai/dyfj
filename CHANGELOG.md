@@ -14,11 +14,12 @@ README are tracked separately in its Revision history section.
 - **Decision-gate contract and configuration (`BIT-1010`).** Workbench gains
   the provider-neutral seam for a non-generative decision model, and the
   configuration that will select one. `prototype/src/contract/decision.ts`
-  defines plain JSON-serializable types - `DecisionGate`, `DecisionRequest`,
-  `DecisionEvaluation`, `DecisionAnswer` and the three `DecisionQuestion`
-  shapes (`predicate`, `choice`, `score`) over the `pre_turn` and `post_tool`
-  hook points - so a backend can sit behind the seam without the caller
-  knowing its wire format, and the Rust JSON-RPC boundary sees only data.
+  defines the in-process `DecisionGate` interface and payload types:
+  `DecisionRequest`, `DecisionEvaluation`, `DecisionAnswer` and the three
+  `DecisionQuestion` shapes (`predicate`, `choice`, `score`) over the
+  `pre_turn` and `post_tool` hook points. The payload types describe data
+  for the Rust JSON-RPC boundary; the interface and cancellation signal stay
+  in process, and adapters remain responsible for validating payload values.
   `prototype/src/config/decisions-config.ts` parses a `[decisions]` table
   (`mode`, `provider`, `model`, `timeout_ms`, `max_state_bytes`, `hooks`),
   exported from `config/mod.ts` and loaded into `WorkbenchConfig.decisions`.
@@ -28,8 +29,9 @@ README are tracked separately in its Revision history section.
   ceiling, or an unknown hook name fails the config load. The backend's
   credential is the declared secret pointer `TYPESAFE_API_KEY`, and its host
   `api.typesafe.ai:443` is a static `provider` entry in the runtime network
-  policy. This change adds surface only: no gate is built, no call is made, no
-  event is written, and no routing changes.
+  policy. The host and environment grants apply regardless of table presence
+  or mode. This slice constructs no gate, initiates no decision call, writes
+  no decision event and adds no agent-routing behavior.
 
 - **Configured MCP tools can use supported nullable scalar filters
   (`BIT-998`).** Discovery now admits a `type` array naming one scalar type

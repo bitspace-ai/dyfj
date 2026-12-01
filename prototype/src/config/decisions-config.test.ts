@@ -30,7 +30,7 @@ const notFound = () =>
   Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" }));
 
 describe("decisions config: an absent table", () => {
-  it("returns null, so no decision gate exists and no call is ever made", () => {
+  it("returns null for a missing section or null top-level table", () => {
     assert.strictEqual(parseDecisionsConfig(null, WHERE), null);
     assert.strictEqual(parseDecisionsConfig({}, WHERE), null);
   });

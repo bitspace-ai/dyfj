@@ -1,13 +1,15 @@
 /**
  * The provider-neutral decision-gate contract: a bounded state packet goes to a
- * non-generative decision model, which answers typed questions with calibrated
- * numbers. Plain JSON-serializable data only - no I/O, no class instances - so
- * the seam survives the Rust JSON-RPC boundary (`specs/01-architecture.md` §10)
- * and any provider can sit behind it.
+ * non-generative decision model, intended to answer typed questions with
+ * calibrated numbers. Request and evaluation types describe JSON payloads for
+ * the Rust JSON-RPC boundary (`specs/01-architecture.md` §10). `DecisionGate`
+ * is an in-process behavioral interface, not a wire type. This module performs
+ * no I/O or runtime validation of payload values.
  *
  * The gate answers; it does not act. What a caller does with an answer (route a
- * turn, ask the operator, stop) is the caller's decision. A gate never sees raw
- * tool history: `DecisionRequest.state` arrives already redacted and truncated.
+ * turn, ask the operator, stop) is the caller's decision. Callers must redact
+ * and bound `DecisionRequest.state` before evaluation; these types do not
+ * enforce that precondition.
  *
  * This file is policy-free by design and stays separate from
  * `contract/policy-decision.ts`, which describes the permission decision the
@@ -62,8 +64,9 @@ export type DecisionQuestion =
 export type DecisionQuestionType = DecisionQuestion["type"];
 
 /**
- * The model's answer to one question. Every variant carries a calibrated
- * probability distribution or position; none carries free text.
+ * The model's answer to one question. Intended payloads contain criteria keys
+ * and numbers rather than free-form prose. Adapters must validate criteria
+ * membership and numeric ranges; these types alone do not.
  */
 export type DecisionAnswer =
   | {
@@ -78,8 +81,8 @@ export type DecisionAnswer =
     /** Probability per criteria key, in [0, 1] each. */
     readonly probabilities: Readonly<Record<string, number>>;
     /**
-     * The model's self-reported confidence. Observability only: it carries no
-     * correctness signal, so it must never gate a decision.
+     * The model's self-reported confidence. Observability only: callers must
+     * not use it to gate a decision.
      */
     readonly confidence?: number;
   }
@@ -90,8 +93,8 @@ export type DecisionAnswer =
     /** Probability per rubric level, in [0, 1] each. */
     readonly probabilities?: Readonly<Record<string, number>>;
     /**
-     * The model's self-reported confidence. Observability only: it carries no
-     * correctness signal, so it must never gate a decision.
+     * The model's self-reported confidence. Observability only: callers must
+     * not use it to gate a decision.
      */
     readonly confidence?: number;
   };
@@ -100,9 +103,9 @@ export type DecisionAnswer =
 export interface DecisionRequest {
   readonly hookPoint: DecisionHookPoint;
   /**
-   * The bounded state packet: plain text or canonical JSON, already redacted
-   * and truncated to the configured ceiling. Never raw transcript or tool
-   * arguments.
+   * Caller-prepared plain text or canonical JSON. Callers must redact and
+   * truncate it to the configured ceiling before evaluation; this type does
+   * not enforce either condition. Do not pass raw transcripts or tool arguments.
    */
   readonly state: string;
   /** The questions to answer in one forward pass, keyed by a caller-chosen name. */

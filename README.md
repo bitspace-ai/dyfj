@@ -780,9 +780,10 @@ packet with calibrated numbers, rather than generating text
 (`prototype/src/contract/decision.ts`). A question is a `predicate` (a
 probability that a statement holds), a `choice` (one of named alternatives with
 per-choice probabilities) or a `score` (a position on a rubric, fractional
-positions allowed). An answer never carries free text, and a provider-reported
-`confidence` is meant for observability only - in the later gate that records it,
-it is not a gate. Nothing evaluates a question today.
+positions allowed). Answer payloads are intended to contain criteria keys and
+numbers; the types do not enforce those value constraints. Provider-reported
+`confidence` is for observability only; callers must not use it to gate a
+decision. Nothing evaluates a question today.
 
 `prototype/src/config/decisions-config.ts` parses the section:
 
@@ -803,9 +804,10 @@ max_state_bytes = 16384
 hooks = ["pre_turn", "post_tool"]
 ```
 
-An absent `[decisions]` table leaves the setting null: no gate is built, no
-call is made, and the runtime behaves exactly as it did before the table
-existed. Every key is optional within a present table. An unknown key, a mode
+An absent `[decisions]` table leaves the setting null. This surface initiates
+no decision evaluations or agent-routing changes. The new static provider host
+and environment grants apply regardless of table presence or mode. Every key
+is optional within a present table. An unknown key, a mode
 outside `off` and `shadow`, an unsupported provider, an empty or over-long
 model, a `timeout_ms` or `max_state_bytes` outside its range, or a hook name
 that is not `pre_turn` or `post_tool` fails the config load loudly. `hooks`

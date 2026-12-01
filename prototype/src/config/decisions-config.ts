@@ -10,10 +10,11 @@
  *   max_state_bytes = 16384
  *   hooks = ["pre_turn", "post_tool"]
  *
- * Absent `[decisions]` means null: no gate is built, no question is asked, and
- * the runtime behaves exactly as it did before the table existed. Present, the
- * table is validated strictly at load - a bad value fails boot loudly rather
- * than silently disabling the gate.
+ * Absent `[decisions]` means null. This module constructs and evaluates no
+ * gate. The static provider host and environment grants are declared separately
+ * and apply regardless of table presence or mode. A present table is validated
+ * strictly at load - a bad value fails boot loudly rather than silently
+ * disabling the gate.
  *
  * `mode = "off"` is the explicit disabled form; it parses (so an operator can
  * park the section and keep their other keys) and builds no gate.
@@ -42,7 +43,8 @@ import {
  * both layer 1, and the `arch.imports` lane refuses an import between them
  * (`scripts/arch-layers.json` lists no same-layer edge for this pair), so the
  * names are declared here too; `decisions-config.test.ts` holds this list to
- * `contract/decision.ts`'s `DECISION_HOOK_POINTS`, so the two cannot drift.
+ * `contract/decision.ts`'s `DECISION_HOOK_POINTS`; the test fails if the lists
+ * differ.
  */
 export type DecisionHookName = "pre_turn" | "post_tool";
 
