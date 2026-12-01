@@ -272,6 +272,22 @@ plan (`specs/README.md`, decision D29).
   without an event, and ideas/packets live only in process memory. Closing this
   gap is roadmap durable-state work; the design direction is in
   `specs/02-data-layer.md` §7._
+- **Scoping arguments.** A command may declare up to four identifier-shaped
+  arguments that scope an operator's session grant, such as the issue an MCP
+  write tool acts on. A grant made with them covers later calls in the same
+  session whose declared values match exactly. A scoping argument never makes a
+  call allowed by itself, and a rule that reads an argument may only tighten a
+  decision, never loosen it, except for the read-only `bash` allowlist declared
+  above. `dispatch/send`'s `child` argument is the first such declaration;
+  configured MCP write tools may declare their own.
+- **Decision records.** Every permission decision, whichever path makes it, is
+  written as one `policy_decision` event: what was asked, what decided it,
+  whether the operator was asked and what they answered. A model's judgment may
+  add a prompt; it never removes one.
+  _Runtime status: the decision contract is adopted but not implemented in
+  full. `dispatch/send` already scopes grants by `child`; the four-argument
+  limit, identifier validation, configured MCP scoping declarations and
+  `policy_decision` events are not implemented yet._
 
 ---
 
@@ -4108,3 +4124,9 @@ Document revisions only. Code and behavior changes are tracked in
   Clarify publication of empty anyOf on nullable command-authored properties.
   Distinguish cf-worker schema comparisons from MCP client output validation
   and document preservation of nullable anyOf property descriptions.
+- 2026-11-29 - Section 1 "Authority and policy" gains the decision contract:
+  declared identifier arguments scope an operator's session grant and rules over
+  arguments may only tighten (except the declared read-only `bash` allowlist),
+  and every permission decision is written as one
+  `policy_decision` event. `docs/adr/0002-one-decision-contract-for-workbench-permissions.md`
+  records the contract and its consequences.
