@@ -34,6 +34,18 @@ README are tracked separately in its Revision history section.
   or mode. This slice constructs no gate, initiates no decision call, writes
   no decision event and adds no agent-routing behavior.
 
+- **One decision contract is recorded for Workbench permissions.** README
+  Section 1 ("Authority and policy") and
+  `docs/adr/0002-one-decision-contract-for-workbench-permissions.md` now state
+  the contract every permission decision is meant to follow, across native tool
+  calls, tool calls bridged from Codex, and ACP permission requests: one request
+  and one result shape per decision, every decision written as one
+  `policy_decision` event, session grants scoped by declared identifier
+  arguments, and a model-based classifier that may add a prompt but never
+  remove one. The rulebook for tool calls is wrapped rather than replaced, so
+  every existing `authz_basis` value keeps its meaning. This change records the
+  contract only; the runtime does not implement the full contract yet.
+
 - **Configured MCP tools can use supported nullable scalar filters
   (`BIT-998`).** Discovery now admits a `type` array naming one scalar type
   and `"null"` when its sibling keywords are supported
