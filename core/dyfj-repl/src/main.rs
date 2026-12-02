@@ -20,13 +20,17 @@ mod evidence;
 #[cfg(test)]
 mod fake_runtime;
 mod link;
+mod markdown;
+mod markdown_layout;
 mod parked;
 mod posture;
 mod progress;
 mod receipt;
 mod session;
+mod style;
 mod submission;
 mod terminal;
+mod turn_view;
 
 use anyhow::{Context, Result};
 use client::{Client, Incoming, StreamFrame, Verdict, for_turn, new_turn_id};
@@ -38,6 +42,7 @@ use std::time::{Duration, Instant};
 use terminal::{Ask, ReadOutcome};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
+use turn_view::TurnView;
 
 
 #[tokio::main]
@@ -73,7 +78,13 @@ async fn main() -> Result<()> {
         .await
         .with_context(|| format!("no runtime at {socket}; start it with `dyfj start`"))?;
 
-    println!("dyfj — Ctrl-C cancels a turn, Ctrl-D quits, /help lists commands");
+    println!(
+        "{}",
+        style::dim(
+            "dyfj — Ctrl-C cancels a turn, Ctrl-D quits, /help lists commands",
+            style::color_enabled()
+        )
+    );
     // A resumed session's history was built on the model it last ran on;
     // resuming it on another could overflow that model's window.
     // `--model` names the model outright, so the recorded one is not needed;
@@ -271,6 +282,9 @@ async fn main() -> Result<()> {
         if !parked::clear_to_send_for_agent(&client, &input, session.id.as_deref(), session.model.as_deref()).await {
             continue;
         }
+        if style::color_enabled() {
+            println!();
+        }
         run_turn(
             &client,
             &input,
@@ -354,6 +368,7 @@ async fn run_turn(
                 // that after draining, or a streamed answer prints once from
                 // the receipt and again from the queue.
                 flush_queued_frames(incoming, &turn_id, &mut wrote_any, session, &mut view);
+                view.flush_markdown();
                 view.status.clear();
 
                 match outcome {
@@ -369,11 +384,21 @@ async fn run_turn(
                         // are shown either way.
                         let close = turn_close(&result, wrote_any);
                         if let Some(text) = close.buffered_text {
-                            println!("{text}");
+                            let rendered = markdown::render_document(&text, view.width, view.color);
+                            if !rendered.is_empty() {
+                                println!("{rendered}");
+                                view.status.printed_line();
+                            }
                             wrote_any = true;
                         }
                         if wrote_any {
-                            println!();
+                            if view.status.needs_newline() {
+                                println!();
+                                view.status.printed_line();
+                            }
+                            if view.color {
+                                println!();
+                            }
                         }
                         for warning in close.warnings {
                             eprintln!("{warning}");
@@ -385,7 +410,7 @@ async fn run_turn(
                             eprintln!("{line}");
                         }
                         view.close(session);
-                        eprintln!("{}", receipt::line(&result, session.spend_usd));
+                        eprintln!("{}", style::dim(&receipt::line(&result, session.spend_usd), view.color));
                     }
                     Err(_) if client.is_closed() => return interrupted(wrote_any, &mut view, session),
                     Err(err) => {
@@ -414,6 +439,7 @@ async fn run_turn(
                     }
                     Some(Incoming::Approval { params, respond }) => {
                         // The question owns the terminal until it is answered.
+                        view.flush_markdown();
                         view.status.clear();
                         if view.status.needs_newline() {
                             println!();
@@ -514,6 +540,7 @@ fn adopt_announced_session(frame: &StreamFrame, session: &mut Session) {
 /// the runtime may have acted on part of it, and only the operator can judge
 /// whether to ask again.
 fn interrupted(wrote_any: bool, view: &mut TurnView, session: &mut Session) -> TurnEnd {
+    view.flush_markdown();
     view.status.clear();
     if wrote_any {
         println!();
@@ -541,6 +568,7 @@ fn give_up_or_cancel(
     view: &mut TurnView,
     session: &mut Session,
 ) -> bool {
+    view.flush_markdown();
     view.status.clear();
     if *cancelling {
         eprintln!("\ngiving up on the turn; it may still be running");
@@ -1059,56 +1087,6 @@ mod tests {
     }
 }
 
-/// What one turn shows besides its answer: the live status line, and the
-/// record of its tool calls that closes it.
-struct TurnView {
-    status: progress::StatusLine,
-    ledger: evidence::Ledger,
-}
-
-impl TurnView {
-    fn new(terminal: bool, now: Instant) -> Self {
-        TurnView {
-            status: progress::StatusLine::new(terminal, now),
-            ledger: evidence::Ledger::default(),
-        }
-    }
-
-    /// Print the evidence summary and keep every call for `/evidence`.
-    fn close(&mut self, session: &mut Session) {
-        self.close_with(session, evidence::Ledger::summary);
-    }
-
-    /// `close` for a turn that failed, which has no reply to speak of.
-    fn close_failed(&mut self, session: &mut Session) {
-        self.close_with(session, evidence::Ledger::failed_summary);
-    }
-
-    fn close_with(
-        &mut self,
-        session: &mut Session,
-        summary: fn(&evidence::Ledger, i64) -> Vec<String>,
-    ) {
-        self.status.clear();
-        let elapsed = self.status.elapsed(Instant::now()).as_millis() as i64;
-        for line in summary(&self.ledger, elapsed) {
-            eprintln!("{line}");
-        }
-        session.last_evidence = Some(self.ledger.every_call());
-    }
-
-    /// Start a whole line of progress: erase the status line, and end any
-    /// streamed text the cursor is still on.
-    fn line(&mut self, line: &str) {
-        self.status.clear();
-        if self.status.needs_newline() {
-            println!();
-        }
-        println!("{line}");
-        self.status.printed_line();
-    }
-}
-
 /// Render one stream frame as it arrives.
 fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
     match frame {
@@ -1119,20 +1097,19 @@ fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
             if text.is_empty() {
                 return;
             }
-            view.status.clear();
-            // Sanitised for the same reason approval text is. Model output
-            // reaches the terminal verbatim otherwise, and an escape sequence
-            // in a streamed answer could change terminal state before a later
-            // approval is displayed — sanitising only the approval would be
-            // guarding the door after the wall. Newlines and tabs are kept:
-            // they are the answer's formatting, not terminal control.
-            let shown = approval::visible_text(&text);
-            print!("{shown}");
-            let _ = std::io::stdout().flush();
-            view.status.observe_text(&shown, Instant::now());
+            // Sanitised inside `MarkdownStream::push` via `approval::visible_text`
+            // before parsing, so model escapes can never reach the terminal.
             *wrote_any = true;
+            let rendered = view.markdown.push(&text);
+            if !rendered.is_empty() {
+                view.status.clear();
+                print!("{rendered}");
+                let _ = std::io::stdout().flush();
+                view.status.observe_text(&rendered, Instant::now());
+            }
         }
         StreamFrame::Error { message } => {
+            view.flush_markdown();
             view.status.clear();
             eprintln!("\n{}", runtime_error("error", &message));
             view.status.printed_line();
@@ -1152,6 +1129,7 @@ fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
             // never print and the abandoned attempt would remain as the
             // visible answer.
             if event.get("type").and_then(Value::as_str) == Some(activity::SUPERSEDING_RETRY) {
+                view.markdown.reset();
                 view.status.clear();
                 println!();
                 view.status.printed_line();
@@ -1165,6 +1143,7 @@ fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
             if event.get("type").and_then(Value::as_str) == Some("toolStepLimitHandoff")
                 && event.get("source").and_then(Value::as_str) == Some("notice")
             {
+                view.flush_markdown();
                 if *wrote_any && !view.status.needs_newline() {
                     println!();
                 }

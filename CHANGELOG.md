@@ -1032,6 +1032,24 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **The Rust REPL (`dyfj-repl`) visually separates operator input from replies
+  and renders Markdown output (`BIT-1024`).** On interactive terminals when
+  `NO_COLOR` is unset or empty, `core/dyfj-repl/src/style.rs` and
+  `core/dyfj-repl/src/terminal.rs` add a dimmed horizontal divider above the
+  prompt, highlight the `dyfj ❯ ` prompt (bold green) and operator input (bold
+  bright white) through `rustyline`'s `Highlighter` while keeping approval
+  prompts unhighlighted, and dim startup, activity, evidence, and receipt lines.
+  `core/dyfj-repl/src/markdown.rs` adds a block-buffered `pulldown-cmark`
+  (`0.13.6`, `default-features = false`, with `unicode-width` `0.2.2`) renderer
+  that runs `approval::visible_text` before parsing so raw model escapes never
+  reach the terminal, word-wraps prose cleanly at terminal width (capped at 104
+  columns), lays out column-wrapped GFM tables (capped at 140 columns), keeps
+  fenced code blocks verbatim in cyan, and emits OSC-8 clickable hyperlinks for
+  allowlisted `http(s)://`, `mailto:`, and absolute-path targets on color TTYs
+  (with bounded `label (target)` fallback in plain mode and unsafe schemes
+  omitted). Non-TTY and `NO_COLOR` sessions emit no ANSI escapes and retain the
+  plain `dyfj> ` prompt.
+
 - **The Codex ChatGPT model catalog advances Astra and Sol to the GPT-6.2
   generation (`BIT-1022`).** Migration
   `schema/migrations/030_models_codex_gpt62_generation.sql` and
