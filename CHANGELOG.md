@@ -1039,16 +1039,20 @@ README are tracked separately in its Revision history section.
   prompt, highlight the `dyfj ❯ ` prompt (bold green) and operator input (bold
   bright white) through `rustyline`'s `Highlighter` while keeping approval
   prompts unhighlighted, and dim startup, activity, evidence, and receipt lines.
-  `core/dyfj-repl/src/markdown.rs` adds a block-buffered `pulldown-cmark`
-  (`0.13.6`, `default-features = false`, with `unicode-width` `0.2.2`) renderer
-  that runs `approval::visible_text` before parsing so raw model escapes never
-  reach the terminal, word-wraps prose cleanly at terminal width (capped at 104
-  columns), lays out column-wrapped GFM tables (capped at 140 columns), keeps
-  fenced code blocks verbatim in cyan, and emits OSC-8 clickable hyperlinks for
-  allowlisted `http(s)://`, `mailto:`, and absolute-path targets on color TTYs
-  (with bounded `label (target)` fallback in plain mode and unsafe schemes
-  omitted). Non-TTY and `NO_COLOR` sessions emit no ANSI escapes and retain the
-  plain `dyfj> ` prompt.
+  `core/dyfj-repl/src/markdown.rs` and `markdown_layout.rs` add a block-buffered
+  `pulldown-cmark` (`0.13.6`, `default-features = false`, with `unicode-width`
+  `0.2.2`) renderer that runs `approval::visible_text` both before parsing and
+  on parser-decoded payloads (stripping literal and entity-decoded control
+  characters), flushes at blank lines, ATX headings, and closed code fences
+  with a 64 KiB stream buffer cap, wraps prose within terminal width (up to 104
+  columns), lays out column-wrapped GFM tables within terminal width (up to 140
+  columns, with a wrapped key-value fallback when columns exceed terminal
+  width), keeps fenced code blocks verbatim in cyan, and emits OSC-8 clickable
+  hyperlinks for allowlisted `http(s)://`, `mailto:`, and single-slash POSIX
+  path targets on color TTYs (falling back to bounded `label (target)` text for
+  non-OSC-8 targets while omitting `javascript:`, `data:`, and `vbscript:`).
+  Non-TTY and `NO_COLOR` sessions omit the added SGR/OSC-8 styling and retain
+  the plain `dyfj> ` prompt.
 
 - **The Codex ChatGPT model catalog advances Astra and Sol to the GPT-6.2
   generation (`BIT-1022`).** Migration

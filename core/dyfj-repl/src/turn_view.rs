@@ -15,6 +15,7 @@ pub(crate) struct TurnView {
     pub(crate) color: bool,
     pub(crate) width: usize,
     pub(crate) markdown: markdown::MarkdownStream,
+    pub(crate) rendered_any: bool,
 }
 
 impl TurnView {
@@ -27,6 +28,7 @@ impl TurnView {
             color,
             width,
             markdown: markdown::MarkdownStream::new(width, color),
+            rendered_any: false,
         }
     }
 
@@ -39,6 +41,7 @@ impl TurnView {
             print!("{rendered}");
             let _ = std::io::stdout().flush();
             self.status.observe_text(&rendered, Instant::now());
+            self.rendered_any = true;
         }
     }
 

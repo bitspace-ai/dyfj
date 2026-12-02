@@ -2,10 +2,10 @@
 //!
 //! Uses `pulldown-cmark` to parse CommonMark + GFM tables and delegates
 //! span word-wrapping and table column layout to `markdown_layout`. Untrusted
-//! model text is sanitised with `approval::visible_text` before parsing so
-//! model output can never inject raw terminal escape sequences; only this
-//! module and `markdown_layout` emit allowlisted ANSI SGR/OSC-8 sequences,
-//! gated on `color`.
+//! model text is sanitised with `approval::visible_text` both before parsing
+//! and on every parser-decoded payload (so entity-decoded control characters
+//! cannot bypass sanitisation). For reply text, only this module and
+//! `markdown_layout` emit allowlisted ANSI SGR/OSC-8 sequences, gated on `color`.
 
 use crate::markdown_layout::{InlineStyle, Span, TableBuilder, render_table, wrap_spans};
 use crate::style::{CODE, DIM, RESET};
@@ -16,8 +16,11 @@ use unicode_width::UnicodeWidthStr;
 const MAX_PROSE_WIDTH: usize = 104;
 /// Wider ceiling for GFM tables so multi-column comparisons stay readable.
 const MAX_TABLE_WIDTH: usize = 140;
-/// Safety ceiling for flushing a huge uninterrupted stream with no blank lines.
-const STREAM_SAFETY_FLUSH_BYTES: usize = 8_192;
+/// Soft flush threshold for long newline-delimited prose outside fences/tables.
+const STREAM_SOFT_FLUSH_BYTES: usize = 8_192;
+/// Hard ceiling on buffered unrendered stream text (bounds memory even inside
+/// huge open fences, all-pipe tables, or unbroken lines).
+const MAX_STREAM_BUF_BYTES: usize = 65_536;
 /// Maximum accepted link destination length before omitting the URI.
 const MAX_LINK_URI_BYTES: usize = 2_048;
 /// Maximum visible fallback URL length in plain/NO_COLOR mode.
@@ -26,6 +29,7 @@ const MAX_VISIBLE_LINK_CHARS: usize = 256;
 struct ListState {
     next_number: Option<u64>,
     item_pending_marker: bool,
+    last_marker_width: usize,
 }
 
 struct DocRenderer {
@@ -42,14 +46,13 @@ struct DocRenderer {
     code_buf: String,
     table: Option<TableBuilder>,
     link_stack: Vec<(String, String)>,
-    in_heading: bool,
 }
 
 impl DocRenderer {
     fn new(width: usize, color: bool) -> Self {
         Self {
-            prose_width: width.clamp(20, MAX_PROSE_WIDTH),
-            table_width: width.clamp(24, MAX_TABLE_WIDTH),
+            prose_width: width.clamp(1, MAX_PROSE_WIDTH),
+            table_width: width.clamp(1, MAX_TABLE_WIDTH),
             color,
             blocks: Vec::new(),
             style: InlineStyle::default(),
@@ -61,7 +64,6 @@ impl DocRenderer {
             code_buf: String::new(),
             table: None,
             link_stack: Vec::new(),
-            in_heading: false,
         }
     }
 
@@ -99,7 +101,6 @@ impl DocRenderer {
             Tag::Paragraph => {}
             Tag::Heading { level, .. } => {
                 self.flush_inline();
-                self.in_heading = true;
                 self.style.heading = Some(heading_level_num(level));
             }
             Tag::BlockQuote(_) => {
@@ -111,15 +112,19 @@ impl DocRenderer {
                 self.in_code_block = true;
                 self.code_buf.clear();
                 self.code_lang = match kind {
-                    CodeBlockKind::Fenced(lang) => {
-                        lang.split_whitespace().next().unwrap_or("").to_string()
-                    }
+                    CodeBlockKind::Fenced(lang) => crate::approval::visible_text(
+                        lang.split_whitespace().next().unwrap_or(""),
+                    ),
                     CodeBlockKind::Indented => String::new(),
                 };
             }
             Tag::List(start) => {
                 self.flush_inline();
-                self.lists.push(ListState { next_number: start, item_pending_marker: false });
+                self.lists.push(ListState {
+                    next_number: start,
+                    item_pending_marker: false,
+                    last_marker_width: 2,
+                });
             }
             Tag::Item => {
                 self.flush_inline();
@@ -151,13 +156,14 @@ impl DocRenderer {
             Tag::Strong => self.style.bold = true,
             Tag::Strikethrough => self.style.strike = true,
             Tag::Link { dest_url, .. } => {
-                let target = dest_url.into_string();
+                let target = crate::approval::visible_text(&dest_url);
                 self.style.is_link = true;
                 self.style.link = if self.color { osc8_uri(&target) } else { None };
                 self.link_stack.push((target, String::new()));
             }
             Tag::Image { dest_url, .. } => {
-                self.link_stack.push((dest_url.into_string(), String::new()));
+                self.link_stack
+                    .push((crate::approval::visible_text(&dest_url), String::new()));
             }
             _ => {}
         }
@@ -169,7 +175,6 @@ impl DocRenderer {
             TagEnd::Heading(_) => {
                 self.flush_inline();
                 self.style.heading = None;
-                self.in_heading = false;
             }
             TagEnd::BlockQuote(_) => {
                 self.flush_inline();
@@ -256,34 +261,39 @@ impl DocRenderer {
             Event::Start(tag) => self.handle_start(tag),
             Event::End(tag) => self.handle_end(tag),
             Event::Text(text) => {
+                // Re-sanitise parser-decoded text so HTML numeric character
+                // references (e.g. `&#27;` or `&#x1b;`) can never emit raw
+                // control bytes or terminal escape sequences.
+                let safe = crate::approval::visible_text(&text);
                 if self.in_code_block {
-                    self.code_buf.push_str(&text);
+                    self.code_buf.push_str(&safe);
                 } else {
                     if let Some((_, label)) = self.link_stack.last_mut() {
-                        label.push_str(&text);
+                        label.push_str(&safe);
                     }
                     let mut span_style = self.style.clone();
                     if self.table.as_ref().is_some_and(|t| t.in_head) {
                         span_style.bold = true;
                     }
-                    self.push_span(Span { text: text.into_string(), style: span_style });
+                    self.push_span(Span { text: safe, style: span_style });
                 }
             }
             Event::Code(code) => {
+                let safe = crate::approval::visible_text(&code);
                 if let Some((_, label)) = self.link_stack.last_mut() {
-                    label.push_str(&code);
+                    label.push_str(&safe);
                 }
                 let mut span_style = self.style.clone();
                 span_style.code = true;
                 if self.table.as_ref().is_some_and(|t| t.in_head) {
                     span_style.bold = true;
                 }
-                self.push_span(Span { text: code.into_string(), style: span_style });
+                self.push_span(Span { text: safe, style: span_style });
             }
             Event::SoftBreak => {
                 if self.in_code_block {
                     self.code_buf.push('\n');
-                } else if !self.in_heading {
+                } else {
                     self.push_span(Span { text: " ".to_string(), style: self.style.clone() });
                 }
             }
@@ -308,10 +318,11 @@ impl DocRenderer {
                 self.push_span(Span { text: marker.to_string(), style: self.style.clone() });
             }
             Event::Html(html) | Event::InlineHtml(html) => {
+                let safe = crate::approval::visible_text(&html);
                 if self.in_code_block {
-                    self.code_buf.push_str(&html);
+                    self.code_buf.push_str(&safe);
                 } else {
-                    self.push_span(Span { text: html.into_string(), style: self.style.clone() });
+                    self.push_span(Span { text: safe, style: self.style.clone() });
                 }
             }
             _ => {}
@@ -444,6 +455,7 @@ fn block_prefixes(
                 }
             };
             let mw = UnicodeWidthStr::width(raw_marker.as_str());
+            top.last_marker_width = mw;
             if color {
                 let marker_body = raw_marker.trim_end();
                 first.push_str(&format!("{DIM}{marker_body}{RESET} "));
@@ -454,10 +466,11 @@ fn block_prefixes(
             first_w += mw;
             cont_w += mw;
         } else {
-            first.push_str("  ");
-            cont.push_str("  ");
-            first_w += 2;
-            cont_w += 2;
+            let pad = " ".repeat(top.last_marker_width);
+            first.push_str(&pad);
+            cont.push_str(&pad);
+            first_w += top.last_marker_width;
+            cont_w += top.last_marker_width;
         }
     }
 
@@ -471,23 +484,35 @@ fn render_code_block(
     lists: &mut [ListState],
     color: bool,
 ) -> String {
-    let (_, _, base_prefix, _) = block_prefixes(quote_depth, lists, color);
+    let (first_prefix, _, cont_prefix, _) = block_prefixes(quote_depth, lists, color);
     let bar = if color { format!("{DIM}│{RESET} ") } else { "│ ".to_string() };
     let mut lines: Vec<String> = Vec::new();
+    let mut used_first = false;
+    let mut next_prefix = || -> &str {
+        if !used_first {
+            used_first = true;
+            &first_prefix
+        } else {
+            &cont_prefix
+        }
+    };
+
     if !lang.is_empty() {
+        let p = next_prefix();
         let header = format!("── {lang}");
         if color {
-            lines.push(format!("{base_prefix}{DIM}{header}{RESET}"));
+            lines.push(format!("{p}{DIM}{header}{RESET}"));
         } else {
-            lines.push(format!("{base_prefix}{header}"));
+            lines.push(format!("{p}{header}"));
         }
     }
     let trimmed = body.strip_suffix('\n').unwrap_or(body);
     for line in trimmed.split('\n') {
+        let p = next_prefix();
         if color {
-            lines.push(format!("{base_prefix}{bar}{CODE}{line}{RESET}"));
+            lines.push(format!("{p}{bar}{CODE}{line}{RESET}"));
         } else {
-            lines.push(format!("{base_prefix}{bar}{line}"));
+            lines.push(format!("{p}{bar}{line}"));
         }
     }
     lines.join("\n")
@@ -506,8 +531,9 @@ fn osc8_uri(target: &str) -> Option<String> {
         }
         return None;
     }
-    if target.starts_with('/') {
-        let path = strip_trailing_line_suffix(target);
+    // Single leading slash only: reject `//host/share` network/UNC paths.
+    if target.starts_with('/') && !target.starts_with("//") {
+        let path = strip_trailing_line_col_suffix(target);
         let encoded: String = path
             .split('/')
             .map(percent_encode_segment)
@@ -518,7 +544,7 @@ fn osc8_uri(target: &str) -> Option<String> {
     None
 }
 
-/// Bounded visible fallback for plain/NO_COLOR mode; rejects unsafe URI schemes.
+/// Bounded visible fallback for non-OSC-8 targets; omits three active schemes.
 fn safe_visible_link_fallback(target: &str) -> Option<String> {
     if !is_safe_target_bytes(target) {
         return None;
@@ -545,11 +571,21 @@ fn is_safe_target_bytes(target: &str) -> bool {
         && !target.chars().any(|c| c.is_control() || c == '\u{fffd}')
 }
 
-fn strip_trailing_line_suffix(path: &str) -> &str {
-    match path.rsplit_once(':') {
-        Some((head, tail)) if !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) => head,
-        _ => path,
+/// Strip trailing `:line` or `:line:col` suffixes from a filesystem path.
+fn strip_trailing_line_col_suffix(mut path: &str) -> &str {
+    for _ in 0..2 {
+        match path.rsplit_once(':') {
+            Some((head, tail))
+                if !head.is_empty()
+                    && !tail.is_empty()
+                    && tail.chars().all(|c| c.is_ascii_digit()) =>
+            {
+                path = head;
+            }
+            _ => break,
+        }
     }
+    path
 }
 
 fn percent_encode_segment(seg: &str) -> String {
@@ -567,12 +603,16 @@ fn percent_encode_segment(seg: &str) -> String {
 
 /// Block-buffered streaming Markdown renderer.
 ///
-/// Accumulates sanitised deltas and renders each completed block (paragraph,
-/// heading, GFM table, list, blockquote, or closed fenced code block) as soon
-/// as a safe block boundary arrives. Call `flush` at turn end or before an
-/// interrupting prompt, and `reset` on a superseding retry.
+/// Incrementally scans incoming sanitised lines and flushes at blank lines,
+/// ATX headings, and closing code fences (tracking both top-level and indented
+/// fences), with a 64 KiB hard buffer ceiling so memory stays bounded even on
+/// uninterrupted streams. Call `flush` at turn end or before an interrupting
+/// prompt, and `reset` on a superseding retry.
 pub struct MarkdownStream {
     buf: String,
+    scanned: usize,
+    fence: Option<(char, usize)>,
+    prev_table_row: bool,
     width: usize,
     color: bool,
     emitted_any: bool,
@@ -580,7 +620,15 @@ pub struct MarkdownStream {
 
 impl MarkdownStream {
     pub fn new(width: usize, color: bool) -> Self {
-        Self { buf: String::new(), width, color, emitted_any: false }
+        Self {
+            buf: String::new(),
+            scanned: 0,
+            fence: None,
+            prev_table_row: false,
+            width,
+            color,
+            emitted_any: false,
+        }
     }
 
     pub fn push(&mut self, raw_delta: &str) -> String {
@@ -588,12 +636,40 @@ impl MarkdownStream {
             return String::new();
         }
         self.buf.push_str(&crate::approval::visible_text(raw_delta));
-        let split_at = find_flush_boundary(&self.buf);
-        if split_at == 0 {
-            return String::new();
+        let split_at = self.advance_scan();
+        if split_at > 0 {
+            let chunk: String = self.buf.drain(..split_at).collect();
+            self.scanned = self.scanned.saturating_sub(split_at);
+            return self.render_chunk(&chunk);
         }
-        let chunk: String = self.buf.drain(..split_at).collect();
-        self.render_chunk(&chunk)
+
+        // Soft flush for long newline-delimited prose outside fences/tables.
+        if self.buf.len() > STREAM_SOFT_FLUSH_BYTES && self.fence.is_none() {
+            let mut last_safe = 0usize;
+            let mut pos = 0usize;
+            for raw_line in self.buf.split_inclusive('\n') {
+                let Some(line) = raw_line.strip_suffix('\n') else {
+                    break;
+                };
+                pos += raw_line.len();
+                let trimmed = line.trim();
+                if !trimmed.starts_with('|') && !trimmed.contains(" | ") {
+                    last_safe = pos;
+                }
+            }
+            if last_safe > 0 {
+                let chunk: String = self.buf.drain(..last_safe).collect();
+                self.scanned = self.scanned.saturating_sub(last_safe);
+                return self.render_chunk(&chunk);
+            }
+        }
+
+        // Hard memory cap: flush even inside a giant open fence, wide pipe
+        // block, or unbroken line so buffer growth stays strictly bounded.
+        if self.buf.len() > MAX_STREAM_BUF_BYTES {
+            return self.force_flush_bounded();
+        }
+        String::new()
     }
 
     pub fn flush(&mut self) -> String {
@@ -601,12 +677,79 @@ impl MarkdownStream {
             return String::new();
         }
         let rest = std::mem::take(&mut self.buf);
+        self.scanned = 0;
+        self.fence = None;
+        self.prev_table_row = false;
         self.render_chunk(&rest)
     }
 
     pub fn reset(&mut self) {
         self.buf.clear();
+        self.scanned = 0;
+        self.fence = None;
+        self.prev_table_row = false;
         self.emitted_any = false;
+    }
+
+    /// Incrementally scan only complete lines appended since `self.scanned`.
+    fn advance_scan(&mut self) -> usize {
+        let mut split_at = 0usize;
+        let tail = &self.buf[self.scanned..];
+        let mut advanced = 0usize;
+
+        for raw_line in tail.split_inclusive('\n') {
+            let Some(line) = raw_line.strip_suffix('\n') else {
+                break;
+            };
+            advanced += raw_line.len();
+            let line_end = self.scanned + advanced;
+
+            if let Some((fch, flen)) = self.fence {
+                if is_closing_fence(line, fch, flen) {
+                    self.fence = None;
+                    split_at = line_end;
+                }
+                self.prev_table_row = false;
+                continue;
+            }
+
+            if let Some((fch, flen)) = opening_fence(line) {
+                self.fence = Some((fch, flen));
+                self.prev_table_row = false;
+                continue;
+            }
+
+            let trimmed = line.trim();
+            if trimmed.is_empty() || (is_atx_heading(trimmed) && !self.prev_table_row) {
+                split_at = line_end;
+                self.prev_table_row = false;
+            } else {
+                self.prev_table_row = trimmed.starts_with('|') || trimmed.contains(" | ");
+            }
+        }
+
+        self.scanned += advanced;
+        split_at
+    }
+
+    fn force_flush_bounded(&mut self) -> String {
+        let cut = self.buf.rfind('\n').map(|idx| idx + 1).unwrap_or(self.buf.len());
+        let mut chunk: String = self.buf.drain(..cut).collect();
+        self.scanned = self.scanned.saturating_sub(cut);
+        // If we had to flush mid-fence, close it for rendering and re-open it
+        // in the buffer so the continuation lines stay styled as code.
+        if let Some((fch, flen)) = self.fence {
+            let fence_str: String = std::iter::repeat_n(fch, flen).collect();
+            if !chunk.ends_with('\n') {
+                chunk.push('\n');
+            }
+            chunk.push_str(&fence_str);
+            chunk.push('\n');
+            let reopen = format!("{fence_str}\n");
+            self.buf.insert_str(0, &reopen);
+            self.scanned += reopen.len();
+        }
+        self.render_chunk(&chunk)
     }
 
     fn render_chunk(&mut self, chunk: &str) -> String {
@@ -624,68 +767,36 @@ impl MarkdownStream {
     }
 }
 
-/// Find the latest byte offset in `buf` (ending at a `\n`) that closes one or
-/// more complete Markdown blocks without cutting inside a code fence or table.
-fn find_flush_boundary(buf: &str) -> usize {
-    let mut fence: Option<(char, usize)> = None;
-    let mut split_at = 0usize;
-    let mut offset = 0usize;
-    let mut prev_table_row = false;
-
-    for raw_line in buf.split_inclusive('\n') {
-        let Some(line) = raw_line.strip_suffix('\n') else {
-            break;
-        };
-        offset += raw_line.len();
-
-        if let Some((fch, flen)) = fence {
-            if is_closing_fence(line, fch, flen) {
-                fence = None;
-                split_at = offset;
-            }
-            prev_table_row = false;
+fn strip_container_prefix(mut line: &str) -> &str {
+    loop {
+        line = line.trim_start_matches(' ');
+        if let Some(rest) = line.strip_prefix('>') {
+            line = rest;
             continue;
         }
-
-        if let Some((fch, flen)) = opening_fence(line) {
-            fence = Some((fch, flen));
-            prev_table_row = false;
+        if let Some(rest) = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .or_else(|| line.strip_prefix("+ "))
+        {
+            line = rest;
             continue;
         }
-
-        let trimmed = line.trim();
-        if trimmed.is_empty() || (is_atx_heading(trimmed) && !prev_table_row) {
-            split_at = offset;
-            prev_table_row = false;
-        } else {
-            prev_table_row = trimmed.starts_with('|') || trimmed.contains(" | ");
+        if let Some((num, rest)) = line.split_once(". ")
+            && !num.is_empty()
+            && num.chars().all(|c| c.is_ascii_digit())
+        {
+            line = rest;
+            continue;
         }
+        return line;
     }
-
-    if split_at == 0 && buf.len() > STREAM_SAFETY_FLUSH_BYTES && fence.is_none() {
-        let mut last_safe = 0usize;
-        let mut pos = 0usize;
-        for raw_line in buf.split_inclusive('\n') {
-            let Some(line) = raw_line.strip_suffix('\n') else {
-                break;
-            };
-            pos += raw_line.len();
-            if !line.trim_start().starts_with('|') {
-                last_safe = pos;
-            }
-        }
-        split_at = last_safe;
-    }
-
-    split_at
 }
 
 fn opening_fence(line: &str) -> Option<(char, usize)> {
-    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
-    if leading_spaces > 3 {
-        return None;
-    }
-    let rest = &line[leading_spaces..];
+    // Allow leading spaces and list/blockquote prefixes so fenced code inside
+    // list items or blockquotes is tracked across internal blank lines.
+    let rest = strip_container_prefix(line);
     let first = rest.chars().next()?;
     if first != '`' && first != '~' {
         return None;
@@ -702,11 +813,7 @@ fn opening_fence(line: &str) -> Option<(char, usize)> {
 }
 
 fn is_closing_fence(line: &str, ch: char, open_len: usize) -> bool {
-    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
-    if leading_spaces > 3 {
-        return false;
-    }
-    let rest = &line[leading_spaces..];
+    let rest = strip_container_prefix(line);
     let count = rest.chars().take_while(|&c| c == ch).count();
     count >= open_len && rest[count..].trim().is_empty()
 }

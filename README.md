@@ -3058,14 +3058,15 @@ cargo run -p dyfj-repl
 
 It resolves the socket as the runtime does (`DYFJ_SOCKET`, else
 `$XDG_RUNTIME_DIR/dyfj`, else `~/.dyfj/run`). A multi-line paste arrives as one
-prompt, which the TypeScript REPL cannot do. On an interactive terminal with
-`NO_COLOR` unset or empty, it visually separates operator input from model
-replies (dim divider, bold-green `dyfj ❯ ` prompt and bold input via
-`rustyline`'s `Highlighter`, dimmed activity/evidence/receipt lines) and renders
-sanitized streamed and buffered replies through a block-buffered
-`pulldown-cmark` terminal Markdown renderer with word-wrapping, column-wrapped
-GFM tables, verbatim code blocks, and allowlisted OSC-8 links (plain text with
-`dyfj> ` when non-TTY or `NO_COLOR` is set). It covers turns, approvals,
+prompt, which the TypeScript REPL cannot do. On an interactive terminal with `NO_COLOR` unset or empty, it visually separates
+operator input from model replies (dim divider, bold-green `dyfj ❯ ` prompt and
+bold input via `rustyline`'s `Highlighter`, dimmed activity/evidence/receipt
+lines) and renders sanitised streamed and buffered replies through a
+block-buffered `pulldown-cmark` terminal Markdown renderer with word-wrapping,
+column-wrapped GFM tables (falling back to wrapped key-value rows on narrow
+terminals), verbatim code blocks, and allowlisted OSC-8 links (omitting the
+added SGR/OSC-8 styling and keeping `dyfj> ` when non-TTY or `NO_COLOR` is
+set). It covers turns, approvals,
 Ctrl-C cancellation, a live status line naming what a running turn waits on
 (the model, or a tool call and its subject) with a clock, tool lines that name
 what each call acted on and mark with `!` a call whose result reports a

@@ -313,7 +313,12 @@ pub(crate) fn render_table(table: &TableBuilder, max_width: usize, color: bool) 
     }
 
     let sep_overhead = 3 * ncols.saturating_sub(1);
-    let avail = max_width.saturating_sub(sep_overhead).max(ncols * 3);
+    // If the terminal cannot fit at least 3 columns per cell plus separators,
+    // fall back to a wrapped per-row card layout so lines never overflow.
+    if max_width < sep_overhead.saturating_add(ncols * 3) {
+        return render_table_as_cards(table, ncols, max_width.max(1), color);
+    }
+    let avail = max_width - sep_overhead;
 
     let mut natural = vec![3usize; ncols];
     let measure_row = |row: &[Vec<Span>], natural: &mut [usize]| {
@@ -358,6 +363,60 @@ pub(crate) fn render_table(table: &TableBuilder, max_width: usize, color: bool) 
     }
 
     out.join("\n")
+}
+
+/// Narrow-terminal / many-column fallback: render each row as `Header: value`
+/// lines wrapped to `max_width` so no line overflows the terminal.
+fn render_table_as_cards(
+    table: &TableBuilder,
+    ncols: usize,
+    max_width: usize,
+    color: bool,
+) -> String {
+    let sep_line = {
+        let raw = "─".repeat(max_width.min(40));
+        if color { format!("{DIM}{raw}{RESET}") } else { raw }
+    };
+    let mut blocks: Vec<String> = Vec::new();
+    for row in &table.rows {
+        let mut lines: Vec<String> = Vec::new();
+        for c in 0..ncols {
+            let mut combined: Vec<Span> = Vec::new();
+            if let Some(hcell) = table.header.get(c)
+                && !hcell.is_empty()
+            {
+                for sp in hcell {
+                    let mut hsp = sp.clone();
+                    hsp.style.bold = true;
+                    combined.push(hsp);
+                }
+                combined.push(Span {
+                    text: ": ".to_string(),
+                    style: InlineStyle { bold: true, ..InlineStyle::default() },
+                });
+            }
+            if let Some(cell) = row.get(c) {
+                combined.extend(cell.iter().cloned());
+            }
+            if !combined.is_empty() {
+                lines.extend(wrap_spans(&combined, max_width, "", 0, "  ", 2, color));
+            }
+        }
+        if !lines.is_empty() {
+            blocks.push(lines.join("\n"));
+        }
+    }
+    if blocks.is_empty() && !table.header.is_empty() {
+        let mut header_spans: Vec<Span> = Vec::new();
+        for (i, cell) in table.header.iter().enumerate() {
+            if i > 0 {
+                header_spans.push(Span { text: " · ".to_string(), style: InlineStyle::default() });
+            }
+            header_spans.extend(cell.iter().cloned());
+        }
+        return wrap_spans(&header_spans, max_width, "", 0, "", 0, color).join("\n");
+    }
+    blocks.join(&format!("\n{sep_line}\n"))
 }
 
 fn plain_cell_width(cell: &[Span]) -> usize {

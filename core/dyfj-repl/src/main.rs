@@ -369,6 +369,11 @@ async fn run_turn(
                 // the receipt and again from the queue.
                 flush_queued_frames(incoming, &turn_id, &mut wrote_any, session, &mut view);
                 view.flush_markdown();
+                // If deltas buffered only whitespace or link-reference defs
+                // that rendered nothing, let the receipt fallback still print.
+                if !view.rendered_any {
+                    wrote_any = false;
+                }
                 view.status.clear();
 
                 match outcome {
@@ -386,6 +391,9 @@ async fn run_turn(
                         if let Some(text) = close.buffered_text {
                             let rendered = markdown::render_document(&text, view.width, view.color);
                             if !rendered.is_empty() {
+                                if view.status.needs_newline() {
+                                    println!();
+                                }
                                 println!("{rendered}");
                                 view.status.printed_line();
                             }
@@ -1097,8 +1105,8 @@ fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
             if text.is_empty() {
                 return;
             }
-            // Sanitised inside `MarkdownStream::push` via `approval::visible_text`
-            // before parsing, so model escapes can never reach the terminal.
+            // Sanitised inside `MarkdownStream::push` (and again on decoded
+            // parser output) via `approval::visible_text`.
             *wrote_any = true;
             let rendered = view.markdown.push(&text);
             if !rendered.is_empty() {
@@ -1106,6 +1114,7 @@ fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
                 print!("{rendered}");
                 let _ = std::io::stdout().flush();
                 view.status.observe_text(&rendered, Instant::now());
+                view.rendered_any = true;
             }
         }
         StreamFrame::Error { message } => {
@@ -1130,6 +1139,7 @@ fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
             // visible answer.
             if event.get("type").and_then(Value::as_str) == Some(activity::SUPERSEDING_RETRY) {
                 view.markdown.reset();
+                view.rendered_any = false;
                 view.status.clear();
                 println!();
                 view.status.printed_line();
@@ -1144,9 +1154,11 @@ fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
                 && event.get("source").and_then(Value::as_str) == Some("notice")
             {
                 view.flush_markdown();
-                if *wrote_any && !view.status.needs_newline() {
+                if view.status.needs_newline() {
                     println!();
+                    view.status.printed_line();
                 }
+                view.rendered_any = false;
                 *wrote_any = false;
             }
             // On a terminal the status line names a running call, and the
