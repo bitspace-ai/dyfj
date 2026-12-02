@@ -11,7 +11,8 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
-- Add a versioned CodeQL workflow for pull requests, pushes to `main`, and weekly scans.
+- Add a CodeQL workflow with SHA-pinned actions for pull requests to `main`,
+  pushes to `main`, and a weekly scheduled scan.
 
 - **Decision-gate contract and configuration (`BIT-1010`).** Workbench gains
   the provider-neutral seam for a non-generative decision model, and the

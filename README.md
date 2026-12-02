@@ -2954,7 +2954,8 @@ Source-code strings used as subprocess fixtures are outside the static check.
 
 The CodeQL workflow uses GitHub-hosted runners and the default query suite
 for Actions, JavaScript/TypeScript, Python and Rust. It targets pull requests
-to `main`, pushes to `main`, and Mondays at 18:33 UTC.
+to `main` and pushes to `main`. A weekly scan of the default branch is
+scheduled for Mondays at 18:33 UTC.
 
 ### Dependency updates
 
@@ -3352,8 +3353,6 @@ Reserved space for new questions as they accumulate.
 ---
 
 ## 12. Revision history
-
-- 2026-12-02 - Document the CodeQL workflow triggers and language coverage.
 
 Document revisions only. Code and behavior changes are tracked in
 [CHANGELOG.md](CHANGELOG.md).
@@ -4229,3 +4228,4 @@ Document revisions only. Code and behavior changes are tracked in
   gating, `rustyline` prompt/input highlighting, dimmed footers) and
   block-buffered `pulldown-cmark` Markdown, word-wrap, and GFM table rendering
   in "Build the core" and `core/README.md`.
+- 2026-12-02 - Document the CodeQL workflow triggers and language coverage.
