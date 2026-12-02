@@ -790,3 +790,209 @@ for (const qwenNextPresent of [false, true]) {
       });
   });
 }
+
+// ── Codex ChatGPT GPT-6.2 generation: migration 030 ──────────────────────────
+
+const codexGpt62Migration = "migrations/030_models_codex_gpt62_generation.sql";
+const codexGpt62Rows = [
+  ["codex-chatgpt/gpt-6.2-astra", "GPT-6.2 Astra (Codex)", 2, 272000, 128000],
+  ["codex-chatgpt/gpt-6.2-sol", "GPT-6.2 Sol (Codex)", 2, 500000, 128000],
+] as const;
+const codexGpt62Retained = [
+  "codex-chatgpt/gpt-6.1-terra",
+  "codex-chatgpt/gpt-6-luna",
+] as const;
+const codexGpt62Superseded = [
+  "codex-chatgpt/gpt-6-astra",
+  "codex-chatgpt/gpt-6.1-sol",
+] as const;
+const codexGpt62SlugsSql = codexGpt62Rows.map(([slug]) => `'${slug}'`).join(", ");
+const codexExpectedCapabilities = [
+  "text",
+  "code",
+  "reasoning",
+  "vision",
+  "tools",
+  "thinking",
+  "long-context",
+  "fast-speed",
+];
+
+async function assertCodexGpt62State(
+  repository: string,
+  active: number,
+): Promise<void> {
+  const rows = await queryRows(
+    repository,
+    `SELECT slug, display_name, provider, api, base_url, tier, context_window, max_output_tokens, cost_input, cost_output, cost_cache_read, cost_cache_write, reasoning, capabilities, reasoning_effort_control, active FROM models WHERE slug IN (${codexGpt62SlugsSql}) ORDER BY slug`,
+    undefined,
+  );
+  const actual = rows.map((row) => [
+    row.slug,
+    row.display_name,
+    row.provider,
+    row.api,
+    row.base_url,
+    Number(row.tier),
+    Number(row.context_window),
+    Number(row.max_output_tokens),
+    String(row.cost_input),
+    String(row.cost_output),
+    String(row.cost_cache_read),
+    String(row.cost_cache_write),
+    Number(row.reasoning),
+    typeof row.capabilities === "string"
+      ? JSON.parse(row.capabilities)
+      : row.capabilities,
+    Number(row.reasoning_effort_control),
+    Number(row.active),
+  ]);
+  const expected = codexGpt62Rows.map(([slug, displayName, tier, ctx, out]) => [
+    slug,
+    displayName,
+    "codex-chatgpt",
+    "acp",
+    "acp",
+    tier,
+    ctx,
+    out,
+    "0.000000",
+    "0.000000",
+    "0.000000",
+    "0.000000",
+    1,
+    codexExpectedCapabilities,
+    1,
+    active,
+  ]);
+  assert.deepEqual(actual, expected);
+  for (const slug of codexGpt62Superseded) {
+    await assertSlugAbsent(repository, slug);
+  }
+  const retained = await queryRows(
+    repository,
+    `SELECT slug FROM models WHERE slug IN (${
+      codexGpt62Retained.map((s) => `'${s}'`).join(", ")
+    }) ORDER BY slug`,
+    undefined,
+  );
+  assert.deepEqual(
+    retained.map((r) => r.slug),
+    [...codexGpt62Retained].sort(),
+  );
+}
+
+test("fresh catalog carries Codex GPT-6.2 Astra and Sol, retains Terra and Luna, and omits superseded rows", async () => {
+  const plan = await readSchemaApplyPlan(schemaDir);
+  assertSchemaApplyPlan(plan);
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.current, ...plan.catalog],
+    "fresh Codex GPT-6.2 catalog",
+    undefined,
+    (repository) => assertCodexGpt62State(repository, 1),
+  );
+});
+
+test("migration 030 transfers predecessor deactivation for Astra and Sol, keeps Terra and Luna unchanged, removes superseded Codex rows, and is idempotent", async () => {
+  const plan = await readSchemaApplyPlan(schemaDir);
+  assertSchemaApplyPlan(plan);
+  const migrationIndex = plan.migrations.indexOf(codexGpt62Migration);
+  assert.ok(migrationIndex >= 0, `Missing ${codexGpt62Migration}`);
+  const migrationSql = await readFile(
+    new URL(codexGpt62Migration, schemaDir),
+    "utf8",
+  );
+  const retainedSql = `SELECT slug, display_name, provider, api, base_url, tier,
+    context_window, max_output_tokens, cost_input, cost_output, cost_cache_read,
+    cost_cache_write, reasoning, capabilities, reasoning_effort_control, active
+    FROM models WHERE slug IN (${
+    codexGpt62Retained.map((s) => `'${s}'`).join(", ")
+  }) ORDER BY slug`;
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.history, ...plan.migrations.slice(0, migrationIndex)],
+    "migrated Codex GPT-6.2 Astra deactivation",
+    undefined,
+    async (repository) => {
+      const beforeRetained = await queryRows(repository, retainedSql, undefined);
+      await runChecked("dolt", [
+        "sql",
+        "-q",
+        "UPDATE models SET active = FALSE WHERE slug = 'codex-chatgpt/gpt-6-astra'",
+      ], {
+        cwd: repository,
+        label: "disable superseded Codex Astra row in disposable catalog",
+      });
+      await runChecked("dolt", ["sql"], {
+        cwd: repository,
+        input: migrationSql,
+        label: `apply schema/${codexGpt62Migration}`,
+      });
+      const states = await queryRows(
+        repository,
+        `SELECT slug, active FROM models WHERE slug IN (${codexGpt62SlugsSql}) ORDER BY slug`,
+        undefined,
+      );
+      assert.deepEqual(
+        states.map((r) => [r.slug, Number(r.active)]),
+        [
+          ["codex-chatgpt/gpt-6.2-astra", 0],
+          ["codex-chatgpt/gpt-6.2-sol", 1],
+        ],
+      );
+      const afterRetained = await queryRows(repository, retainedSql, undefined);
+      assert.deepEqual(afterRetained, beforeRetained);
+      for (const slug of codexGpt62Superseded) {
+        await assertSlugAbsent(repository, slug);
+      }
+      await runChecked("dolt", [
+        "sql",
+        "-q",
+        `UPDATE models SET active = FALSE WHERE slug IN (${codexGpt62SlugsSql})`,
+      ], {
+        cwd: repository,
+        label: "disable Codex GPT-6.2 rows in disposable catalog",
+      });
+      await runChecked("dolt", ["sql"], {
+        cwd: repository,
+        input: migrationSql,
+        label: `reapply schema/${codexGpt62Migration}`,
+      });
+      await assertCodexGpt62State(repository, 0);
+    },
+  );
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.history, ...plan.migrations.slice(0, migrationIndex)],
+    "migrated Codex GPT-6.2 Sol deactivation",
+    undefined,
+    async (repository) => {
+      await runChecked("dolt", [
+        "sql",
+        "-q",
+        "UPDATE models SET active = FALSE WHERE slug = 'codex-chatgpt/gpt-6.1-sol'",
+      ], {
+        cwd: repository,
+        label: "disable superseded Codex Sol row in disposable catalog",
+      });
+      await runChecked("dolt", ["sql"], {
+        cwd: repository,
+        input: migrationSql,
+        label: `apply schema/${codexGpt62Migration} for Sol transfer`,
+      });
+      const states = await queryRows(
+        repository,
+        `SELECT slug, active FROM models WHERE slug IN (${codexGpt62SlugsSql}) ORDER BY slug`,
+        undefined,
+      );
+      assert.deepEqual(
+        states.map((r) => [r.slug, Number(r.active)]),
+        [
+          ["codex-chatgpt/gpt-6.2-astra", 1],
+          ["codex-chatgpt/gpt-6.2-sol", 0],
+        ],
+      );
+    },
+  );
+});

@@ -452,7 +452,7 @@ export async function codexChatGptProfile(
     operatorHome, isolatedHome, codexHome, options.operatorContext ?? true,
   );
   const codexConfig: Record<string, unknown> = {
-    model: options.modelName ?? "gpt-6.1-terra",
+    model: options.modelName ?? "gpt-6.2-sol",
     model_reasoning_effort: options.reasoningEffort ?? "medium",
     // The same switches again for each session, which the adapter passes
     // per thread. Both layers are set because which of them Codex honours
@@ -857,7 +857,7 @@ function externalModelSlug(input: ExternalAgentRuntimeInput): string | undefined
   return input.runner.profile === "codex-chatgpt"
     ? input.routingOptions.modelId?.startsWith("codex-chatgpt/")
       ? input.routingOptions.modelId
-      : "codex-chatgpt/gpt-6.1-terra"
+      : "codex-chatgpt/gpt-6.2-sol"
     : undefined;
 }
 
