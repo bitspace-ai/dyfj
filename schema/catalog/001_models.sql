@@ -120,8 +120,8 @@ INSERT INTO models (
         TRUE
     ),
     (
-        'codex-chatgpt/gpt-6-astra',
-        'GPT-6 Astra (Codex)',
+        'codex-chatgpt/gpt-6.2-astra',
+        'GPT-6.2 Astra (Codex)',
         'codex-chatgpt',
         'acp',
         'acp',
@@ -143,8 +143,8 @@ INSERT INTO models (
         TRUE
     ),
     (
-        'codex-chatgpt/gpt-6.1-sol',
-        'GPT-6.1 Sol (Codex)',
+        'codex-chatgpt/gpt-6.2-sol',
+        'GPT-6.2 Sol (Codex)',
         'codex-chatgpt',
         'acp',
         'acp',

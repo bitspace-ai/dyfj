@@ -1032,6 +1032,21 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **The Codex ChatGPT model catalog advances Astra and Sol to the GPT-6.2
+  generation (`BIT-1022`).** Migration
+  `schema/migrations/030_models_codex_gpt62_generation.sql` and
+  `schema/catalog/001_models.sql` add `codex-chatgpt/gpt-6.2-astra` (272,000
+  Codex context window, 128,000 max output) and `codex-chatgpt/gpt-6.2-sol`
+  (500,000 Codex context window, 128,000 max output), transfer any operator
+  deactivation from `codex-chatgpt/gpt-6-astra` and `codex-chatgpt/gpt-6.1-sol`
+  to their replacements, and remove those two superseded slugs.
+  `codex-chatgpt/gpt-6.1-terra` and `codex-chatgpt/gpt-6-luna` remain in the
+  catalog unchanged, and the bare `--runner codex-chatgpt` fallback default
+  moves from `codex-chatgpt/gpt-6.1-terra` to `codex-chatgpt/gpt-6.2-sol`
+  (runtime `CODEX_CONFIG` model, recorded `runner.modelSlug`, and
+  explicit-runner paid-consent preflight). Source verification is recorded in
+  `schema/catalog/VERIFICATION-2026-12-01.md`.
+
 - **The Codex ChatGPT route runs on `@agentclientprotocol/codex-acp` 2.12.1
   (`BIT-1021`).** `prototype/package.json` and `CODEX_ACP_VERSION` move from
   `2.5.0` to `2.12.1`; `package-lock.json` resolves the adapter's `@openai/codex`

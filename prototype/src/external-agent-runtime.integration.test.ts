@@ -1334,7 +1334,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       assert.strictEqual(
         profile.environment.CODEX_CONFIG,
         JSON.stringify({
-          model: "gpt-6.1-terra",
+          model: "gpt-6.2-sol",
           model_reasoning_effort: "medium",
           features: { apps: false, plugins: false },
         }),
@@ -1428,7 +1428,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       assert.deepStrictEqual(
         JSON.parse(bridgedProfile.environment.CODEX_CONFIG!),
         {
-          model: "gpt-6.1-terra",
+          model: "gpt-6.2-sol",
           model_reasoning_effort: "medium",
           features: { apps: false, plugins: false },
           mcp_servers: {
@@ -1524,6 +1524,56 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       await rm(home, { recursive: true });
       await rm(toolchain, { recursive: true });
       await rm(rustupHome, { recursive: true });
+    }
+  });
+
+  it("runExternalAgentWorkbenchRuntime defaults a bare codex-chatgpt turn to codex-chatgpt/gpt-6.2-sol", async () => {
+    const h = createHarness();
+    const home = await tempDir();
+    try {
+      const nodePath = `${home}/node`;
+      await writeFile(
+        nodePath,
+        `#!/bin/sh\nif [ "$1" = "-p" ]; then printf '{"execPath":"${nodePath}","release":"node"}\\n'; exit 0; fi\nprintf '{"type":"stop"}\\n'\n`,
+      );
+      await chmod(nodePath, 0o700);
+      let capturedEnv: Record<string, string> | undefined;
+      const result = await withEnvOverlay(
+        { HOME: home, DYFJ_NODE_PATH: nodePath },
+        () =>
+          runExternalAgentWorkbenchRuntime(h, {
+            mode: "turn",
+            prompt: "test",
+            routingOptions: {},
+            runner: { kind: "acp", profile: "codex-chatgpt" },
+            workspaceRoot: process.cwd(),
+            trustWorkspaceInstructions: true,
+          }, {
+            runAgent: (agentInput) => {
+              capturedEnv = agentInput.profile.environment;
+              return Promise.resolve({
+                text: "ok",
+                stopReason: "stop",
+                capabilities: [],
+                routeEvidence: {
+                  source: "profile_declared",
+                  authenticationType: "chat-gpt",
+                },
+                elapsedMs: 1,
+              });
+            },
+          }),
+      );
+      assert.strictEqual(result.stopReason, "stop");
+      assert.strictEqual(result.runner.modelSlug, "codex-chatgpt/gpt-6.2-sol");
+      assert.notStrictEqual(capturedEnv, undefined);
+      assert.deepStrictEqual(JSON.parse(capturedEnv!.CODEX_CONFIG!), {
+        model: "gpt-6.2-sol",
+        model_reasoning_effort: "medium",
+        features: { apps: false, plugins: false },
+      });
+    } finally {
+      await rm(home, { recursive: true });
     }
   });
 

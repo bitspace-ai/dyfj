@@ -191,8 +191,8 @@ interface AcpRouteModel {
 
 /** The fixed descriptor an explicit Codex ChatGPT runner request bills as. */
 const EXPLICIT_CODEX_CHATGPT_ROUTE: AcpRouteModel = {
-  displayName: "GPT-6.1 Terra (Codex)",
-  slug: "codex-chatgpt/gpt-6.1-terra",
+  displayName: "GPT-6.2 Sol (Codex)",
+  slug: "codex-chatgpt/gpt-6.2-sol",
   tier: 2,
   routingReason: "explicit_runner",
 };
