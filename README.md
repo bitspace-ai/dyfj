@@ -2950,6 +2950,12 @@ or a `port` option unless an enclosing `test`, `it`, or `describe` has
 why, and CI never skips for that refusal. Other bind errors remain failures.
 Source-code strings used as subprocess fixtures are outside the static check.
 
+### Code scanning
+
+The CodeQL workflow uses GitHub-hosted runners and the default query suite
+for Actions, JavaScript/TypeScript, Python and Rust. It targets pull requests
+to `main`, pushes to `main`, and Mondays at 18:33 UTC.
+
 ### Dependency updates
 
 Dependabot proposes weekly update PRs for three surfaces, configured in
@@ -3346,6 +3352,8 @@ Reserved space for new questions as they accumulate.
 ---
 
 ## 12. Revision history
+
+- 2026-12-02 - Document the CodeQL workflow triggers and language coverage.
 
 Document revisions only. Code and behavior changes are tracked in
 [CHANGELOG.md](CHANGELOG.md).
