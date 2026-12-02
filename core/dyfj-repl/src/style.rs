@@ -51,16 +51,17 @@ pub fn dim(text: &str, color: bool) -> String {
     format!("{DIM}{text}{RESET}")
 }
 
-/// A restrained horizontal rule placed above the REPL prompt on a color TTY.
+/// A restrained horizontal rule spanning the full terminal width above the REPL
+/// prompt on a color TTY.
 pub fn prompt_divider(width: usize, color: bool) -> String {
     if !color {
         return String::new();
     }
-    let cols = width.clamp(24, 100);
+    let cols = width.max(1);
     format!("\n{DIM}{}{RESET}\n", "─".repeat(cols))
 }
 
-/// Prompt text passed to rustyline: matches `prototype/src/cli.ts`'s `replPrompt`.
+/// Prompt text passed to rustyline; mirrors the `dyfj ❯ ` glyph of `prototype/src/cli.ts`.
 pub fn styled_prompt_text(color: bool) -> &'static str {
     if color { "dyfj ❯ " } else { "dyfj> " }
 }
@@ -87,11 +88,11 @@ mod tests {
         assert_eq!(styled_prompt_text(true), "dyfj ❯ ");
         assert_eq!(styled_prompt_text(false), "dyfj> ");
         assert_eq!(prompt_divider(80, false), "");
-        let div = prompt_divider(120, true);
+        let div = prompt_divider(180, true);
         assert!(div.contains("\x1b[2m"));
         assert!(div.contains('─'));
         assert!(div.ends_with("\x1b[0m\n"));
-        assert_eq!(div.matches('─').count(), 100);
-        assert_eq!(prompt_divider(10, true).matches('─').count(), 24);
+        assert_eq!(div.matches('─').count(), 180);
+        assert_eq!(prompt_divider(0, true).matches('─').count(), 1);
     }
 }

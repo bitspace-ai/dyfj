@@ -1035,24 +1035,25 @@ README are tracked separately in its Revision history section.
 - **The Rust REPL (`dyfj-repl`) visually separates operator input from replies
   and renders Markdown output (`BIT-1024`).** On interactive terminals when
   `NO_COLOR` is unset or empty, `core/dyfj-repl/src/style.rs` and
-  `core/dyfj-repl/src/terminal.rs` add a dimmed horizontal divider above the
-  prompt, highlight the `dyfj ❯ ` prompt (bold green) and operator input (bold
-  bright white) through `rustyline`'s `Highlighter` while keeping approval
-  prompts unhighlighted, and dim startup, activity, evidence, and receipt lines.
-  `core/dyfj-repl/src/markdown.rs` and `markdown_layout.rs` add a block-buffered
-  `pulldown-cmark` (`0.13.6`, `default-features = false`, with `unicode-width`
-  `0.2.2`) renderer that runs `approval::visible_text` both before parsing and
-  on parser-decoded payloads (stripping literal and entity-decoded control
-  characters), flushes at blank lines, ATX headings, and closed code fences
-  with a 64 KiB stream buffer cap, wraps prose within terminal width (up to 104
-  columns), lays out column-wrapped GFM tables within terminal width (up to 140
-  columns, with a wrapped key-value fallback when columns exceed terminal
-  width), keeps fenced code blocks verbatim in cyan, and emits OSC-8 clickable
-  hyperlinks for allowlisted `http(s)://`, `mailto:`, and single-slash POSIX
-  path targets on color TTYs (falling back to bounded `label (target)` text for
-  non-OSC-8 targets while omitting `javascript:`, `data:`, and `vbscript:`).
-  Non-TTY and `NO_COLOR` sessions omit the added SGR/OSC-8 styling and retain
-  the plain `dyfj> ` prompt.
+  `core/dyfj-repl/src/terminal.rs` draw a dimmed full-width horizontal divider
+  above the prompt, highlight the `dyfj ❯ ` prompt (bold green) and operator
+  input (bold bright white) via `rustyline`'s `Highlighter` while leaving
+  approval prompts unhighlighted, and dim startup, activity, evidence, and
+  receipt lines. `core/dyfj-repl/src/markdown.rs` and `markdown_layout.rs` add
+  a block-buffered `pulldown-cmark` (`0.13.6`, `default-features = false`, with
+  `unicode-width` `0.2.2`) renderer. It runs `approval::visible_text` both
+  before parsing and on parser-decoded payloads (stripping literal and
+  entity-decoded control characters), flushes at blank lines, ATX headings, and
+  closed code fences (64 KiB stream buffer cap), wraps prose within terminal
+  width (up to 104 columns), lays out column-wrapped GFM tables within terminal
+  width (up to 140 columns, falling back to wrapped key-value rows when columns
+  exceed terminal width), keeps fenced code blocks verbatim in cyan, and emits
+  OSC-8 hyperlinks for allowlisted `http(s)://`, `mailto:`, and single-slash
+  POSIX path targets on color TTYs (falling back to bounded `label (target)`
+  text for non-OSC-8 targets while omitting `javascript:`, `data:`, and
+  `vbscript:`). Non-TTY and `NO_COLOR` sessions omit the added SGR/OSC-8
+  styling and dividers and keep the plain `dyfj> ` prompt; replies are still
+  rendered and wrapped as plain-text Markdown.
 
 - **The Codex ChatGPT model catalog advances Astra and Sol to the GPT-6.2
   generation (`BIT-1022`).** Migration
