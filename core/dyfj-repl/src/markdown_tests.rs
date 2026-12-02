@@ -42,7 +42,7 @@ fn strip_ansi(s: &str) -> String {
 
 #[test]
 fn word_wrap_avoids_mid_word_breaks_when_words_fit() {
-    let input = "One scheduling detail matters: BIT-1000's diagram places A3 before B1 while B1 lists only A2 as a blocker.";
+    let input = "One scheduling detail matters: the architecture diagram places stage three before stage four while stage four lists only stage two.";
     let rendered = render_document(input, 40, false);
     assert!(!rendered.contains('\x1b'));
     for line in rendered.lines() {
@@ -76,14 +76,14 @@ fn headings_bold_italic_code_and_setext_headings() {
 #[test]
 fn links_use_osc8_on_color_and_filter_schemes_and_paths() {
     let input = concat!(
-        "See [BIT-1000](https://linear.app/bitspaceai/issue/BIT-1000), ",
+        "See [SPEC-100](https://example.com/specs/100), ",
         "[src](/src/a.rs:10:5), ",
         "[unc](//host/share), and ",
         "[bad](javascript:alert(1)).\n"
     );
     let styled = render_document(input, 100, true);
     assert!(
-        styled.contains("\x1b]8;;https://linear.app/bitspaceai/issue/BIT-1000\x07"),
+        styled.contains("\x1b]8;;https://example.com/specs/100\x07"),
         "missing https osc8: {styled:?}"
     );
     assert!(
@@ -95,7 +95,7 @@ fn links_use_osc8_on_color_and_filter_schemes_and_paths() {
 
     let plain = render_document(input, 100, false);
     assert!(!plain.contains('\x1b'));
-    assert!(plain.contains("BIT-1000 (https://linear.app/bitspaceai/issue/BIT-1000)"));
+    assert!(plain.contains("SPEC-100 (https://example.com/specs/100)"));
     assert!(!plain.contains("javascript:"));
 }
 
@@ -104,8 +104,8 @@ fn gfm_table_aligns_and_wraps_within_terminal_width_and_handles_narrow_terminals
     let input = "\
 | Group | What happens | What it waits for |
 | --- | --- | --- |
-| **A · Decision contract** | **A1** adopts the contract -> **A2** defines the types and mappings -> **A3** adds the `policy_decision` event. | A4 waits for **B1**, so finishing group A requires a slice from group B. [A4 · BIT-1004](https://linear.app/bitspaceai/issue/BIT-1004) |
-| **B · Runtime permissions** | **B1** puts tool-call decisions in one function. **B2** uses it to record native and Codex-bridged tool calls. | B2 needs **B1 + A3**. B4 needs **A2 + A3**. |
+| **Alpha · Core parser** | **A1** parses input tokens -> **A2** defines layout types and mappings -> **A3** adds the `table_block` renderer. | A4 waits for **B1**, so finishing group Alpha requires a slice from group Beta. [A4 · SPEC-104](https://example.com/specs/104) |
+| **Beta · Stream driver** | **B1** combines chunk buffering in one module. **B2** wires stdout flushing and prompt separation. | B2 needs **B1 + A3**. B4 needs **A2 + A3**. |
 ";
     let styled = render_document(input, 80, true);
     assert!(styled.contains('┼'), "missing table header divider: {styled:?}");
@@ -227,7 +227,7 @@ fn raw_and_entity_decoded_terminal_escapes_never_survive() {
 
 #[test]
 fn punctuation_after_bold_or_link_stays_glued_to_word() {
-    let input = "See **alpha**, and [BIT-1000](https://linear.app/bitspaceai/issue/BIT-1000).";
+    let input = "See **alpha**, and [SPEC-100](https://example.com/specs/100).";
     let styled = render_document(input, 15, true);
     for line in styled.lines() {
         let vis = strip_ansi(line);
