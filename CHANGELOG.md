@@ -1042,9 +1042,11 @@ README are tracked separately in its Revision history section.
   receipt lines. `core/dyfj-repl/src/markdown.rs` and `markdown_layout.rs` add
   a block-buffered `pulldown-cmark` (`0.13.6`, `default-features = false`, with
   `unicode-width` `0.2.2`) renderer. It runs `approval::visible_text` both
-  before parsing and on parser-decoded payloads (stripping literal and
-  entity-decoded control characters), flushes at blank lines, ATX headings, and
-  closed code fences (64 KiB stream buffer cap), wraps prose within terminal
+  before parsing and on parser-decoded payloads (dropping `\r` and replacing
+  other literal and entity-decoded control characters except `\n`/`\t` with
+  `U+FFFD`), flushes at blank lines, ATX headings, and closed code fences
+  (64 KiB stream buffer cap, splitting oversized deltas and unbroken
+  lines on UTF-8 boundaries), wraps prose within terminal
   width (up to 104 columns), lays out column-wrapped GFM tables within terminal
   width (up to 140 columns, falling back to wrapped key-value rows when columns
   exceed terminal width), keeps fenced code blocks verbatim in cyan, and emits

@@ -235,3 +235,62 @@ fn punctuation_after_bold_or_link_stays_glued_to_word() {
         assert!(!vis.starts_with('.'), "period orphaned onto new line: {vis:?}");
     }
 }
+
+#[test]
+fn streaming_strictly_bounds_unbroken_lines_and_large_deltas() {
+    // Single oversized unbroken ASCII delta must emit mid-push and never leave
+    // more than MAX_STREAM_BUF_BYTES buffered.
+    let mut single = MarkdownStream::new(80, false);
+    let huge = "x".repeat(MAX_STREAM_BUF_BYTES * 2 + 123);
+    let during = single.push(&huge);
+    assert!(
+        during.contains("\n\n"),
+        "oversized unbroken single delta should split into multiple bounded flushes"
+    );
+    assert!(
+        single.buf.len() <= MAX_STREAM_BUF_BYTES,
+        "buffer exceeded cap: {}",
+        single.buf.len()
+    );
+    let mut combined = during;
+    combined.push_str(&single.flush());
+    let x_count = combined.bytes().filter(|&b| b == b'x').count();
+    assert_eq!(x_count, huge.len(), "content lost across bounded unbroken flushes");
+
+    // Incremental multi-byte UTF-8 unbroken line (4-byte emoji) must split on
+    // UTF-8 char boundaries without panicking and stay within the cap.
+    let mut utf8 = MarkdownStream::new(80, false);
+    let piece = "🦀".repeat(500); // 2,000 bytes per push
+    let mut utf8_out = String::new();
+    for _ in 0..40 {
+        utf8_out.push_str(&utf8.push(&piece));
+        assert!(
+            utf8.buf.len() <= MAX_STREAM_BUF_BYTES,
+            "utf8 buffer exceeded cap: {}",
+            utf8.buf.len()
+        );
+    }
+    assert!(!utf8_out.is_empty(), "unbroken UTF-8 stream never flushed");
+    utf8_out.push_str(&utf8.flush());
+    assert_eq!(utf8_out.chars().filter(|&c| c == '🦀').count(), 500 * 40);
+
+    // Unbroken line inside an open code fence must flush cleanly without
+    // looping on the reopen fence newline and keep code styling.
+    let mut fence = MarkdownStream::new(80, true);
+    let _ = fence.push("```txt\n");
+    let fence_body = "z".repeat(MAX_STREAM_BUF_BYTES * 2 + 17);
+    let fence_during = fence.push(&fence_body);
+    assert!(!fence_during.is_empty(), "huge unbroken fence line never flushed");
+    assert!(fence_during.contains("\x1b[36m"), "code styling lost");
+    assert!(
+        fence.buf.len() <= MAX_STREAM_BUF_BYTES,
+        "fence buffer exceeded cap: {}",
+        fence.buf.len()
+    );
+    let mut fence_all = fence_during;
+    fence_all.push_str(&fence.flush());
+    assert_eq!(
+        strip_ansi(&fence_all).bytes().filter(|&b| b == b'z').count(),
+        fence_body.len()
+    );
+}

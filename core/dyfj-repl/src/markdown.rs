@@ -21,6 +21,8 @@ const STREAM_SOFT_FLUSH_BYTES: usize = 8_192;
 /// Hard ceiling on buffered unrendered stream text (bounds memory even inside
 /// huge open fences, all-pipe tables, or unbroken lines).
 const MAX_STREAM_BUF_BYTES: usize = 65_536;
+/// Maximum synthetic reopen fence length injected when force-flushing mid-fence.
+const MAX_FENCE_REOPEN_LEN: usize = 256;
 /// Maximum accepted link destination length before omitting the URI.
 const MAX_LINK_URI_BYTES: usize = 2_048;
 /// Maximum visible fallback URL length in plain/NO_COLOR mode.
@@ -635,7 +637,36 @@ impl MarkdownStream {
         if raw_delta.is_empty() {
             return String::new();
         }
-        self.buf.push_str(&crate::approval::visible_text(raw_delta));
+        // Slice incoming deltas before sanitising so `approval::visible_text`
+        // (at most 3x expansion for 1-byte C0 controls -> 3-byte U+FFFD) and
+        // `self.buf` each stay within `MAX_STREAM_BUF_BYTES` even on a single
+        // huge or unbroken delta.
+        let mut out = String::new();
+        let mut raw_rest = raw_delta;
+        while !raw_rest.is_empty() {
+            let raw_take = floor_char_boundary(raw_rest, MAX_STREAM_BUF_BYTES / 3);
+            debug_assert!(raw_take > 0);
+            let safe = crate::approval::visible_text(&raw_rest[..raw_take]);
+            raw_rest = &raw_rest[raw_take..];
+
+            let mut safe_rest = safe.as_str();
+            while !safe_rest.is_empty() {
+                let space = MAX_STREAM_BUF_BYTES.saturating_sub(self.buf.len());
+                if space < 4 {
+                    out.push_str(&self.force_flush_bounded());
+                    continue;
+                }
+                let take = floor_char_boundary(safe_rest, space);
+                debug_assert!(take > 0);
+                self.buf.push_str(&safe_rest[..take]);
+                safe_rest = &safe_rest[take..];
+                out.push_str(&self.try_flush_ready());
+            }
+        }
+        out
+    }
+
+    fn try_flush_ready(&mut self) -> String {
         let split_at = self.advance_scan();
         if split_at > 0 {
             let chunk: String = self.buf.drain(..split_at).collect();
@@ -664,9 +695,9 @@ impl MarkdownStream {
             }
         }
 
-        // Hard memory cap: flush even inside a giant open fence, wide pipe
-        // block, or unbroken line so buffer growth stays strictly bounded.
-        if self.buf.len() > MAX_STREAM_BUF_BYTES {
+        // Hard memory cap: flush at or above MAX_STREAM_BUF_BYTES even inside
+        // an open fence, wide pipe block, or unbroken line.
+        if self.buf.len() >= MAX_STREAM_BUF_BYTES {
             return self.force_flush_bounded();
         }
         String::new()
@@ -733,13 +764,35 @@ impl MarkdownStream {
     }
 
     fn force_flush_bounded(&mut self) -> String {
-        let cut = self.buf.rfind('\n').map(|idx| idx + 1).unwrap_or(self.buf.len());
+        if self.buf.is_empty() {
+            return String::new();
+        }
+        let reopen_len = self
+            .fence
+            .map_or(0, |(_, flen)| flen.min(MAX_FENCE_REOPEN_LEN) + 1);
+        let limit = floor_char_boundary(&self.buf, self.buf.len().min(MAX_STREAM_BUF_BYTES));
+        // Prefer a newline (or whitespace) boundary inside `limit` only when
+        // draining up to it frees meaningful headroom even after any fence
+        // re-open prefix; otherwise split the unbroken line at a UTF-8 boundary.
+        let min_useful_cut = (reopen_len + 1).max(limit / 2);
+        let cut = self.buf[..limit]
+            .rfind('\n')
+            .map(|idx| idx + 1)
+            .filter(|&c| c >= min_useful_cut)
+            .or_else(|| {
+                self.buf[..limit]
+                    .rfind([' ', '\t'])
+                    .map(|idx| idx + 1)
+                    .filter(|&c| c >= min_useful_cut)
+            })
+            .unwrap_or(limit);
         let mut chunk: String = self.buf.drain(..cut).collect();
         self.scanned = self.scanned.saturating_sub(cut);
         // If we had to flush mid-fence, close it for rendering and re-open it
         // in the buffer so the continuation lines stay styled as code.
         if let Some((fch, flen)) = self.fence {
-            let fence_str: String = std::iter::repeat_n(fch, flen).collect();
+            let fence_str: String =
+                std::iter::repeat_n(fch, flen.min(MAX_FENCE_REOPEN_LEN)).collect();
             if !chunk.ends_with('\n') {
                 chunk.push('\n');
             }
@@ -765,6 +818,14 @@ impl MarkdownStream {
         self.emitted_any = true;
         out
     }
+}
+
+fn floor_char_boundary(s: &str, max: usize) -> usize {
+    let mut idx = max.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
 }
 
 fn strip_container_prefix(mut line: &str) -> &str {
