@@ -786,21 +786,22 @@ impl MarkdownStream {
                     .filter(|&c| c >= min_useful_cut)
             })
             .unwrap_or(limit);
-        let mut chunk: String = self.buf.drain(..cut).collect();
+        let chunk: String = self.buf.drain(..cut).collect();
         self.scanned = self.scanned.saturating_sub(cut);
-        // If we had to flush mid-fence, close it for rendering and re-open it
-        // in the buffer so the continuation lines stay styled as code.
+        // CommonMark auto-closes an unclosed fence at EOF of `chunk`, so we
+        // do not append a synthetic closing fence. Re-open in `self.buf` when
+        // the fence length fits `MAX_FENCE_REOPEN_LEN` so continuation chunks
+        // stay styled as code; drop tracking on pathological >256-char fences
+        // rather than injecting a shorter mismatched fence.
         if let Some((fch, flen)) = self.fence {
-            let fence_str: String =
-                std::iter::repeat_n(fch, flen.min(MAX_FENCE_REOPEN_LEN)).collect();
-            if !chunk.ends_with('\n') {
-                chunk.push('\n');
+            if flen <= MAX_FENCE_REOPEN_LEN {
+                let fence_str: String = std::iter::repeat_n(fch, flen).collect();
+                let reopen = format!("{fence_str}\n");
+                self.buf.insert_str(0, &reopen);
+                self.scanned += reopen.len();
+            } else {
+                self.fence = None;
             }
-            chunk.push_str(&fence_str);
-            chunk.push('\n');
-            let reopen = format!("{fence_str}\n");
-            self.buf.insert_str(0, &reopen);
-            self.scanned += reopen.len();
         }
         self.render_chunk(&chunk)
     }

@@ -1046,7 +1046,7 @@ README are tracked separately in its Revision history section.
   other literal and entity-decoded control characters except `\n`/`\t` with
   `U+FFFD`), flushes at blank lines, ATX headings, and closed code fences
   (64 KiB stream buffer cap, splitting oversized deltas and unbroken
-  lines on UTF-8 boundaries), wraps prose within terminal
+  lines on UTF-8 code-point boundaries), wraps prose within terminal
   width (up to 104 columns), lays out column-wrapped GFM tables within terminal
   width (up to 140 columns, falling back to wrapped key-value rows when columns
   exceed terminal width), keeps fenced code blocks verbatim in cyan, and emits
