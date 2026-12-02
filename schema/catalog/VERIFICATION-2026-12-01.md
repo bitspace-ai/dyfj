@@ -6,10 +6,10 @@ Sources and figures behind the GPT-6.2 update to `codex-chatgpt/*` in
 superseded `codex-chatgpt/gpt-6-astra` and `codex-chatgpt/gpt-6.1-sol` rows, and
 retaining `codex-chatgpt/gpt-6.1-terra` and `codex-chatgpt/gpt-6-luna`.
 
-All four active `codex-chatgpt/*` rows route through the Codex ACP adapter on a
-ChatGPT sign-in (`provider = 'codex-chatgpt'`, `api = 'acp'`, `base_url = 'acp'`),
-so every cost column is 0 because the route is subscription-billed and reports
-no USD cost.
+The four `codex-chatgpt/*` catalog rows ship with `active = TRUE` and route
+through the Codex ACP adapter on a ChatGPT sign-in (`provider = 'codex-chatgpt'`,
+`api = 'acp'`, `base_url = 'acp'`), so every cost column is 0 because the route
+is subscription-billed and reports no USD cost.
 
 All sources below were read on 2026-12-01.
 
@@ -36,8 +36,11 @@ In `openai/codex` `rust-v0.172.0` `models.json` and `learn.chatgpt.com/docs/mode
 - `gpt-6-luna` (priority 7): still the current Luna release; no 6.1 or 6.2 Luna
   exists in `models.json` or the Codex docs. Retained unchanged.
 
-The slug suffix must equal the Codex model ID exactly. The runner strips the
-`codex-chatgpt/` prefix and passes the remainder as the Codex `model` value.
+The slug suffix must equal the Codex model ID exactly. For catalog-selected
+`--model codex-chatgpt/<id>` turns, `prototype/src/external-agent-runtime.ts`
+strips the `codex-chatgpt/` prefix and passes `<id>` as the Codex `model`
+value; the bare `--runner codex-chatgpt` fallback hard-codes `gpt-6.2-sol` /
+`codex-chatgpt/gpt-6.2-sol` directly.
 
 ## Observed - context windows and output limits
 
@@ -86,10 +89,12 @@ No column in these rows depends on the plan.
 
 ## Inferred, not sourced
 
-The following fields copy the GPT-6 predecessors on the same route rather than
-a provider statement: `provider`, `api`, `base_url`, `tier` (2), zero cost
-columns, `reasoning`, `reasoning_effort_control`, the capability set, the NULL
-architecture columns, and `active`.
+The following fields copy the GPT-6 and GPT-6.1 predecessors on the same route
+rather than a provider statement: `provider`, `api`, `base_url`, `tier` (2),
+zero cost columns, `reasoning`, `reasoning_effort_control`, the non-speed
+capabilities (`fast-speed` is sourced from `service_tiers`), and the NULL
+architecture columns. `active` ships as `TRUE` on fresh installs and carries
+forward predecessor deactivation in migration 030.
 
 Zero cost columns mean "not reported", not "free to run": the operator's
 ChatGPT subscription pays for the turn, and receipts state that USD cost is not

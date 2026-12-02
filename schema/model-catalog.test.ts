@@ -894,7 +894,7 @@ test("fresh catalog carries Codex GPT-6.2 Astra and Sol, retains Terra and Luna,
   );
 });
 
-test("migration 030 transfers predecessor deactivation, removes superseded Codex rows, and is idempotent", async () => {
+test("migration 030 transfers predecessor deactivation for Astra and Sol, keeps Terra and Luna unchanged, removes superseded Codex rows, and is idempotent", async () => {
   const plan = await readSchemaApplyPlan(schemaDir);
   assertSchemaApplyPlan(plan);
   const migrationIndex = plan.migrations.indexOf(codexGpt62Migration);
@@ -903,12 +903,19 @@ test("migration 030 transfers predecessor deactivation, removes superseded Codex
     new URL(codexGpt62Migration, schemaDir),
     "utf8",
   );
+  const retainedSql = `SELECT slug, display_name, provider, api, base_url, tier,
+    context_window, max_output_tokens, cost_input, cost_output, cost_cache_read,
+    cost_cache_write, reasoning, capabilities, reasoning_effort_control, active
+    FROM models WHERE slug IN (${
+    codexGpt62Retained.map((s) => `'${s}'`).join(", ")
+  }) ORDER BY slug`;
   await withSchemaRepository(
     schemaDir,
     [...plan.history, ...plan.migrations.slice(0, migrationIndex)],
-    "migrated Codex GPT-6.2 predecessor deactivation",
+    "migrated Codex GPT-6.2 Astra deactivation",
     undefined,
     async (repository) => {
+      const beforeRetained = await queryRows(repository, retainedSql, undefined);
       await runChecked("dolt", [
         "sql",
         "-q",
@@ -934,6 +941,8 @@ test("migration 030 transfers predecessor deactivation, removes superseded Codex
           ["codex-chatgpt/gpt-6.2-sol", 1],
         ],
       );
+      const afterRetained = await queryRows(repository, retainedSql, undefined);
+      assert.deepEqual(afterRetained, beforeRetained);
       for (const slug of codexGpt62Superseded) {
         await assertSlugAbsent(repository, slug);
       }
@@ -951,6 +960,39 @@ test("migration 030 transfers predecessor deactivation, removes superseded Codex
         label: `reapply schema/${codexGpt62Migration}`,
       });
       await assertCodexGpt62State(repository, 0);
+    },
+  );
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.history, ...plan.migrations.slice(0, migrationIndex)],
+    "migrated Codex GPT-6.2 Sol deactivation",
+    undefined,
+    async (repository) => {
+      await runChecked("dolt", [
+        "sql",
+        "-q",
+        "UPDATE models SET active = FALSE WHERE slug = 'codex-chatgpt/gpt-6.1-sol'",
+      ], {
+        cwd: repository,
+        label: "disable superseded Codex Sol row in disposable catalog",
+      });
+      await runChecked("dolt", ["sql"], {
+        cwd: repository,
+        input: migrationSql,
+        label: `apply schema/${codexGpt62Migration} for Sol transfer`,
+      });
+      const states = await queryRows(
+        repository,
+        `SELECT slug, active FROM models WHERE slug IN (${codexGpt62SlugsSql}) ORDER BY slug`,
+        undefined,
+      );
+      assert.deepEqual(
+        states.map((r) => [r.slug, Number(r.active)]),
+        [
+          ["codex-chatgpt/gpt-6.2-astra", 1],
+          ["codex-chatgpt/gpt-6.2-sol", 0],
+        ],
+      );
     },
   );
 });

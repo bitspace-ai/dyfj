@@ -1473,7 +1473,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       const nodePath = `${home}/node`;
       await writeFile(
         nodePath,
-        `#!/bin/sh\nif [ "$1" = "-p" ]; then printf '{"execPath":"${nodePath}","release":"node"}\\n'; exit 0; fi\nprintf '{"type":"stop"}\\n'\n`,
+        `#!/bin/sh\nif [ "$1" = "-p" ]; then printf '{"execPath":"%s","release":"node"}\\n' "$0"; exit 0; fi\nprintf '{"type":"stop"}\\n'\n`,
       );
       await chmod(nodePath, 0o700);
       let capturedEnv: Record<string, string> | undefined;
@@ -1534,7 +1534,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       const nodePath = `${home}/node`;
       await writeFile(
         nodePath,
-        `#!/bin/sh\nif [ "$1" = "-p" ]; then printf '{"execPath":"${nodePath}","release":"node"}\\n'; exit 0; fi\nprintf '{"type":"stop"}\\n'\n`,
+        `#!/bin/sh\nif [ "$1" = "-p" ]; then printf '{"execPath":"%s","release":"node"}\\n' "$0"; exit 0; fi\nprintf '{"type":"stop"}\\n'\n`,
       );
       await chmod(nodePath, 0o700);
       let capturedEnv: Record<string, string> | undefined;
@@ -1584,7 +1584,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       const nodePath = `${home}/node`;
       await writeFile(
         nodePath,
-        `#!/bin/sh\nif [ "$1" = "-p" ]; then printf '{"execPath":"${nodePath}","release":"node"}\\n'; exit 0; fi\nprintf '{"type":"stop"}\\n'\n`,
+        `#!/bin/sh\nif [ "$1" = "-p" ]; then printf '{"execPath":"%s","release":"node"}\\n' "$0"; exit 0; fi\nprintf '{"type":"stop"}\\n'\n`,
       );
       await chmod(nodePath, 0o700);
       const capturedEfforts: unknown[] = [];

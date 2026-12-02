@@ -26,20 +26,23 @@
 --   Both `models.json` and the Codex models docs agree on the route's default
 --   context window: 272,000 for `gpt-6.2-astra` and 500,000 for `gpt-6.2-sol`
 --   (both list `max_context_window: 872,000` in `models.json`). The API model
---   cards list 1,050,000 context with 128,000 max output tokens; 128,000 is
---   the only sourced output figure, as Codex does not publish a per-route
---   output limit.
+--   cards list 1,050,000 context with 128,000 max output tokens; Codex does
+--   not publish a per-route output limit.
 --
--- INFERRED, not sourced. Each new row copies these fields from its GPT-6
--- predecessor on the same route rather than from a provider statement:
--- provider 'codex-chatgpt', api 'acp', base_url 'acp', tier 2, costs all 0
--- (subscription-billed; receipts state "USD cost not reported"), reasoning,
--- reasoning_effort_control, capabilities, and the NULL architecture columns.
--- Detailed sourcing and notes are in schema/catalog/VERIFICATION-2026-12-01.md.
+-- INFERRED, not sourced. `max_output_tokens` 128,000 is taken from the API
+-- model cards and inferred as route-effective on Codex. Each new row copies
+-- these fields from its GPT-6 / GPT-6.1 predecessor on the same route rather
+-- than from a provider statement: provider 'codex-chatgpt', api 'acp',
+-- base_url 'acp', tier 2, costs all 0 (subscription-billed; receipts state
+-- "USD cost not reported"), reasoning, reasoning_effort_control, the
+-- non-speed capabilities (while `fast-speed` is sourced from `service_tiers`),
+-- and the NULL architecture columns. Detailed sourcing and notes are in
+-- schema/catalog/VERIFICATION-2026-12-01.md.
 --
--- The two removals are DELETE, not active = FALSE, as in migrations 020, 022
--- and 023: nothing in schema/ declares a foreign key to models, and historical
--- events keep naming a text slug that read paths tolerate when absent.
+-- The two removals are DELETE, not active = FALSE, following the convention in
+-- migrations 020, 022, and 023: `schema/current/001_structure.sql` declares no
+-- foreign key to `models`, and the replacement rows inherit any operator
+-- `active = FALSE` flag before the superseded rows are removed.
 --   codex-chatgpt/gpt-6-astra  <- codex-chatgpt/gpt-6.2-astra
 --   codex-chatgpt/gpt-6.1-sol  <- codex-chatgpt/gpt-6.2-sol
 --
