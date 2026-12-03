@@ -142,7 +142,10 @@ export function doltEventReader(pool: DoltSelect): EventReader {
       const row = rows[0];
       if (row === undefined) return null;
       return row.event_type === "agent_response"
-        ? { kind: "runner", profile: row.runner_profile ?? "" }
+        ? row.model_id !== null && row.model_id !== undefined &&
+            row.model_id !== ""
+          ? { kind: "model", slug: row.model_id }
+          : { kind: "runner", profile: row.runner_profile ?? "" }
         : { kind: "model", slug: row.model_id! };
     },
     async lineage(sessionIds) {

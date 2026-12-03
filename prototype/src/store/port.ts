@@ -136,11 +136,12 @@ export interface EventReader {
    * What the session last ran on, or null when it never ran: the newest of
    * its completed `provider_call` (compression calls excluded) and
    * `model_response` events (stop reason `stop`, `length` or `tool_use`),
-   * which name a native model, and its `agent_response` events, which name
-   * an external-agent runner profile. `model_response` is an integrity
-   * write, so a completed turn is found even when its best-effort
-   * `provider_call` write was skipped. A model a turn only selected, or
-   * whose call failed, never dispatched or was cancelled, does not count.
+   * which name a native model, and its `agent_response` events, which name a
+   * catalog model when `model_id` is recorded or otherwise an external-agent
+   * runner profile. `model_response` is an integrity write, so a completed
+   * turn is found even when its best-effort `provider_call` write was skipped.
+   * A model a turn only selected, or whose call failed, never dispatched or
+   * was cancelled, does not count.
    */
   latestRun(sessionId: string): Promise<SessionLastRun | null>;
   /**

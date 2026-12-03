@@ -730,10 +730,13 @@ export class MemoryStore implements Store {
         if (latest === undefined) return Promise.resolve(null);
         return Promise.resolve(
           latest.row.event_type === "agent_response"
-            ? {
-              kind: "runner",
-              profile: String(latest.row.runner_profile ?? ""),
-            }
+            ? typeof latest.row.model_id === "string" &&
+                latest.row.model_id !== ""
+              ? { kind: "model", slug: latest.row.model_id }
+              : {
+                kind: "runner",
+                profile: String(latest.row.runner_profile ?? ""),
+              }
             : { kind: "model", slug: String(latest.row.model_id) },
         );
       },

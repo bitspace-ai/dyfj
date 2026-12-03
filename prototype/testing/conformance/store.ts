@@ -458,7 +458,7 @@ export function storeConformance(subject: StoreConformanceSubject): void {
         kind: "model",
         slug: "responded",
       });
-      // A later external-agent turn names its runner instead.
+      // A later external-agent turn without a catalog model names its runner.
       await subject.tick();
       await commitEvents(
         store,
@@ -472,6 +472,22 @@ export function storeConformance(subject: StoreConformanceSubject): void {
       assert.deepStrictEqual(await store.events.latestRun("S1"), {
         kind: "runner",
         profile: "fixture",
+      });
+      // A catalog-routed external-agent turn records model_id and restores as a model.
+      await subject.tick();
+      await commitEvents(
+        store,
+        event({
+          event_type: "agent_response",
+          action: "respond",
+          model_id: "codex-chatgpt/gpt-6.2-sol",
+          runner_kind: "external_agent",
+          runner_profile: "codex-chatgpt",
+        }),
+      );
+      assert.deepStrictEqual(await store.events.latestRun("S1"), {
+        kind: "model",
+        slug: "codex-chatgpt/gpt-6.2-sol",
       });
     },
   );

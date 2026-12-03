@@ -356,7 +356,11 @@ export interface ToolResultSummary {
  * root binds the concrete runner; the engine never imports it.
  */
 export type ExternalAgentRunner = Runner<
-  WorkbenchRuntimeInput & { runner: AcpRunnerSelection },
+  WorkbenchRuntimeInput & {
+    runner: AcpRunnerSelection;
+    /** Catalog slug when route resolution selected an ACP model row. */
+    catalogModelSlug?: string;
+  },
   ExternalAgentWorkbenchRuntimeResult
 >;
 

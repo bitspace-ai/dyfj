@@ -148,6 +148,8 @@ export interface ExternalAgentRuntimeInput
   extends WorkbenchRuntimeRequest, Omit<CodexTurnTools, "runner" | "approver"> {
   runner: AcpRunnerSelection;
   routingOptions: WorkbenchRoutingOptions;
+  /** Catalog slug when route resolution chose an ACP model row (absent for explicit `--runner`). */
+  catalogModelSlug?: string;
   approver?: {
     /** External-agent permission requests fail closed when this is absent. */
     confirmExternalAgentPermission?: (
@@ -1210,6 +1212,11 @@ export async function runExternalAgentWorkbenchRuntime(
       content: result.text,
       stop_reason: result.stopReason,
       duration_ms: result.elapsedMs,
+      model_id:
+        typeof input.catalogModelSlug === "string" &&
+          input.catalogModelSlug.length > 0
+          ? input.catalogModelSlug
+          : null,
       runner_kind: "external_agent",
       runner_profile: profile.slug,
       runner_protocol: "acp",
