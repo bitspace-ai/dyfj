@@ -120,6 +120,7 @@
       "source_class": "github-actions-config",
       "manifest_paths": [
         ".github/workflows/gate.yml",
+        ".github/workflows/codeql.yml",
         ".github/dependabot.yml"
       ],
       "lock_paths": [],
