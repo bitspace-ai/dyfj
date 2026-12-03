@@ -6,12 +6,80 @@
 //! could see what they were approving.
 
 use anyhow::Result;
-use rustyline::DefaultEditor;
+use rustyline::completion::Completer;
 use rustyline::error::ReadlineError;
+use rustyline::highlight::{CmdKind, Highlighter};
+use rustyline::hint::Hinter;
+use rustyline::history::DefaultHistory;
+use rustyline::validate::Validator;
+use rustyline::{Editor, Helper};
+use std::borrow::Cow;
 use std::io::Write;
 use std::sync::OnceLock;
 use std::sync::mpsc as std_mpsc;
 use tokio::sync::{mpsc, oneshot};
+
+/// Rustyline helper that styles the main REPL prompt and operator input on a
+/// color TTY while leaving approval prompts and plain/NO_COLOR sessions exact.
+struct ReplHelper {
+    color: bool,
+    repl_prompt: bool,
+}
+
+impl Completer for ReplHelper {
+    type Candidate = rustyline::completion::Pair;
+}
+
+impl Hinter for ReplHelper {
+    type Hint = String;
+}
+
+impl Validator for ReplHelper {}
+
+impl Helper for ReplHelper {}
+
+impl Highlighter for ReplHelper {
+    fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
+        if !self.color || !self.repl_prompt || line.is_empty() {
+            return Cow::Borrowed(line);
+        }
+        // Reset before each newline and re-apply after so multi-line pastes
+        // never bleed style across terminal redraws.
+        let mut out = String::with_capacity(line.len() + 16);
+        for (i, segment) in line.split('\n').enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            if !segment.is_empty() {
+                out.push_str(crate::style::INPUT_TEXT);
+                out.push_str(segment);
+                out.push_str(crate::style::RESET);
+            }
+        }
+        Cow::Owned(out)
+    }
+
+    fn highlight_prompt<'b, 's: 'b, 'p: 'b>(
+        &'s self,
+        prompt: &'p str,
+        _default: bool,
+    ) -> Cow<'b, str> {
+        if !self.color || !self.repl_prompt || prompt.is_empty() {
+            return Cow::Borrowed(prompt);
+        }
+        Cow::Owned(format!(
+            "{}{prompt}{}",
+            crate::style::PROMPT_ACCENT,
+            crate::style::RESET
+        ))
+    }
+
+    fn highlight_char(&self, _line: &str, _pos: usize, _kind: CmdKind) -> bool {
+        self.color && self.repl_prompt
+    }
+}
+
+type ReplEditor = Editor<ReplHelper, DefaultHistory>;
 
 /// What the terminal thread was asked to read.
 pub enum Ask {
@@ -238,9 +306,11 @@ pub fn spawn() -> Result<(mpsc::Sender<Ask>, mpsc::Receiver<ReadOutcome>)> {
     };
     let (ready_tx, ready_rx) = std_mpsc::channel::<Result<(), String>>();
 
+    let color = crate::style::color_enabled();
     std::thread::spawn(move || {
-        let mut editor = match DefaultEditor::new() {
-            Ok(editor) => {
+        let mut editor = match ReplEditor::new() {
+            Ok(mut editor) => {
+                editor.set_helper(Some(ReplHelper { color, repl_prompt: true }));
                 let _ = ready_tx.send(Ok(()));
                 editor
             }
@@ -253,10 +323,23 @@ pub fn spawn() -> Result<(mpsc::Sender<Ask>, mpsc::Receiver<ReadOutcome>)> {
         while let Some(ask) = rx.blocking_recv() {
             match ask {
                 Ask::Prompt { respond } => {
-                    let outcome = read(&mut editor, "dyfj> ", true);
+                    if let Some(helper) = editor.helper_mut() {
+                        helper.repl_prompt = true;
+                    }
+                    if color {
+                        let divider =
+                            crate::style::prompt_divider(crate::style::terminal_width(), true);
+                        print!("{divider}");
+                        let _ = std::io::stdout().flush();
+                    }
+                    let prompt = crate::style::styled_prompt_text(color);
+                    let outcome = read(&mut editor, prompt, true);
                     hand_back(respond, outcome);
                 }
                 Ask::Approval { preamble, question, respond } => {
+                    if let Some(helper) = editor.helper_mut() {
+                        helper.repl_prompt = false;
+                    }
                     // Consent requires an operator who can see the request.
                     // An earlier version treated a pipe as "nothing to flush,
                     // therefore safe" and read anyway; a later one checked the
@@ -315,7 +398,7 @@ pub fn spawn() -> Result<(mpsc::Sender<Ask>, mpsc::Receiver<ReadOutcome>)> {
     }
 }
 
-fn read(editor: &mut DefaultEditor, prompt: &str, remember: bool) -> ReadOutcome {
+fn read(editor: &mut ReplEditor, prompt: &str, remember: bool) -> ReadOutcome {
     match editor.readline(prompt) {
         Ok(line) => {
             // History is for prompts the operator composed, not for approval
@@ -338,7 +421,30 @@ fn read(editor: &mut DefaultEditor, prompt: &str, remember: bool) -> ReadOutcome
 
 #[cfg(test)]
 mod tests {
-    use super::{approval_surface_available, differs};
+    use super::{ReplHelper, approval_surface_available, differs};
+    use rustyline::highlight::{CmdKind, Highlighter};
+
+    #[test]
+    fn highlighter_styles_repl_prompt_and_input_but_not_approvals_or_plain_mode() {
+        let styled = ReplHelper { color: true, repl_prompt: true };
+        assert_eq!(styled.highlight_prompt("dyfj ❯ ", true), "\x1b[1m\x1b[32mdyfj ❯ \x1b[0m");
+        assert_eq!(styled.highlight("hello", 5), "\x1b[1m\x1b[97mhello\x1b[0m");
+        assert_eq!(
+            styled.highlight("line one\nline two", 0),
+            "\x1b[1m\x1b[97mline one\x1b[0m\n\x1b[1m\x1b[97mline two\x1b[0m"
+        );
+        assert!(styled.highlight_char("hello", 5, CmdKind::Other));
+
+        let approval = ReplHelper { color: true, repl_prompt: false };
+        assert_eq!(approval.highlight_prompt("approve? [y/N] ", true), "approve? [y/N] ");
+        assert_eq!(approval.highlight("y", 1), "y");
+        assert!(!approval.highlight_char("y", 1, CmdKind::Other));
+
+        let plain = ReplHelper { color: false, repl_prompt: true };
+        assert_eq!(plain.highlight_prompt("dyfj> ", true), "dyfj> ");
+        assert_eq!(plain.highlight("hello", 5), "hello");
+        assert!(!plain.highlight_char("hello", 5, CmdKind::Other));
+    }
 
     /// Both surfaces are required, and for different reasons: input because a
     /// pipe would answer the request without an operator, output because

@@ -156,11 +156,11 @@ test("resolveRoute asks paid consent for an explicit Codex ChatGPT runner agains
   const banner = confirm.mock.calls[0].arguments[0];
   assert.ok(
     banner.includes(
-      "Model:           GPT-6.1 Terra (Codex) (codex-chatgpt/gpt-6.1-terra)",
+      "Model:           GPT-6.2 Sol (Codex) (codex-chatgpt/gpt-6.2-sol)",
     ),
     `expected ${
       JSON.stringify(banner)
-    } to include "Model:           GPT-6.1 Terra (Codex) (codex-chatgpt/gpt-6.1-terra)"`,
+    } to include "Model:           GPT-6.2 Sol (Codex) (codex-chatgpt/gpt-6.2-sol)"`,
   );
   assert.ok(
     banner.includes("Tier:            2"),

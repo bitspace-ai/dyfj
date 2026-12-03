@@ -11,6 +11,9 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- Add a CodeQL workflow with SHA-pinned actions for pull requests to `main`,
+  pushes to `main`, and a weekly scheduled scan.
+
 - **Decision-gate contract and configuration (`BIT-1010`).** Workbench gains
   the provider-neutral seam for a non-generative decision model, and the
   configuration that will select one. `prototype/src/contract/decision.ts`
@@ -1031,6 +1034,50 @@ README are tracked separately in its Revision history section.
   come from.
 
 ### Changed
+
+- **The Rust REPL (`dyfj-repl`) visually separates operator input from replies
+  and renders Markdown output (`BIT-1024`).** On interactive terminals when
+  `NO_COLOR` is unset or empty, `core/dyfj-repl/src/style.rs` and
+  `core/dyfj-repl/src/terminal.rs` draw a dimmed full-width horizontal divider
+  above the prompt, highlight the `dyfj ❯ ` prompt (bold green) and operator
+  input (bold bright white) via `rustyline`'s `Highlighter` while leaving
+  approval prompts unhighlighted, and dim startup, activity, evidence, and
+  receipt lines. `core/dyfj-repl/src/markdown.rs` and `markdown_layout.rs` add
+  a block-buffered `pulldown-cmark` (`0.13.6`, `default-features = false`, with
+  `unicode-width` `0.2.2`) renderer. It runs `approval::visible_text` both
+  before parsing and on parser-decoded payloads (dropping `\r` and replacing
+  other literal and entity-decoded control characters except `\n`/`\t` with
+  `U+FFFD`), flushes at blank lines, ATX headings, and closed code fences
+  (64 KiB stream buffer cap, splitting oversized deltas and unbroken
+  lines on UTF-8 code-point boundaries), wraps prose within terminal
+  width (up to 104 columns), lays out column-wrapped GFM tables within terminal
+  width (up to 140 columns, falling back to wrapped key-value rows when columns
+  exceed terminal width), keeps fenced code blocks verbatim in cyan, and emits
+  OSC-8 hyperlinks for allowlisted `http(s)://`, `mailto:`, and single-slash
+  POSIX path targets on color TTYs (falling back to bounded `label (target)`
+  text for non-OSC-8 targets while omitting `javascript:`, `data:`, and
+  `vbscript:`). Non-TTY and `NO_COLOR` sessions omit the added SGR/OSC-8
+  styling and dividers and keep the plain `dyfj> ` prompt; replies are still
+  rendered and wrapped as plain-text Markdown.
+
+- **The Codex ChatGPT model catalog advances Astra and Sol to the GPT-6.2
+  generation (`BIT-1022`).** Migration
+  `schema/migrations/030_models_codex_gpt62_generation.sql` and
+  `schema/catalog/001_models.sql` add `codex-chatgpt/gpt-6.2-astra` (272,000
+  Codex context window; 128,000 max output inferred from the API model card)
+  and `codex-chatgpt/gpt-6.2-sol` (500,000 Codex context window; 128,000 max
+  output inferred from the API model card), carry any `models.active = FALSE`
+  flag from `codex-chatgpt/gpt-6-astra` and `codex-chatgpt/gpt-6.1-sol` onto
+  their replacements for catalog-routed `--model` selection, and remove those
+  two superseded slugs (use `codex-chatgpt/gpt-6.2-astra` and
+  `codex-chatgpt/gpt-6.2-sol` instead). `codex-chatgpt/gpt-6.1-terra` and
+  `codex-chatgpt/gpt-6-luna` remain in the catalog unchanged. The bare
+  `--runner codex-chatgpt` fallback default moves from
+  `codex-chatgpt/gpt-6.1-terra` to `codex-chatgpt/gpt-6.2-sol` (runtime
+  `CODEX_CONFIG` model, recorded `runner.modelSlug`, and explicit-runner
+  paid-consent preflight; as before, `--runner codex-chatgpt` uses its static
+  fallback descriptor rather than reading `models.active`). Source verification
+  is recorded in `schema/catalog/VERIFICATION-2026-12-01.md`.
 
 - **The Codex ChatGPT route runs on `@agentclientprotocol/codex-acp` 2.12.1
   (`BIT-1021`).** `prototype/package.json` and `CODEX_ACP_VERSION` move from
