@@ -129,9 +129,10 @@ export function doltEventReader(pool: DoltSelect): EventReader {
       const rows = await queryText(
         pool,
         "SELECT event_type, model_id, runner_profile FROM events " +
-          "WHERE session_id = ? AND (" +
-          "(event_type IN ('provider_call', 'model_response') " +
+          "WHERE session_id = ? " +
           "AND stop_reason IN ('stop', 'length', 'tool_use') " +
+          "AND (" +
+          "(event_type IN ('provider_call', 'model_response') " +
           "AND (provider_call_purpose IS NULL " +
           "OR provider_call_purpose <> 'context_compression') " +
           "AND model_id IS NOT NULL AND model_id <> '') " +
@@ -142,8 +143,7 @@ export function doltEventReader(pool: DoltSelect): EventReader {
       const row = rows[0];
       if (row === undefined) return null;
       return row.event_type === "agent_response"
-        ? row.model_id !== null && row.model_id !== undefined &&
-            row.model_id !== ""
+        ? typeof row.model_id === "string" && row.model_id !== ""
           ? { kind: "model", slug: row.model_id }
           : { kind: "runner", profile: row.runner_profile ?? "" }
         : { kind: "model", slug: row.model_id! };

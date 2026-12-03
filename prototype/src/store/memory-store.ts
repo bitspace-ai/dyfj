@@ -174,6 +174,12 @@ function isCompletedModelCall(row: Row): boolean {
     typeof row.model_id === "string" && row.model_id !== "";
 }
 
+/** An external-agent response that ran to a completed stop reason. */
+function isCompletedAgentResponse(row: Row): boolean {
+  return row.event_type === "agent_response" &&
+    COMPLETED_STOP_REASONS.has(String(row.stop_reason));
+}
+
 /** `created_at`, then insertion order, then `event_id`, ascending. */
 function compareEventOrder(a: StampedEvent, b: StampedEvent): number {
   return (a.row.created_at as Date).getTime() -
@@ -723,8 +729,7 @@ export class MemoryStore implements Store {
         const latest = this.#tables.events
           .filter((e) =>
             e.row.session_id === sessionId &&
-            (isCompletedModelCall(e.row) ||
-              e.row.event_type === "agent_response")
+            (isCompletedModelCall(e.row) || isCompletedAgentResponse(e.row))
           )
           .sort((a, b) => compareEventOrder(b, a))[0];
         if (latest === undefined) return Promise.resolve(null);

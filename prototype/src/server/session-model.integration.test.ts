@@ -58,7 +58,7 @@ const RETIRED_MODEL: ModelSeed = {
   active: false,
 };
 
-/** A catalog-routed Codex ACP model, matching schema/catalog/001_models.sql. */
+/** A hand-written catalog-routed Codex ACP model fixture. */
 const CODEX_SOL_MODEL: ModelSeed = {
   slug: "codex-chatgpt/gpt-6.2-sol",
   display_name: "GPT-6.2 Sol (Codex)",
@@ -336,6 +336,7 @@ test("a bare resume after an external-agent turn refuses instead of routing to t
         authz_basis: "test",
         runner_kind: "external_agent",
         runner_profile: "fixture",
+        stop_reason: "stop",
         content: "the runner's reply",
       })],
     });
@@ -482,6 +483,15 @@ test("a default-model catalog-routed external-agent session resumes automaticall
         assert.deepStrictEqual(first.runner.profile, "codex-chatgpt");
         assert.deepStrictEqual(first.runner.modelSlug, CODEX_SOL_MODEL.slug);
 
+        const listed = await client.request("models/list", {}) as {
+          models: Array<{ slug: string; routable: boolean }>;
+        };
+        const codexRow = listed.models.find((m) =>
+          m.slug === CODEX_SOL_MODEL.slug
+        );
+        assert.ok(codexRow !== undefined, "codex model should appear in models/list");
+        assert.strictEqual(codexRow.routable, true);
+
         const inspected = await client.request("sessions/inspect", {
           sessionId: first.sessionId,
         }) as { model: string | null; runner: string | null };
@@ -500,6 +510,69 @@ test("a default-model catalog-routed external-agent session resumes automaticall
       services,
       {
         defaultCompanionModel: CODEX_SOL_MODEL.slug,
+        trustWorkspaceInstructions: true,
+      },
+    );
+  } finally {
+    await sessionMap.shutdown();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("a bare follow-up turn restores a recorded catalog ACP model even when the default is native", async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), "dyfj-bit1039-restore-"));
+  const sessionMap = new AcpSessionHandleMap();
+  const run = engineServices([], {
+    models: [LOCAL_MODEL, CODEX_SOL_MODEL],
+    env: { DYFJ_TRUST_WORKSPACE_INSTRUCTIONS: "1" },
+  });
+  const services: WorkbenchRuntimeServices = {
+    ...run.services,
+    externalAgentRunner: {
+      run: (input) =>
+        runExternalAgentWorkbenchRuntime(input, {
+          store: run.store,
+          sessionMap,
+          resolveProfile: (profileSlug, ws) => ({
+            ...fixtureProfile(ws),
+            slug: profileSlug,
+          }),
+        }),
+    },
+  };
+  try {
+    await withServer(
+      run,
+      async (client) => {
+        const first = await client.request("turn", {
+          prompt: "first turn via explicit catalog ACP model",
+          workspaceRoot: workspace,
+          routingOptions: { modelId: CODEX_SOL_MODEL.slug },
+          approvePaidInference: true,
+        }) as ExternalTurnReply;
+        assert.deepStrictEqual(first.runner.profile, "codex-chatgpt");
+        assert.deepStrictEqual(first.runner.modelSlug, CODEX_SOL_MODEL.slug);
+
+        const inspected = await client.request("sessions/inspect", {
+          sessionId: first.sessionId,
+        }) as { model: string | null; runner: string | null };
+        assert.deepStrictEqual(inspected.model, CODEX_SOL_MODEL.slug);
+        assert.deepStrictEqual(inspected.runner, null);
+
+        // Turn 2 omits modelId while defaultCompanionModel is LOCAL_MODEL:
+        // landing on CODEX_SOL_MODEL proves restoration rather than default fallback.
+        const second = await client.request("turn", {
+          prompt: "bare second turn must restore codex, not fall back to local",
+          sessionId: first.sessionId,
+          approvePaidInference: true,
+        }) as ExternalTurnReply;
+        assert.deepStrictEqual(second.runner.profile, "codex-chatgpt");
+        assert.deepStrictEqual(second.runner.modelSlug, CODEX_SOL_MODEL.slug);
+        assert.strictEqual(run.transport.requests.length, 0);
+      },
+      services,
+      {
+        defaultCompanionModel: LOCAL_MODEL.slug,
         trustWorkspaceInstructions: true,
       },
     );
@@ -610,6 +683,7 @@ test("a resumed catalog-routed external-agent session refuses when its recorded 
       model_id: RETIRED_CODEX_MODEL.slug,
       runner_kind: "external_agent",
       runner_profile: "codex-chatgpt",
+      stop_reason: "stop",
       content: "earlier reply",
     })],
   });
@@ -637,6 +711,83 @@ test("a resumed catalog-routed external-agent session refuses when its recorded 
       assert.ok(
         error.message.includes("no longer routable"),
         `expected no longer routable refusal, got: ${error.message}`,
+      );
+    },
+    services,
+    {
+      defaultCompanionModel: CODEX_SOL_MODEL.slug,
+      trustWorkspaceInstructions: true,
+    },
+  );
+  assert.strictEqual(runnerCalls, 0, "external runner must not be invoked");
+});
+
+test("a resumed catalog-routed external-agent session refuses when its recorded model is removed", async () => {
+  const removedSlug = "codex-chatgpt/gpt-removed";
+  const run = engineServices([], {
+    models: [LOCAL_MODEL, CODEX_SOL_MODEL],
+    env: { DYFJ_TRUST_WORKSPACE_INSTRUCTIONS: "1" },
+  });
+  let runnerCalls = 0;
+  const services: WorkbenchRuntimeServices = {
+    ...run.services,
+    externalAgentRunner: {
+      run: () => {
+        runnerCalls += 1;
+        return Promise.reject(new Error("runner must not be called"));
+      },
+    },
+  };
+  const sessionId = "01TEST0000000000000000CDXM";
+  await createWorkbenchSession({
+    journal: run.store.journal,
+    sessionId,
+    slug: "workbench-removed-codex",
+    taskDescription: "earlier removed codex turn",
+    content: "{}",
+  });
+  await run.store.journal.commit({
+    events: [agentResponseEvent({
+      event_id: "01TEST0000000000000000ACM1",
+      session_id: sessionId,
+      trace_id: "trace-removed-codex",
+      span_id: "span-removed-codex",
+      principal_id: "user",
+      principal_type: "agent",
+      action: "respond",
+      resource: "codex-chatgpt",
+      authz_basis: "test",
+      model_id: removedSlug,
+      runner_kind: "external_agent",
+      runner_profile: "codex-chatgpt",
+      stop_reason: "stop",
+      content: "earlier reply",
+    })],
+  });
+  await withServer(
+    run,
+    async (client) => {
+      const inspected = await client.request("sessions/inspect", {
+        sessionId,
+      }) as { model: string | null; runner: string | null };
+      assert.deepStrictEqual(inspected.model, removedSlug);
+      assert.deepStrictEqual(inspected.runner, null);
+
+      const error = await captureRejection(() =>
+        client.request("turn", {
+          prompt: "carry on",
+          sessionId,
+          approvePaidInference: true,
+        })
+      );
+      assert.ok(error instanceof Error);
+      assert.ok(
+        error.message.includes(removedSlug),
+        `expected error to name ${removedSlug}, got: ${error.message}`,
+      );
+      assert.ok(
+        error.message.includes("not in the catalog"),
+        `expected not in the catalog refusal, got: ${error.message}`,
       );
     },
     services,
