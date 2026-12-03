@@ -2953,8 +2953,9 @@ Source-code strings used as subprocess fixtures are outside the static check.
 ### Code scanning
 
 The CodeQL workflow uses GitHub-hosted runners and the default query suite
-for Actions, JavaScript/TypeScript, Python and Rust. It targets pull requests
-to `main` and pushes to `main`. A weekly scan of the default branch is
+for Actions, JavaScript/TypeScript, Python and Rust. It scans pull requests
+opened, reopened, updated with new commits, or retargeted to `main` when
+`main` is their base. Each push to `main` has its own scan. A weekly scan of the default branch is
 scheduled for Mondays at 18:33 UTC.
 
 ### Dependency updates

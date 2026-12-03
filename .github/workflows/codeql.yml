@@ -3,6 +3,7 @@ name: CodeQL analysis
 on:
   pull_request:
     branches: [main]
+    types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
   schedule:
@@ -10,12 +11,12 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: codeql-analysis-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   analyze:
+    if: github.event.action != 'edited' || github.event.changes.base.ref.from != null
+    concurrency:
+      group: codeql-analysis-${{ matrix.language }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
