@@ -84,4 +84,9 @@ Both capture tools take `session_id` and `pane_id`, and optionally `lines`.
 The line limit defaults to 100 and accepts 1 to 100. The connector takes the
 last 16 KiB of Rex output before applying the line limit, so it may return fewer
 lines and the first may be partial. Under the example policy, designated panes
-can enter model context without a prompt. General capture requires approval.
+can enter model context without a prompt. Workbench asks before calling
+`capture_pane` under that policy. Clients that call the connector directly
+with its bearer token use the connector's configured session scope.
+
+Each Rex subprocess has a five-second deadline. The connector limits Rex
+metadata responses to 128 KiB before filtering them to the configured sessions.

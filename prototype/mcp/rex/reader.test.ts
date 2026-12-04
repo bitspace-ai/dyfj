@@ -71,6 +71,27 @@ test("list and inspect return only exposed session and layout metadata", async (
   ]);
 });
 
+test("inspection accepts a Rex window without focus", async () => {
+  const windowId = "window:01934567-89ab-7cde-8000-000000000021";
+  const reader = createRexReader({
+    sessions: new Map([[sessionId, new Set()]]),
+    run: async (args) => args[0] === "session"
+      ? JSON.stringify({
+        session_id: sessionId,
+        active_window_id: null,
+        windows: [{ window_id: windowId, focused_block_id: null }],
+      })
+      : '{"blocks":[]}',
+  });
+  assert.deepEqual(await reader.inspectSession(sessionId), {
+    session_id: sessionId,
+    label: "",
+    active_window_id: undefined,
+    windows: [{ window_id: windowId, label: "", focused_block_id: undefined }],
+    panes: [],
+  });
+});
+
 test("capture requests a bounded plain-text tail and clips output to lines and UTF-8 bytes", async () => {
   const reader = createRexReader({
     sessions: new Map([[sessionId, new Set([paneId])]]),

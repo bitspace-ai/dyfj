@@ -13,7 +13,8 @@ README are tracked separately in its Revision history section.
 
 - Add an optional local Rex MCP connector for scoped session inspection and
   bounded pane capture through Workbench at the loopback `/mcp` endpoint.
-  The connector accepts full IDs from Rex and reports actionable startup errors.
+  The connector accepts Rex's full UUID identifiers and reports common
+  configuration and listener errors at startup.
 
 - Add a CodeQL workflow with SHA-pinned actions for pull requests to `main`,
   pushes to `main`, and a weekly scheduled scan.

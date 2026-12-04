@@ -20,11 +20,11 @@ const label = z.string().nullish();
 const session = z.object({ session_id: z.string().regex(SESSION_ID), label });
 const window = z.object({
   window_id: z.string().regex(WINDOW_ID),
-  focused_block_id: z.string().regex(PANE_ID).optional(),
+  focused_block_id: z.string().regex(PANE_ID).nullish(),
   label,
 });
 const layout = session.extend({
-  active_window_id: z.string().regex(WINDOW_ID).optional(),
+  active_window_id: z.string().regex(WINDOW_ID).nullish(),
   windows: z.array(window).nullish(),
 });
 const pane = z.object({
@@ -109,11 +109,11 @@ export function createRexReader({
       return {
         session_id: result.session_id,
         label: cleanLabel(result.label),
-        active_window_id: result.active_window_id,
+        active_window_id: result.active_window_id ?? undefined,
         windows: (result.windows ?? []).map((entry) => ({
           window_id: entry.window_id,
           label: cleanLabel(entry.label),
-          focused_block_id: entry.focused_block_id,
+          focused_block_id: entry.focused_block_id ?? undefined,
         })),
         panes: blocks.map((entry) => ({
           block_id: entry.block_id,
