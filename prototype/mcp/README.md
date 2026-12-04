@@ -1,5 +1,7 @@
 # DYFJ Memory MCP Server
 
+See the [Rex MCP connector](rex/README.md) for local Rex session reads.
+
 Exposes a conservative Dolt-backed memory projection to any agent that speaks
 MCP. The standalone stdio server returns only memories classified `client_safe`
 or `public`; it does not expose private or shareable memory rows.

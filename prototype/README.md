@@ -6,6 +6,9 @@ This layer contains working prototype code for Workbench CLI, the JSON-RPC/UDS t
 
 If you want to understand DYFJ's stance on why prototype-and-substrate coexist in the same repo, read the project README at the repo root, especially the Layer 0 stance on Rust as a moving boundary.
 
+The [Rex MCP connector](mcp/rex/README.md) runs as a separate local process
+and uses Workbench’s existing external MCP tool configuration.
+
 ## Run it
 
 You'll need [Node.js](https://nodejs.org) 26 with npm: the runtime and the
