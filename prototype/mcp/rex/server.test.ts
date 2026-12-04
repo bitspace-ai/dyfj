@@ -10,8 +10,8 @@ import { createRexMcpHandler, createRexMcpServer } from "./server.ts";
 
 const endpoint = "http://127.0.0.1:43138/mcp";
 const bearer = "synthetic-not-a-real-rex-bearer-credential";
-const sessionId = "session:01AAAAAAAAAAAAAAAAAAAAAA18";
-const paneId = "block:01AAAAAAAAAAAAAAAAAAAAAA19";
+const sessionId = "session:01934567-89ab-7cde-8000-000000000001";
+const paneId = "block:01934567-89ab-7cde-8000-000000000011";
 
 test("the Rex MCP handler requires a bearer before constructing the server", async () => {
   const handler = createRexMcpHandler(bearer, () => assert.fail("unauthorized request reached MCP"));
@@ -51,9 +51,9 @@ test("Workbench prompts for general Rex capture and allows designated capture", 
       switch (args[0]) {
         case "ls": {
           if (rejectList) throw new Error("/private/synthetic-path-must-not-leak");
-          return JSON.stringify([{ session_id: sessionId, label: "Synthetic session" }]);
+          return JSON.stringify({ sessions: [{ session_id: sessionId, label: "Synthetic session" }] });
         }
-        case "block": return JSON.stringify([{ block_id: paneId }]);
+        case "block": return JSON.stringify({ blocks: [{ block_id: paneId }] });
         case "capture": return "synthetic output\n";
         default: return JSON.stringify({ session_id: sessionId });
       }

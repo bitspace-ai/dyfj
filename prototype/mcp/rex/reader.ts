@@ -2,9 +2,10 @@ import { Buffer } from "node:buffer";
 import { z } from "zod";
 import { sanitizeBoundaryText, stripAnsiEscapes } from "../../src/kernel/mod.ts";
 
-export const SESSION_ID = /^session:[0-9A-HJKMNP-TV-Z]{26}$/;
-export const PANE_ID = /^block:[0-9A-HJKMNP-TV-Z]{26}$/;
-const WINDOW_ID = /^window:[0-9A-HJKMNP-TV-Z]{26}$/;
+const FULL_ID = "(?:[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})";
+export const SESSION_ID = new RegExp(`^session:${FULL_ID}$`);
+export const PANE_ID = new RegExp(`^block:${FULL_ID}$`);
+const WINDOW_ID = new RegExp(`^window:${FULL_ID}$`);
 export const MAX_CAPTURE_LINES = 100;
 export const MAX_CAPTURE_BYTES = 16 * 1024;
 
@@ -15,7 +16,7 @@ export type RexRun = (
   options?: { tailBytes?: number; signal?: AbortSignal },
 ) => Promise<string>;
 
-const label = z.string().optional();
+const label = z.string().nullish();
 const session = z.object({ session_id: z.string().regex(SESSION_ID), label });
 const window = z.object({
   window_id: z.string().regex(WINDOW_ID),
@@ -26,11 +27,15 @@ const layout = session.extend({
   active_window_id: z.string().regex(WINDOW_ID).optional(),
   windows: z.array(window).nullish(),
 });
-const panes = z.array(z.object({
+const pane = z.object({
   block_id: z.string().regex(PANE_ID),
   window_id: z.string().regex(WINDOW_ID).optional(),
   label,
-})).nullable();
+});
+const paneList = z.array(pane).nullable();
+const blockOutput = z.union([z.object({ blocks: paneList }).transform(({ blocks }) => blocks), paneList]);
+const sessionList = z.array(z.object({ session_id: z.string(), label: z.unknown() })).nullable();
+const sessionOutput = z.union([z.object({ sessions: sessionList }).transform(({ sessions }) => sessions), sessionList]);
 
 function parseOutput<T>(stdout: string, schema: z.ZodType<T>): T {
   let decoded: unknown;
@@ -44,7 +49,7 @@ function parseOutput<T>(stdout: string, schema: z.ZodType<T>): T {
   return parsed.data;
 }
 
-function cleanLabel(value: string | undefined): string {
+function cleanLabel(value: string | null | undefined): string {
   return sanitizeBoundaryText(stripAnsiEscapes(value ?? ""), 256);
 }
 
@@ -78,7 +83,7 @@ export function createRexReader({
   async function sessionPanes(sessionId: string, signal?: AbortSignal) {
     return parseOutput(
       await run(["block", "ls", "--session", sessionId, "--json"], { signal }),
-      panes,
+      blockOutput,
     ) ?? [];
   }
 
@@ -86,11 +91,11 @@ export function createRexReader({
     async listSessions(signal?: AbortSignal) {
       const result = parseOutput(
         await run(["ls", "--json", "--short=false"], { signal }),
-        z.array(session).nullable(),
+        sessionOutput,
       ) ?? [];
       return result.filter((entry) => sessions.has(entry.session_id)).map((entry) => ({
         session_id: entry.session_id,
-        label: cleanLabel(entry.label),
+        label: cleanLabel(typeof entry.label === "string" ? entry.label : undefined),
       }));
     },
     async inspectSession(sessionId: string, signal?: AbortSignal) {

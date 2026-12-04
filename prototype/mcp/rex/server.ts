@@ -13,6 +13,7 @@ import { createRexRun } from "./process.ts";
 import { createRexReader, MAX_CAPTURE_LINES, PANE_ID, RexReadError, SESSION_ID } from "./reader.ts";
 
 const DEFAULT_PORT = 43138;
+class RexStartupError extends Error {}
 const CAPTURE_ARGUMENTS = z.strictObject({
   session_id: z.string(),
   pane_id: z.string(),
@@ -62,7 +63,7 @@ export function createRexMcpServer(reader: ReturnType<typeof createRexReader>): 
 
 export function createRexMcpHandler(bearer: string, buildServer: () => McpServer) {
   if (!/^[A-Za-z0-9._~+/-]{32,256}={0,2}$/.test(bearer)) {
-    throw new Error("Set REX_MCP_BEARER to a dedicated bearer token of at least 32 characters");
+    throw new RexStartupError("Set REX_MCP_BEARER to a token of 32 to 256 letters, digits or ._~+/- characters, with up to two trailing = signs");
   }
   const authorization = Buffer.from(`Bearer ${bearer}`);
   const mcp = createMcpHandler(buildServer, { legacy: "reject", maxRequestBodySize: 32 * 1024 });
@@ -99,7 +100,7 @@ export async function startRexMcpServer({
     });
     void (async () => {
       const host = `127.0.0.1:${boundPort}`;
-      if (incoming.headers.host !== host) {
+      if (incoming.headers.host !== host && !(boundPort === 80 && incoming.headers.host === "127.0.0.1")) {
         outgoing.writeHead(403).end();
         return;
       }
@@ -137,6 +138,10 @@ export async function startRexMcpServer({
     });
   } catch (error) {
     await mcp.close();
+    if (error instanceof Error && "code" in error) {
+      if (error.code === "EADDRINUSE") throw new RexStartupError(`Rex MCP port ${port} is already in use`);
+      if (error.code === "EACCES") throw new RexStartupError(`Rex MCP cannot bind port ${port}. Check the port permissions`);
+    }
     throw error;
   }
   const address = http.address();
@@ -166,10 +171,19 @@ const CONFIG = z.strictObject({
 async function main() {
   const configPath = process.argv[2];
   if (process.argv.length !== 3 || configPath === undefined) {
-    throw new Error("Usage: node prototype/mcp/rex/server.ts <config.json>");
+    throw new RexStartupError("Usage: node prototype/mcp/rex/server.ts <config.json>");
   }
-  const parsed = CONFIG.safeParse(JSON.parse(await readFile(configPath, "utf8")));
-  if (!parsed.success) throw new Error("Rex MCP configuration is invalid");
+  const source = await readFile(configPath, "utf8").catch(() => {
+    throw new RexStartupError("Rex MCP could not read the configuration file. Check the path and permissions");
+  });
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(source);
+  } catch {
+    throw new RexStartupError("Rex MCP configuration contains invalid JSON");
+  }
+  const parsed = CONFIG.safeParse(decoded);
+  if (!parsed.success) throw new RexStartupError("Rex MCP configuration has invalid fields. Check the paths, port and full Rex IDs");
   const config = parsed.data;
   const reader = createRexReader({
     sessions: new Map(Object.entries(config.sessions).map(([key, panes]) => [key, new Set(panes)])),
@@ -189,8 +203,8 @@ async function main() {
 }
 
 if (import.meta.main) {
-  await main().catch(() => {
-    console.error("Rex MCP could not start or stop. Check the configuration, bearer token and listener port.");
+  await main().catch((error: unknown) => {
+    console.error(error instanceof RexStartupError ? error.message : "Rex MCP could not start or stop");
     process.exitCode = 1;
   });
 }

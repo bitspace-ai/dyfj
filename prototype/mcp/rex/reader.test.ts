@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRexReader } from "./reader.ts";
 
-const sessionId = "session:01AAAAAAAAAAAAAAAAAAAAAA18";
-const paneId = "block:01AAAAAAAAAAAAAAAAAAAAAA19";
-const otherPaneId = "block:01AAAAAAAAAAAAAAAAAAAAAA20";
-const otherSessionId = "session:01AAAAAAAAAAAAAAAAAAAAAA21";
+const sessionId = "session:01934567-89ab-7cde-8000-000000000001";
+const paneId = "block:01934567-89ab-7cde-8000-000000000011";
+const otherPaneId = "block:01934567-89ab-7cde-8000-000000000012";
+const otherSessionId = "session:01934567-89ab-7cde-8000-000000000002";
 
 test("designated capture rejects unknown targets before invoking Rex", async () => {
   const calls: string[][] = [];
@@ -27,7 +27,7 @@ test("capture checks pane membership before requesting terminal output", async (
     sessions: new Map([[sessionId, new Set([paneId])]]),
     run: async (args) => {
       calls.push([...args]);
-      return "[]";
+      return '{"blocks":[]}';
     },
   });
   await assert.rejects(reader.capturePane(sessionId, paneId, 10, true), /does not belong to the selected session/);
@@ -35,23 +35,24 @@ test("capture checks pane membership before requesting terminal output", async (
 });
 
 test("list and inspect return only exposed session and layout metadata", async () => {
-  const windowId = "window:01AAAAAAAAAAAAAAAAAAAAAA22";
+  const windowId = "window:01934567-89ab-7cde-8000-000000000021";
   const calls: string[][] = [];
   const reader = createRexReader({
     sessions: new Map([[sessionId, new Set([paneId])]]),
     run: async (args) => {
       calls.push([...args]);
       switch (args[0]) {
-        case "ls": return JSON.stringify([
+        case "ls": return JSON.stringify({ sessions: [
           { session_id: sessionId, label: "Synthetic session", path: "omitted" },
           { session_id: otherSessionId, label: "Hidden" },
-        ]);
+          { session_id: "unrecognized-hidden-id", label: null },
+        ] });
         case "session": return JSON.stringify({
           session_id: sessionId,
           active_window_id: windowId,
           windows: [{ window_id: windowId, focused_block_id: paneId }],
         });
-        default: return JSON.stringify([{ block_id: paneId, window_id: windowId }]);
+        default: return JSON.stringify({ blocks: [{ block_id: paneId, window_id: windowId }] });
       }
     },
   });
@@ -74,7 +75,7 @@ test("capture requests a bounded plain-text tail and clips output to lines and U
   const reader = createRexReader({
     sessions: new Map([[sessionId, new Set([paneId])]]),
     run: async (args, options) => {
-      if (args[0] === "block") return JSON.stringify([{ block_id: paneId }]);
+      if (args[0] === "block") return JSON.stringify({ blocks: [{ block_id: paneId }] });
       assert.deepEqual(args, ["capture", "--session", sessionId, "--block", paneId, "--format", "text", "--trim"]);
       assert.equal(options?.tailBytes, 16 * 1024);
       return "omitted\n\u001b[31mfirst\u001b[0m\nsecond\n";
@@ -84,7 +85,7 @@ test("capture requests a bounded plain-text tail and clips output to lines and U
   const multibyte = createRexReader({
     sessions: new Map([[sessionId, new Set([paneId])]]),
     run: async (args) => args[0] === "block"
-      ? JSON.stringify([{ block_id: paneId }])
+      ? JSON.stringify({ blocks: [{ block_id: paneId }] })
       : "🙂".repeat(5000) + "\n",
   });
   const result = await multibyte.capturePane(sessionId, paneId, 1, true);

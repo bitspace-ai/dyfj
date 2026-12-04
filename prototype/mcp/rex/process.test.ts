@@ -6,7 +6,7 @@ import process from "node:process";
 import { test } from "node:test";
 import { createRexRun } from "./process.ts";
 
-test("the Rex runner pins its endpoint and retains only bounded stdout", async (context) => {
+test("the Rex runner pins its endpoint, returns the requested tail and rejects oversized metadata", async (context) => {
   const directory = await mkdtemp(join(tmpdir(), "rex-mcp-test-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
   const executable = join(directory, "rex-fixture");

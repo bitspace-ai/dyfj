@@ -15,7 +15,8 @@ server. Use `rex ls --json --short=false` and
 Save a JSON configuration outside the checkout. Replace these example paths
 and IDs with the server executable, socket and sessions you want to expose.
 Each session maps to the pane IDs that qualify as designated work panes.
-Use an empty list to require Workbench approval for all captures in a session.
+Use an empty list to disable designated capture for a session. The example
+Workbench policy below asks for approval on all general captures.
 
 ```json
 {
@@ -23,14 +24,15 @@ Use an empty list to require Workbench approval for all captures in a session.
   "socket_path": "/absolute/path/to/rex/server.sock",
   "port": 43138,
   "sessions": {
-    "session:01AAAAAAAAAAAAAAAAAAAAAA18": ["block:01AAAAAAAAAAAAAAAAAAAAAA19"],
-    "session:01AAAAAAAAAAAAAAAAAAAAAA21": []
+    "session:01934567-89ab-7cde-8000-000000000001": ["block:01934567-89ab-7cde-8000-000000000011"],
+    "session:01934567-89ab-7cde-8000-000000000002": []
   }
 }
 ```
 
-Store a dedicated random bearer token of at least 32 characters in your
-credential manager. Supply it in `REX_MCP_BEARER` when starting the connector.
+Store a dedicated random bearer token in your credential manager. Use 32 to
+256 characters from `A-Z a-z 0-9 . _ ~ + / -`, optionally followed by up to two
+`=` signs. Supply it in `REX_MCP_BEARER` when starting the connector.
 This example uses the 1Password CLI. Substitute your own credential resolver
 if you use another manager.
 
@@ -40,8 +42,8 @@ REX_MCP_BEARER="$(op read 'op://example-vault/rex-mcp/token')" \
 ```
 
 The connector binds to `127.0.0.1` on the configured port, which defaults to
-`43138`. It checks the bearer on every request. It queries the configured Unix
-socket with autostart disabled. Stop the connector with Ctrl-C.
+`43138`. It requires the bearer for `/mcp` requests. It queries the configured
+Unix socket with autostart disabled. Stop the connector with Ctrl-C.
 
 ## Configure Workbench
 
@@ -79,5 +81,7 @@ enabled, the same Workbench tool policy applies to Codex turns.
 | `capture_pane` | Recent plain text from a pane in an exposed session. Workbench asks before calling it with the example configuration. |
 
 Both capture tools take `session_id` and `pane_id`, and optionally `lines`.
-The default and maximum are 100 lines. Each capture returns at most 16 KiB.
-Choose designated panes whose terminal output may enter the model context.
+The line limit defaults to 100 and accepts 1 to 100. The connector takes the
+last 16 KiB of Rex output before applying the line limit, so it may return fewer
+lines and the first may be partial. Under the example policy, designated panes
+can enter model context without a prompt. General capture requires approval.
