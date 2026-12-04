@@ -103,12 +103,17 @@ export async function startRexMcpServer({
         outgoing.writeHead(403).end();
         return;
       }
+      const target = incoming.url ?? "";
+      if (target.split("?", 1)[0] !== "/mcp") {
+        outgoing.writeHead(404).end();
+        return;
+      }
       const method = incoming.method ?? "GET";
       const headers = new Headers();
       for (const [name, values] of Object.entries(incoming.headersDistinct)) {
         for (const value of values ?? []) headers.append(name, value);
       }
-      const response = await mcp.fetch(new Request(`http://${host}/mcp`, {
+      const response = await mcp.fetch(new Request(`http://${host}${target}`, {
         method,
         headers,
         signal: abort.signal,

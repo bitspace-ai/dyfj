@@ -15,6 +15,10 @@ test("the Workbench external MCP adapter discovers Rex over a bearer-protected l
   });
   try {
     assert.equal((await fetch(listener.url)).status, 401);
+    assert.equal((await fetch(`${listener.url}?probe=1`)).status, 401);
+    for (const path of ["/", "/other", "/mcp/"]) {
+      assert.equal((await fetch(new URL(path, listener.url))).status, 404, path);
+    }
     const config: McpHttpServerConfig = {
       id: "rex",
       transport: "streamable_http",
