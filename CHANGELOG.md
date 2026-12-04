@@ -11,6 +11,9 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- Add an optional local Rex MCP connector for scoped session inspection and
+  bounded pane capture through Workbench.
+
 - Add a CodeQL workflow with SHA-pinned actions for pull requests to `main`,
   pushes to `main`, and a weekly scheduled scan.
 

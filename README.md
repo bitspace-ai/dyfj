@@ -1033,6 +1033,9 @@ runtime (`dyfj stop`, then start it again) after changing the list. Only
 
 ### Configured external MCP tools
 
+The optional [Rex MCP connector](prototype/mcp/rex/README.md) uses this
+interface for scoped session inspection and terminal capture.
+
 The daily-driver runtime can expose an exact allowlist of tools from configured
 MCP Streamable HTTP servers. This first client surface pins MCP revision
 `2026-07-28`; it does not add stdio servers, OAuth, resources, or prompts. Use
@@ -4233,3 +4236,4 @@ Document revisions only. Code and behavior changes are tracked in
   block-buffered `pulldown-cmark` Markdown, word-wrap, and GFM table rendering
   in "Build the core" and `core/README.md`.
 - 2026-12-02 - Document the CodeQL workflow triggers and language coverage.
+- 2026-12-03 - Link the optional Rex connector and its Workbench configuration.
