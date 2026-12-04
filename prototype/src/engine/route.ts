@@ -179,6 +179,8 @@ export type ResolvedRoute =
     runner: "acp";
     selection: AcpRunnerSelection;
     routingOptions: WorkbenchRoutingOptions;
+    /** Catalog model slug when this ACP route was selected from the model catalog. */
+    catalogModelSlug?: string;
   };
 
 /** The model an ACP route bills against, for its paid preflight. */
@@ -212,6 +214,7 @@ async function selectedAcpRoute(
     selection: AcpRunnerSelection;
     model: AcpRouteModel;
     routingOptions: WorkbenchRoutingOptions;
+    catalogModelSlug: string;
   } | null
 > {
   try {
@@ -266,6 +269,7 @@ async function selectedAcpRoute(
         ...request.routingOptions,
         modelId: selection.selected.slug,
       },
+      catalogModelSlug: selection.selected.slug,
     };
   } catch (error) {
     if (
@@ -293,6 +297,7 @@ export async function resolveRoute(
     selection: AcpRunnerSelection;
     model: AcpRouteModel | null;
     routingOptions: WorkbenchRoutingOptions;
+    catalogModelSlug?: string;
   } | null;
   if (request.runner?.kind === "acp") {
     route = {
@@ -350,6 +355,9 @@ export async function resolveRoute(
     routingOptions: defaultEffort === undefined
       ? route.routingOptions
       : { ...route.routingOptions, reasoningEffort: defaultEffort },
+    ...(route.catalogModelSlug === undefined
+      ? {}
+      : { catalogModelSlug: route.catalogModelSlug }),
   };
 }
 

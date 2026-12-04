@@ -458,7 +458,7 @@ export function storeConformance(subject: StoreConformanceSubject): void {
         kind: "model",
         slug: "responded",
       });
-      // A later external-agent turn names its runner instead.
+      // A later external-agent turn without a catalog model names its runner.
       await subject.tick();
       await commitEvents(
         store,
@@ -467,11 +467,71 @@ export function storeConformance(subject: StoreConformanceSubject): void {
           action: "invoke",
           runner_kind: "external_agent",
           runner_profile: "fixture",
+          stop_reason: "stop",
         }),
       );
       assert.deepStrictEqual(await store.events.latestRun("S1"), {
         kind: "runner",
         profile: "fixture",
+      });
+      // An empty-string model_id on agent_response also falls back to runner.
+      await subject.tick();
+      await commitEvents(
+        store,
+        event({
+          event_type: "agent_response",
+          action: "respond",
+          model_id: "",
+          runner_kind: "external_agent",
+          runner_profile: "codex-chatgpt",
+          stop_reason: "stop",
+        }),
+      );
+      assert.deepStrictEqual(await store.events.latestRun("S1"), {
+        kind: "runner",
+        profile: "codex-chatgpt",
+      });
+      // A completed catalog-routed external-agent turn records model_id and restores as a model.
+      await subject.tick();
+      await commitEvents(
+        store,
+        event({
+          event_type: "agent_response",
+          action: "respond",
+          model_id: "codex-chatgpt/gpt-6.2-sol",
+          runner_kind: "external_agent",
+          runner_profile: "codex-chatgpt",
+          stop_reason: "stop",
+        }),
+      );
+      assert.deepStrictEqual(await store.events.latestRun("S1"), {
+        kind: "model",
+        slug: "codex-chatgpt/gpt-6.2-sol",
+      });
+      // Cancelled or failed external-agent turns do not count, even with model_id set.
+      await subject.tick();
+      await commitEvents(
+        store,
+        event({
+          event_type: "agent_response",
+          action: "respond",
+          model_id: "codex-chatgpt/aborted-model",
+          runner_kind: "external_agent",
+          runner_profile: "codex-chatgpt",
+          stop_reason: "aborted",
+        }),
+        event({
+          event_type: "agent_response",
+          action: "respond",
+          model_id: "codex-chatgpt/errored-model",
+          runner_kind: "external_agent",
+          runner_profile: "codex-chatgpt",
+          stop_reason: "error",
+        }),
+      );
+      assert.deepStrictEqual(await store.events.latestRun("S1"), {
+        kind: "model",
+        slug: "codex-chatgpt/gpt-6.2-sol",
       });
     },
   );

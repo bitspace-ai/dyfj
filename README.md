@@ -1545,13 +1545,16 @@ open `clients` and its `inFlightTurns`, and `runtime/stop` with
 connected or a turn is in flight; older clients ignore the added fields.
 `sessions/inspect` returns one session's record, workspace, recorded model (the
 model of its latest completed `provider_call` or `model_response`, compression
-calls excluded, or null), the external-agent runner profile when a later `agent_response` shows
-its latest turn ran on one (else null), and event count.
+calls excluded, or of a later completed catalog-routed `agent_response` that
+recorded `model_id`, else null), the external-agent runner profile when a later
+completed `agent_response` recorded no catalog model (else null), and event
+count.
 A turn that names an existing session and no model, tier or hint of its own
-runs on that recorded model, with the route reason `session_model`; a recorded
-model that is no longer routable, or a session whose latest turn ran on an
-external-agent runner, refuses the turn rather than falling back to the
-configured default or an older model.
+runs on that recorded model (with route reason `session_model` on native
+routes); a recorded model that is no longer routable, or a session whose latest
+completed turn ran on an external-agent runner with no recorded catalog model,
+refuses the turn rather than falling back to the configured default or an older
+model.
 `ideas/mark` records a candidate idea against a session, optionally anchored to
 one of its events, and `packets/draft` drafts a work packet (title, source
 context, operator intent, proposed acceptance criteria, verifier provenance)

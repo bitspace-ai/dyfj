@@ -1290,6 +1290,28 @@ README are tracked separately in its Revision history section.
 
 ### Fixed
 
+- **Catalog-routed external-agent sessions restore their recorded model on bare
+  follow-up turns (`BIT-1039`).** Configuring a catalog ACP model (such as
+  `codex-chatgpt/gpt-6.2-sol`) as the runtime default and starting a session
+  without an explicit `--model` previously succeeded on Turn 1 and failed on
+  Turn 2 with `SessionRunnerNotRestorableError`, because `agent_response`
+  omitted `model_id` and `events.latestRun` treated every `agent_response` as
+  an unrestorable runner. `resolveRoute` (`prototype/src/engine/route.ts`) now
+  carries `catalogModelSlug` for catalog-selected ACP routes into
+  `runExternalAgentWorkbenchRuntime` (`prototype/src/external-agent-runtime.ts`),
+  which records `model_id` on `agent_response`. `latestRun` in both
+  `prototype/src/store/dolt-readers.ts` and `prototype/src/store/memory-store.ts`
+  now filters `agent_response` to completed stop reasons (`stop`, `length`, or
+  `tool_use`, matching `provider_call` and `model_response`) and restores
+  `{ kind: "model", slug }` when `model_id` is a non-empty string. For turns
+  written after this change, `sessions/inspect` reports `model` (and
+  `runner: null`) and a bare follow-up `turn` RPC restores the recorded catalog
+  slug rather than falling back to the configured default (refusing if that
+  slug was later deactivated or removed from the catalog). Explicit `--runner`
+  turns and older `agent_response` rows with `model_id = NULL` continue to
+  return `{ kind: "runner", profile }` and refuse bare resume with
+  `SessionRunnerNotRestorableError`.
+
 - **Instruction trust binds to the workspace a Codex turn actually launches in
   (`BIT-982`).** Route resolution answers the trust question before the paid
   preflight runs, and the launch happens after it, so anything that moved the

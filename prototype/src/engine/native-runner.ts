@@ -93,6 +93,9 @@ export async function runWorkbenchRuntime(
         }),
       routingOptions: route.routingOptions,
       runner: route.selection,
+      ...(route.catalogModelSlug === undefined
+        ? {}
+        : { catalogModelSlug: route.catalogModelSlug }),
     });
   }
 

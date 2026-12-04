@@ -174,6 +174,12 @@ function isCompletedModelCall(row: Row): boolean {
     typeof row.model_id === "string" && row.model_id !== "";
 }
 
+/** An external-agent response that ran to a completed stop reason. */
+function isCompletedAgentResponse(row: Row): boolean {
+  return row.event_type === "agent_response" &&
+    COMPLETED_STOP_REASONS.has(String(row.stop_reason));
+}
+
 /** `created_at`, then insertion order, then `event_id`, ascending. */
 function compareEventOrder(a: StampedEvent, b: StampedEvent): number {
   return (a.row.created_at as Date).getTime() -
@@ -723,17 +729,19 @@ export class MemoryStore implements Store {
         const latest = this.#tables.events
           .filter((e) =>
             e.row.session_id === sessionId &&
-            (isCompletedModelCall(e.row) ||
-              e.row.event_type === "agent_response")
+            (isCompletedModelCall(e.row) || isCompletedAgentResponse(e.row))
           )
           .sort((a, b) => compareEventOrder(b, a))[0];
         if (latest === undefined) return Promise.resolve(null);
         return Promise.resolve(
           latest.row.event_type === "agent_response"
-            ? {
-              kind: "runner",
-              profile: String(latest.row.runner_profile ?? ""),
-            }
+            ? typeof latest.row.model_id === "string" &&
+                latest.row.model_id !== ""
+              ? { kind: "model", slug: latest.row.model_id }
+              : {
+                kind: "runner",
+                profile: String(latest.row.runner_profile ?? ""),
+              }
             : { kind: "model", slug: String(latest.row.model_id) },
         );
       },

@@ -156,8 +156,9 @@ export function buildSessionsHandlers(deps: SessionsHandlerDeps): RpcHandlers {
       return {
         session,
         workspace: workspaceRec.workspace,
-        // The native model the session last ran on, or the external-agent
-        // runner profile when its latest turn ran on one; one is null.
+        // The catalog model the session last ran on (native or catalog-routed
+        // external-agent), or the external-agent runner profile when its latest
+        // turn recorded no catalog model; one is null.
         model: lastRun?.kind === "model" ? lastRun.slug : null,
         runner: lastRun?.kind === "runner" ? lastRun.profile : null,
         // Lineage and posture from the session's earliest session_start

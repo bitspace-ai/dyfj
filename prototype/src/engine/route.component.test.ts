@@ -249,6 +249,7 @@ test("resolveRoute routes a selected fixture ACP model to the fixture runner wit
     runner: "acp",
     selection: { kind: "acp", profile: "fixture" },
     routingOptions: { modelId: "fixture", hint: "code" },
+    catalogModelSlug: "fixture",
   });
 });
 
@@ -261,6 +262,7 @@ test("resolveRoute routes a configured default ACP model and pins its slug", asy
     runner: "acp",
     selection: { kind: "acp", profile: "fixture" },
     routingOptions: { modelId: "fixture" },
+    catalogModelSlug: "fixture",
   });
 });
 
@@ -335,6 +337,7 @@ test("resolveRoute returns an approved selected Codex ChatGPT model", async () =
     runner: "acp",
     selection: { kind: "acp", profile: "codex-chatgpt" },
     routingOptions: { modelId: CODEX_TERRA.slug },
+    catalogModelSlug: CODEX_TERRA.slug,
   });
 });
 
