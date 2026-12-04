@@ -71,9 +71,9 @@ test("list and inspect return only exposed session and layout metadata", async (
   ]);
 });
 
-test("inspection accepts missing focus and detached Rex panes", async () => {
+test("inspection accepts null and omitted focus fields", async () => {
   const windowId = "window:01934567-89ab-7cde-8000-000000000021";
-  const reader = createRexReader({
+  const nullFocus = createRexReader({
     sessions: new Map([[sessionId, new Set()]]),
     run: async (args) => args[0] === "session"
       ? JSON.stringify({
@@ -81,15 +81,73 @@ test("inspection accepts missing focus and detached Rex panes", async () => {
         active_window_id: null,
         windows: [{ window_id: windowId, focused_block_id: null }],
       })
-      : JSON.stringify({ blocks: [{ block_id: paneId, placement: "detached", window_id: null }] }),
+      : JSON.stringify({ blocks: [] }),
   });
-  assert.deepEqual(await reader.inspectSession(sessionId), {
+  assert.deepEqual(await nullFocus.inspectSession(sessionId), {
     session_id: sessionId,
     label: "",
     active_window_id: undefined,
     windows: [{ window_id: windowId, label: "", focused_block_id: undefined }],
-    panes: [{ block_id: paneId, label: "", window_id: undefined }],
+    panes: [],
   });
+  const omittedFocus = createRexReader({
+    sessions: new Map([[sessionId, new Set()]]),
+    run: async (args) => args[0] === "session"
+      ? JSON.stringify({
+        session_id: sessionId,
+        windows: [{ window_id: windowId }],
+      })
+      : JSON.stringify({ blocks: [] }),
+  });
+  assert.deepEqual(await omittedFocus.inspectSession(sessionId), {
+    session_id: sessionId,
+    label: "",
+    active_window_id: undefined,
+    windows: [{ window_id: windowId, label: "", focused_block_id: undefined }],
+    panes: [],
+  });
+});
+
+test("inspection keeps placed and detached Rex panes and rejects mismatched placement", async () => {
+  const windowId = "window:01934567-89ab-7cde-8000-000000000021";
+  const reader = createRexReader({
+    sessions: new Map([[sessionId, new Set()]]),
+    run: async (args) => args[0] === "session"
+      ? JSON.stringify({
+        session_id: sessionId,
+        active_window_id: windowId,
+        windows: [{ window_id: windowId, focused_block_id: paneId }],
+      })
+      : JSON.stringify({
+        blocks: [
+          { block_id: paneId, placement: "placed", window_id: windowId },
+          { block_id: otherPaneId, placement: "detached", window_id: null },
+        ],
+      }),
+  });
+  assert.deepEqual(await reader.inspectSession(sessionId), {
+    session_id: sessionId,
+    label: "",
+    active_window_id: windowId,
+    windows: [{ window_id: windowId, label: "", focused_block_id: paneId }],
+    panes: [
+      { block_id: paneId, label: "", placement: "placed", window_id: windowId },
+      { block_id: otherPaneId, label: "", placement: "detached", window_id: undefined },
+    ],
+  });
+  for (const invalidBlock of [
+    { block_id: paneId, placement: "placed", window_id: null },
+    { block_id: paneId, placement: "detached", window_id: windowId },
+    { block_id: paneId, window_id: null },
+  ]) {
+    const mismatched = createRexReader({
+      sessions: new Map([[sessionId, new Set()]]),
+      run: async (args) => args[0] === "session"
+        ? JSON.stringify({ session_id: sessionId, windows: [] })
+        : JSON.stringify({ blocks: [invalidBlock] }),
+    });
+    await assert.rejects(mismatched.inspectSession(sessionId), /unexpected response/);
+  }
 });
 
 test("capture requests a bounded plain-text tail and clips output to lines and UTF-8 bytes", async () => {

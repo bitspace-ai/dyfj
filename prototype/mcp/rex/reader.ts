@@ -29,9 +29,16 @@ const layout = session.extend({
 });
 const pane = z.object({
   block_id: z.string().regex(PANE_ID),
+  placement: z.enum(["placed", "detached"]).optional(),
   window_id: z.string().regex(WINDOW_ID).nullish(),
   label,
-});
+}).refine((entry) =>
+  entry.placement === "placed"
+    ? typeof entry.window_id === "string"
+    : entry.placement === "detached"
+    ? entry.window_id == null
+    : entry.window_id !== null
+);
 const paneList = z.array(pane).nullable();
 const blockOutput = z.union([z.object({ blocks: paneList }).transform(({ blocks }) => blocks), paneList]);
 const sessionList = z.array(z.object({ session_id: z.string(), label: z.unknown() })).nullable();
@@ -118,6 +125,7 @@ export function createRexReader({
         panes: blocks.map((entry) => ({
           block_id: entry.block_id,
           label: cleanLabel(entry.label),
+          ...(entry.placement === undefined ? {} : { placement: entry.placement }),
           window_id: entry.window_id ?? undefined,
         })),
       };
