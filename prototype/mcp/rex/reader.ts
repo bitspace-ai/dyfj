@@ -29,7 +29,7 @@ const layout = session.extend({
 });
 const pane = z.object({
   block_id: z.string().regex(PANE_ID),
-  window_id: z.string().regex(WINDOW_ID).optional(),
+  window_id: z.string().regex(WINDOW_ID).nullish(),
   label,
 });
 const paneList = z.array(pane).nullable();
@@ -118,7 +118,7 @@ export function createRexReader({
         panes: blocks.map((entry) => ({
           block_id: entry.block_id,
           label: cleanLabel(entry.label),
-          window_id: entry.window_id,
+          window_id: entry.window_id ?? undefined,
         })),
       };
     },

@@ -71,7 +71,7 @@ test("list and inspect return only exposed session and layout metadata", async (
   ]);
 });
 
-test("inspection accepts a Rex window without focus", async () => {
+test("inspection accepts missing focus and detached Rex panes", async () => {
   const windowId = "window:01934567-89ab-7cde-8000-000000000021";
   const reader = createRexReader({
     sessions: new Map([[sessionId, new Set()]]),
@@ -81,14 +81,14 @@ test("inspection accepts a Rex window without focus", async () => {
         active_window_id: null,
         windows: [{ window_id: windowId, focused_block_id: null }],
       })
-      : '{"blocks":[]}',
+      : JSON.stringify({ blocks: [{ block_id: paneId, placement: "detached", window_id: null }] }),
   });
   assert.deepEqual(await reader.inspectSession(sessionId), {
     session_id: sessionId,
     label: "",
     active_window_id: undefined,
     windows: [{ window_id: windowId, label: "", focused_block_id: undefined }],
-    panes: [],
+    panes: [{ block_id: paneId, label: "", window_id: undefined }],
   });
 });
 
