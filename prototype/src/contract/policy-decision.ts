@@ -10,6 +10,13 @@
  * here calls required, ordered or fixed text is an obligation on whatever builds
  * the value, and no part of this file verifies one.
  *
+ * Nothing builds a request, a result or a record from these types yet, so no
+ * obligation here has a producer and no decision is recorded in this shape. The
+ * four-argument cap on a command's declared scoping arguments and which
+ * commands may offer a grant are requirements on the declaration validation and
+ * the grant consumers still to be written, not on anything that exists; the
+ * helper in `tools/policy-decision.ts` projects audit evidence only.
+ *
  * This file is policy, and stays separate from `contract/decision.ts`, which
  * describes the model-judgment seam. Neither re-exports the other. The
  * deterministic mappings onto these types live in `tools/policy-decision.ts`
@@ -57,7 +64,11 @@ export interface OperationActor {
   readonly principalId: string;
   readonly principalType: "human" | "agent" | "service";
   readonly sessionId: string;
-  /** Set on a dispatched child. Grants are never looked up under it. */
+  /**
+   * Set on a dispatched child. Grants are never looked up under it, and any
+   * consumer that looks a grant up in the parent session has to keep that rule:
+   * nothing here enforces it, and nothing reads this field yet.
+   */
   readonly parentSessionId?: string;
   readonly route: "native" | "acp";
   /** e.g. "codex-chatgpt"; absent on native turns. */
@@ -82,11 +93,16 @@ export interface OperationTarget {
   readonly acpKind?: string;
 }
 
-/** Identifier-shaped values only. A scoping value that does not match makes the call not grantable. */
+/**
+ * Identifier-shaped values only. A memo of what a scoping value is allowed to
+ * look like; nothing in this file or in the mappings applies it to a
+ * declaration.
+ */
 export const SCOPE_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,127}$/;
 /**
- * Most scoping arguments one command may declare. A requirement on a command's
- * declaration, enforced where a declaration is validated; nothing here reads it.
+ * Most scoping arguments one command may declare. A requirement on the
+ * declaration validation still to be written, which is where a declared list
+ * gets checked: nothing reads this constant today.
  */
 export const MAX_SCOPE_ARGUMENTS = 4;
 
@@ -139,7 +155,10 @@ export interface GrantScope {
    * Which fields a kind requires beyond `commandId`, `values` and `expires` is
    * not expressed by this type: an `exact_call` grant is expected to carry the
    * `argsDigest` it was made over, and that expectation is the producer's to
-   * keep. Grant completeness is settled where grants are consumed, not here.
+   * keep. Grant completeness, and which commands may offer a grant at all, are
+   * settled by the slice that consumes grants, not here; the offering code
+   * today (`tools/invoke.ts`) reads its own `grantable`, `grantArguments` and
+   * `sessionGrantModes` declarations and never builds this type.
    */
   readonly kind: "exact_call" | "arguments" | "mode";
   readonly commandId: string;
@@ -170,6 +189,11 @@ export interface GrantScope {
  * holds for a value that reaches the type through a variable as well as for a
  * literal. What the union cannot hold is the content: "fixed text, never an
  * argument value" is a requirement on whatever builds the value.
+ *
+ * This is the projection into audit evidence, not the verdict a caller acts
+ * on, and it carries no obligation. Acting on the result, offering the grant
+ * and denying the call stay with the code that decides; nothing in this change
+ * builds or reads one of these.
  */
 export type DecisionResult =
   | (DecisionResultCommon & {

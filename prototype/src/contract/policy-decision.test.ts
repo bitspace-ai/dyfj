@@ -9,6 +9,16 @@
 // blocks build representative values and check their fields, so a reader sees
 // what each shape holds where the tests run; no assertion at run time can check
 // a type, so what the types require is pinned by `expectType` alone.
+//
+// Two forms pin a field's type, and the difference matters. `Assignable` is one
+// way, which suffices for "this value is accepted" and cannot hold "this field
+// is this type": `never` is assignable to everything, so a field narrowed to
+// `never` satisfies a one-way pin and a field narrowed to `never` silently
+// stops accepting the offers the contract says are there. `Identical` holds
+// both directions, and it rejects `any` and `undefined` in place of the
+// declared type as well, because it compares the types themselves rather than
+// their assignability. Every pin on a field a reader narrows to is exact for
+// that reason.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -22,6 +32,17 @@ import type {
 /** `true` only when `Candidate` is assignable to `Target`. */
 type Assignable<Candidate, Target> = [Candidate] extends [Target] ? true
   : false;
+
+/**
+ * `true` only when the two types are the same type, in both directions.
+ *
+ * The function-type comparison is what makes this exact rather than one-way:
+ * two types that share an assignability direction from `never` (or through
+ * `any`) do not produce the same function type, so neither hole opens.
+ */
+type Identical<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true
+    : false;
 
 /** Pins a type-level expectation: the declaration fails to compile when wrong. */
 function expectType<Expected extends true>(): Expected | undefined {
@@ -94,10 +115,13 @@ describe("DecisionResult", () => {
     assert.deepEqual(askResult.grantOffer, grant);
     // The field is declared on every variant, and only `ask` gives it a type
     // other than `never`, so reading it after the outcome is checked yields
-    // the offer or nothing at all.
-    expectType<AskResult["grantOffer"] extends GrantScope | undefined ? true : false>();
-    expectType<AllowResult["grantOffer"] extends undefined ? true : false>();
-    expectType<DenyResult["grantOffer"] extends undefined ? true : false>();
+    // the offer or nothing at all. Both pins are exact: one-way, a `never`
+    // field would satisfy the `ask` pin (`never` is assignable to
+    // `GrantScope | undefined`) and the exclusion above could be bought by
+    // narrowing the field to nothing instead of excluding it.
+    expectType<Identical<AskResult["grantOffer"], GrantScope | undefined>>();
+    expectType<Identical<AllowResult["grantOffer"], undefined>>();
+    expectType<Identical<DenyResult["grantOffer"], undefined>>();
   });
 
   it("leaves a reason optional except on deny", () => {
@@ -123,8 +147,13 @@ describe("DecisionResult", () => {
   });
 
   it("narrows to the variant a reader expects", () => {
-    expectType<DenyResult["reason"] extends string ? true : false>();
-    expectType<AskResult["grantOffer"] extends GrantScope | undefined ? true : false>();
+    // Exact, not one-way: `never` and `undefined` alone are both assignable to
+    // the wider type, so a one-way pin stays true after the field is narrowed
+    // to nothing a caller could offer or read. `reason` must hold a string, and
+    // a grant on `ask` must hold a `GrantScope` (the optional field reads as
+    // `GrantScope | undefined`).
+    expectType<Identical<DenyResult["reason"], string>>();
+    expectType<Identical<AskResult["grantOffer"], GrantScope | undefined>>();
   });
 
   it("records an operator's answer resolving the initial ask", () => {

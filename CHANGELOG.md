@@ -43,9 +43,11 @@ README are tracked separately in its Revision history section.
   and the ACP tool-kind set moved there from `server/rpc/approval.ts` and are
   still re-exported from it, so its one caller is unchanged: `approverOver`
   keeps labelling the "ACP kind" line of an external-agent permission prompt.
-  The cap on how many arguments a command may declare as scoping stays where a
-  declaration is validated; these functions enforce none. No policy decision is
-  made or recorded by this change.
+  These functions project audit evidence only: the four-argument cap on a
+  command's declared scoping list is an obligation on the declaration
+  validation still to be written, and which commands may offer a grant is one
+  on the grant consumers still to be written. Neither is checked here. No
+  policy decision is made or recorded by this change.
 - **Coordinator REPL worker view and inline parked-approval resolution
   (`BIT-1042`).** Added the `workers/list` runtime-socket read method (not
   registered as an agent tool; `prototype/src/server/rpc/workers.ts`) and the

@@ -6,7 +6,11 @@
  *
  * Pure functions over their arguments. They record nothing, decide nothing and
  * read no configuration; the code that builds a request and a result from them
- * comes later.
+ * comes later. What they return is audit evidence (an effect list, a basis
+ * string and a set of scoping values), and none of it is an obligation: the
+ * four-argument cap on a declared scoping list and which commands may offer a
+ * grant belong to the declaration validation and the grant-consuming slice
+ * still to be written, and neither is enforced here.
  *
  * Two of them take a call's arguments, with different reach.
  * `argumentsDigest` reads the whole argument value, to hash it: nothing is

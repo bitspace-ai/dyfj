@@ -73,7 +73,10 @@ decision in one shape.
    for the read-only `bash` allowlist already declared in README Section 1,
    which reads the `command` to skip a prompt and fails closed.
    `dispatch/send`'s `child` argument is the first such declaration; configured
-   MCP write tools may declare their own.
+   MCP write tools may declare their own. (The four-argument cap and the
+   identifier check on a declared list are requirements on a declaration
+   validation that does not exist yet: what exists today is `grantArguments` on
+   a command definition, which nothing caps.)
 4. **A model never clears a flag.** A model-based classifier may add a prompt,
    or label an operation whose effect is unknown so the operator sees that. It
    may never turn `ask` or `deny` into `allow`. The deterministic read-only
