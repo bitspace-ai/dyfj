@@ -42,6 +42,36 @@ README are tracked separately in its Revision history section.
   or mode. This slice constructs no gate, initiates no decision call, writes
   no decision event and adds no agent-routing behavior.
 
+- **TypeSafe Jev decision-gate adapter (`BIT-1011`).**
+  `prototype/src/providers/decisions/` holds the one `DecisionGate` backend
+  behind the provider-neutral contract: `createTypeSafeJevGate(config, io)`
+  posts a bounded state packet and typed questions to TypeSafe's System One
+  endpoint and maps the answers back. Egress is pinned in code — the endpoint is
+  the constant `https://api.typesafe.ai/v1/systemone` and the factory takes no
+  base URL, so no table or catalog row can point the credential elsewhere. The
+  key is read from `TYPESAFE_API_KEY` through the `Env` port, and its absence
+  fails with a typed error before any request. Each call carries
+  `redirect: "error"`, is bounded end to end by the configured `timeout_ms`
+  rather than by a header-only deadline, and reads at most 256 KiB of response
+  body, refusing a larger one instead of truncating it. Questions map
+  `predicate` to wire `noul` and `choice` / `score` to their wire forms; answers
+  are validated strictly — every requested key answered with its question's wire
+  type, a `noul` probability in `[0, 1]`, a `choice` naming one of the
+  requested criteria keys with a full probability map, and a `score` within
+  `0..criteria.length - 1` with fractional values accepted — and every
+  validation failure is a typed `DomainError` that names the condition and
+  carries no part of the body. Usage preserves the reported output tokens while
+  billing input only, at $0.042 per million. Failures reuse the shared provider
+  classification (authentication, rate limited, redirected, unreachable, an
+  unclassified status by code alone). The contract's optional
+  `score.probabilities` is not populated: the wire keys per-level
+  probabilities by index and the contract keys them by name, which is a
+  decision this change does not make. The `[decisions]` table remains
+  configuration only: no gate is constructed, no engine hook calls one and no
+  event is written yet. The adapter's fixtures pin the field names TypeSafe
+  publishes; one live call with synthetic text remains the verification step
+  before they are pinned as observed.
+
 - **One decision contract is recorded for Workbench permissions.** README
   Section 1 ("Authority and policy") and
   `docs/adr/0002-one-decision-contract-for-workbench-permissions.md` now state
