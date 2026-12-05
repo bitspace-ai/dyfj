@@ -57,6 +57,7 @@ describe("parseExportOtlpArgs", () => {
     assert.equal(opts.includeChildren, true);
     assert.equal(opts.includeContent, false);
     assert.equal(opts.endpoint, DEFAULT_OTLP_ENDPOINT);
+    assert.equal(opts.format, "protobuf");
     assert.equal(opts.serviceName, "dyfj-workbench");
     assert.equal(opts.environment, "local");
     assert.equal(opts.dryRun, false);
@@ -107,6 +108,10 @@ describe("parseExportOtlpArgs", () => {
     assert.throws(
       () => parseExportOtlpArgs(["--since", "1h", "--batch-size", "99999"], now),
       /batch-size/i,
+    );
+    assert.throws(
+      () => parseExportOtlpArgs(["--since", "1h", "--format", "xml"], now),
+      /format/i,
     );
     assert.throws(
       () =>

@@ -74,8 +74,8 @@ describe("isLoopbackHostname / assertOtlpEndpoint", () => {
 });
 
 describe("postOtlpTraces", { skip: await loopbackBindSkip() }, () => {
-  it("POSTs OTLP JSON batches, refuses redirects, enforces timeout bounds, and reports partial delivery on failure", async () => {
-    const received: { contentType: string | undefined; body: unknown }[] = [];
+  it("POSTs OTLP protobuf by default and JSON when requested, refuses redirects, enforces timeout bounds, and reports partial delivery on failure", async () => {
+    const received: { contentType: string | undefined; raw: Buffer }[] = [];
     let mode: "ok" | "redirect" | "fail-second" = "ok";
     let requestCount = 0;
 
@@ -95,7 +95,7 @@ describe("postOtlpTraces", { skip: await loopbackBindSkip() }, () => {
       }
       received.push({
         contentType: req.headers["content-type"],
-        body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+        raw: Buffer.concat(chunks),
       });
       res.writeHead(200, { "content-type": "application/json" });
       res.end("{}");
@@ -122,13 +122,23 @@ describe("postOtlpTraces", { skip: await loopbackBindSkip() }, () => {
         /timeoutMs/,
       );
 
-      const result = await postOtlpTraces(endpoint, [sample, sample], {
+      const protoResult = await postOtlpTraces(endpoint, [sample, sample], {
         includeContent: false,
         timeoutMs: 5_000,
       });
-      assert.equal(result.batchesSent, 2);
+      assert.equal(protoResult.batchesSent, 2);
       assert.equal(received.length, 2);
-      assert.equal(received[0].contentType, "application/json");
+      assert.equal(received[0].contentType, "application/x-protobuf");
+      assert.ok(received[0].raw.byteLength > 0);
+
+      const jsonResult = await postOtlpTraces(endpoint, [sample], {
+        format: "json",
+        includeContent: false,
+        timeoutMs: 5_000,
+      });
+      assert.equal(jsonResult.batchesSent, 1);
+      assert.equal(received[2].contentType, "application/json");
+      assert.deepEqual(JSON.parse(received[2].raw.toString("utf8")), sample);
 
       mode = "redirect";
       await assert.rejects(

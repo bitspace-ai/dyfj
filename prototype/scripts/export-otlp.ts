@@ -50,6 +50,7 @@ import {
   assertOtlpEndpoint,
   DEFAULT_TIMEOUT_MS,
   MAX_TIMEOUT_MS,
+  type OtlpWireFormat,
   postOtlpTraces,
 } from "./otlp-transport.ts";
 
@@ -74,6 +75,7 @@ export interface ExportOtlpCliOptions {
   includeChildren: boolean;
   endpoint: string;
   endpointExplicit: boolean;
+  format: OtlpWireFormat;
   outPath?: string;
   dryRun: boolean;
   includeContent: boolean;
@@ -120,9 +122,10 @@ Selectors (at least one required):
   --no-include-children    Do not follow child sessions
 
 Destination (defaults to local Phoenix OTLP/HTTP endpoint):
-  --endpoint <url>         OTLP/HTTP JSON URL (default: ${DEFAULT_OTLP_ENDPOINT})
-  --out <path>             Write combined OTLP JSON to a local file (mode 0600, refuses symlinks;
-                           skips HTTP unless --endpoint is also passed)
+  --endpoint <url>         OTLP/HTTP URL (default: ${DEFAULT_OTLP_ENDPOINT})
+  --format <protobuf|json> HTTP wire encoding (default: protobuf / application/x-protobuf)
+  --out <path>             Write combined OTLP JSON to a local file (mode 0600, refuses a symlink
+                           at the output path; skips HTTP unless --endpoint is also passed)
   --dry-run                Query and map only; print summary without writing or sending
 
 Resource & privacy options:
@@ -238,6 +241,7 @@ export function parseExportOtlpArgs(
   let includeChildrenFlag: boolean | undefined;
   let endpoint = DEFAULT_OTLP_ENDPOINT;
   let endpointExplicit = false;
+  let format: OtlpWireFormat = "protobuf";
   let outPath: string | undefined;
   let dryRun = false;
   let includeContent = false;
@@ -279,6 +283,15 @@ export function parseExportOtlpArgs(
         endpointExplicit = true;
         i += 1;
         break;
+      case "--format": {
+        const raw = nextValue(argv, i, arg);
+        if (raw !== "protobuf" && raw !== "json") {
+          throw new Error(`--format must be protobuf or json: ${raw}`);
+        }
+        format = raw;
+        i += 1;
+        break;
+      }
       case "--out":
         outPath = nextValue(argv, i, arg);
         i += 1;
@@ -334,6 +347,7 @@ export function parseExportOtlpArgs(
     includeChildren,
     endpoint,
     endpointExplicit,
+    format,
     outPath,
     dryRun,
     includeContent,
@@ -647,6 +661,7 @@ export async function runExportOtlp(
   if (shouldPost && mapped.stats.spanCount > 0) {
     const batches = chunkOtlpSpans(mapped.request, options.batchSize);
     const posted = await postOtlpTraces(options.endpoint, batches, {
+      format: options.format,
       includeContent: options.includeContent,
       timeoutMs: options.timeoutMs,
     });

@@ -10,12 +10,16 @@
  */
 
 import type { OtlpExportTraceServiceRequest } from "./otlp-mapper.ts";
+import { encodeExportTraceServiceRequest } from "./otlp-protobuf.ts";
+
+export type OtlpWireFormat = "protobuf" | "json";
 
 export interface OtlpEndpointPolicy {
   includeContent: boolean;
 }
 
 export interface PostOtlpOptions extends OtlpEndpointPolicy {
+  format?: OtlpWireFormat;
   timeoutMs?: number;
   headers?: Readonly<Record<string, string>>;
 }
@@ -111,17 +115,24 @@ export async function postOtlpTraces(
     throw new Error(`timeoutMs must be an integer between 1 and ${MAX_TIMEOUT_MS}`);
   }
 
+  const format: OtlpWireFormat = options.format ?? "protobuf";
   let batchesSent = 0;
   const totalBatches = batches.length;
   for (const batch of batches) {
+    const contentType = format === "protobuf"
+      ? "application/x-protobuf"
+      : "application/json";
+    const body = format === "protobuf"
+      ? Buffer.from(encodeExportTraceServiceRequest(batch))
+      : JSON.stringify(batch);
     const response = await fetch(parsed, {
       method: "POST",
       redirect: "manual",
       headers: {
         ...(options.headers ?? {}),
-        "content-type": "application/json",
+        "content-type": contentType,
       },
-      body: JSON.stringify(batch),
+      body,
       signal: AbortSignal.timeout(timeoutMs),
     });
 

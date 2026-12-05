@@ -1,5 +1,5 @@
 // End-to-end integration test for `export-otlp.ts` against the isolated Dolt
-// fixture and a loopback OTLP/HTTP JSON receiver.
+// fixture and a loopback OTLP/HTTP receiver (protobuf and JSON).
 
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
@@ -43,18 +43,19 @@ const SPAN_CHILD_TOOL = "5555555555555555";
 const SPAN_CHILD_PARK = "6666666666666666";
 const SPAN_CHILD_RESOLVE = "7777777777777777";
 
-test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP JSON and --out", { skip: await loopbackBindSkip() }, async () => {
+test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP protobuf, JSON, and --out", { skip: await loopbackBindSkip() }, async () => {
   const dbName = `otlp_export_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
   const admin = mysql.createPool({ ...connection, connectionLimit: 1 });
   const tempDir = await mkdtemp(join(tmpdir(), "dyfj-otlp-test-"));
 
-  const received: OtlpExportTraceServiceRequest[] = [];
+  const received: { contentType: string | undefined; body: Buffer }[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    received.push(
-      JSON.parse(Buffer.concat(chunks).toString("utf8")) as OtlpExportTraceServiceRequest,
-    );
+    received.push({
+      contentType: req.headers["content-type"],
+      body: Buffer.concat(chunks),
+    });
     res.writeHead(200, { "content-type": "application/json" });
     res.end("{}");
   });
@@ -228,6 +229,36 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP J
       });
 
       const reader = selectOnly(pool);
+      const protoSummary = await runExportOtlp(
+        {
+          help: false,
+          sessions: ["01SESSPARENT00000000000001"],
+          includeChildren: true,
+          endpoint,
+          endpointExplicit: true,
+          format: "protobuf",
+          dryRun: false,
+          includeContent: false,
+          serviceName: "dyfj-workbench",
+          environment: "local",
+          batchSize: 50,
+          timeoutMs: 5_000,
+          limit: 1000,
+        },
+        { reader },
+      );
+
+      assert.equal(protoSummary.stats.traceCount, 2);
+      assert.equal(protoSummary.batchesSent, 1);
+      assert.equal(received.length, 1);
+      assert.equal(received[0].contentType, "application/x-protobuf");
+      const protoWire = received[0].body.toString("latin1");
+      assert.equal(protoWire.includes("SECRET_PARENT_PROMPT"), false);
+      assert.equal(protoWire.includes("SECRET_CHILD_PROMPT"), false);
+      assert.equal(protoWire.includes("SECRET_PAYLOAD"), false);
+      assert.equal(protoWire.includes("SECRET_OUTPUT"), false);
+      assert.equal(protoWire.includes("SECRET_ASSISTANT_TEXT"), false);
+
       const summary = await runExportOtlp(
         {
           help: false,
@@ -235,6 +266,7 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP J
           includeChildren: true,
           endpoint,
           endpointExplicit: true,
+          format: "json",
           dryRun: false,
           includeContent: false,
           serviceName: "dyfj-workbench",
@@ -248,9 +280,13 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP J
 
       assert.equal(summary.stats.traceCount, 2);
       assert.equal(summary.batchesSent, 1);
-      assert.equal(received.length, 1);
+      assert.equal(received.length, 2);
+      assert.equal(received[1].contentType, "application/json");
 
-      const spans = received[0].resourceSpans[0].scopeSpans[0].spans;
+      const decodedJson = JSON.parse(
+        received[1].body.toString("utf8"),
+      ) as OtlpExportTraceServiceRequest;
+      const spans = decodedJson.resourceSpans[0].scopeSpans[0].spans;
       assert.ok(spans.some((s) => s.spanId === SPAN_PARENT_ROOT));
       assert.ok(spans.some((s) => s.spanId === SPAN_DISPATCH));
       const childRoot = spans.find((s) => s.spanId === SPAN_CHILD_ROOT)!;
@@ -262,7 +298,7 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP J
       assert.ok(spans.some((s) => s.spanId === SPAN_CHILD_TOOL));
 
       // Metadata-only default omits all five seeded prompt/reply/tool payload secrets.
-      const wire = JSON.stringify(received[0]);
+      const wire = JSON.stringify(decodedJson);
       assert.equal(wire.includes("SECRET_PARENT_PROMPT"), false);
       assert.equal(wire.includes("SECRET_CHILD_PROMPT"), false);
       assert.equal(wire.includes("SECRET_PAYLOAD"), false);
@@ -278,6 +314,7 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP J
           includeChildren: false,
           endpoint,
           endpointExplicit: false,
+          format: "protobuf",
           outPath,
           dryRun: false,
           includeContent: true,
