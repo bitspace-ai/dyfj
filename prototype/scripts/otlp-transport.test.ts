@@ -34,19 +34,19 @@ describe("isLoopbackHostname / assertOtlpEndpoint", () => {
   it("requires https for non-loopback endpoints and refuses includeContent off-loopback", () => {
     assert.throws(
       () =>
-        assertOtlpEndpoint("http://otel.talos.internal:4318/v1/traces", {
+        assertOtlpEndpoint("http://otel.example.internal:4318/v1/traces", {
           includeContent: false,
         }),
       /https/i,
     );
     assert.doesNotThrow(() =>
-      assertOtlpEndpoint("https://otel.talos.internal/v1/traces", {
+      assertOtlpEndpoint("https://otel.example.internal/v1/traces", {
         includeContent: false,
       })
     );
     assert.throws(
       () =>
-        assertOtlpEndpoint("https://otel.talos.internal/v1/traces", {
+        assertOtlpEndpoint("https://otel.example.internal/v1/traces", {
           includeContent: true,
         }),
       /loopback/i,
@@ -90,7 +90,7 @@ describe("postOtlpTraces", { skip: await loopbackBindSkip() }, () => {
       }
       if (mode === "fail-second" && requestCount === 2) {
         res.writeHead(503, { "content-type": "text/plain" });
-        res.end("collector overloaded");
+        res.end("collector \x1b[31moverloaded\x1b[0m");
         return;
       }
       received.push({
@@ -158,7 +158,13 @@ describe("postOtlpTraces", { skip: await loopbackBindSkip() }, () => {
             includeContent: false,
             timeoutMs: 5_000,
           }),
-        /HTTP 503 after delivering 1\/2 batch\(es\)/,
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.match(err.message, /HTTP 503 after delivering 1\/2 batch\(es\)/);
+          assert.equal(err.message.includes("\x1b"), false);
+          assert.ok(err.message.includes("\\x1b[31moverloaded\\x1b[0m"));
+          return true;
+        },
       );
     } finally {
       await new Promise<void>((resolve, reject) =>

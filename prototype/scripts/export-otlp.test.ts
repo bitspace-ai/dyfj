@@ -73,7 +73,7 @@ describe("parseExportOtlpArgs", () => {
         "--out",
         "traces.otlp.json",
         "--env",
-        "talos",
+        "staging",
         "--node",
         "cluster-node-1",
         "--no-include-children",
@@ -84,7 +84,7 @@ describe("parseExportOtlpArgs", () => {
     assert.equal(opts.since?.toISOString(), "2026-12-05T10:00:00.000Z");
     assert.equal(opts.until?.toISOString(), "2026-12-05T14:00:00.000Z");
     assert.equal(opts.outPath, "traces.otlp.json");
-    assert.equal(opts.environment, "talos");
+    assert.equal(opts.environment, "staging");
     assert.equal(opts.node, "cluster-node-1");
     assert.equal(opts.includeChildren, false);
     assert.equal(opts.includeContent, true);

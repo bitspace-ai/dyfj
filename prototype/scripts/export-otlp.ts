@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * Batch OTLP/HTTP JSON trace exporter for DYFJ Dolt `events`.
+ * Batch OTLP/HTTP trace exporter for DYFJ Dolt `events`.
  *
  * Reads persisted events from Dolt through a read-only `DoltSelect` handle,
  * projects them with the pure `otlp-mapper.ts` module into OpenTelemetry GenAI
  * semantic conventions (`gen_ai.*` + `dyfj.*`), and either POSTs OTLP/HTTP
- * JSON batches (at most `--batch-size` spans per request) to a collector or
- * viewer (default local Arize Phoenix at `http://127.0.0.1:6006/v1/traces`),
- * writes `--out <file>` with owner-only permissions (`0600`, refusing
- * symlinks), or prints a `--dry-run` summary.
+ * batches (protobuf by default, JSON optional; at most `--batch-size` spans
+ * per request) to a collector or viewer (default local Arize Phoenix at
+ * `http://127.0.0.1:6006/v1/traces`), writes OTLP JSON to `--out <file>` with
+ * owner-only permissions (`0600`, refusing a symlink at the output path), or
+ * prints a `--dry-run` summary.
  *
  * Privacy and transport boundaries:
  * - Default is metadata-only: `content`, `thinking`, `tool_arguments`,

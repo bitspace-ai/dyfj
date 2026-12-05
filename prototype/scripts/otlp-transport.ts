@@ -1,5 +1,6 @@
 /**
- * OTLP/HTTP JSON endpoint guard and chunked POST transport.
+ * OTLP/HTTP endpoint guard and chunked POST transport (protobuf by default,
+ * JSON optional).
  *
  * Mirrors the loopback/HTTPS boundary of `prototype/src/config/memory-url.ts`:
  * plain HTTP is permitted only to literal `127.0.0.0/8`, `::1`, or `localhost`;
@@ -97,11 +98,16 @@ async function readBoundedErrorSnippet(response: Response): Promise<string> {
   return Buffer.concat(chunks)
     .toString("utf8")
     .replace(/\s+/g, " ")
+    // Escape remaining C0/C1 control characters (e.g. ANSI ESC) so a hostile
+    // collector error body cannot inject terminal escape sequences into stderr.
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, (ch) =>
+      `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`)
     .trim()
     .slice(0, MAX_ERROR_BODY_CHARS);
 }
 
-/** POST OTLP/HTTP JSON trace batches to a validated endpoint, refusing redirects. */
+/** POST OTLP/HTTP trace batches (protobuf by default, JSON optional) to a validated endpoint, refusing redirects. */
 export async function postOtlpTraces(
   endpoint: string,
   batches: readonly OtlpExportTraceServiceRequest[],

@@ -2,7 +2,7 @@
  * Zero-dependency proto3 binary encoder for OTLP/HTTP
  * `opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest`
  * (`application/x-protobuf`, required by OTLP/HTTP servers such as Arize
- * Phoenix v22+).
+ * Phoenix, which rejects JSON with HTTP 415).
  *
  * Field numbers match `opentelemetry-proto` v1:
  * - `ExportTraceServiceRequest`: 1=resource_spans
