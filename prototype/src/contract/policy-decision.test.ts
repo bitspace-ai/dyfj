@@ -14,11 +14,13 @@
 // way, which suffices for "this value is accepted" and cannot hold "this field
 // is this type": `never` is assignable to everything, so a field narrowed to
 // `never` satisfies a one-way pin and a field narrowed to `never` silently
-// stops accepting the offers the contract says are there. `Identical` holds
-// both directions, and it rejects `any` and `undefined` in place of the
-// declared type as well, because it compares the types themselves rather than
-// their assignability. Every pin on a field a reader narrows to is exact for
-// that reason.
+// stops accepting the offers the contract says are there. `Identical` compares
+// the two types themselves, so it holds both directions and rejects `any` in
+// place of a declared type. It has one hole of its own: an optional property
+// reads as `T | undefined`, so on `allow` and `deny`, whose `grantOffer` is
+// declared `never`, narrowing the declaration to `undefined` still pins true.
+// The exclusion there rests on the two spread pins below, which a real
+// `GrantScope` fails.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -125,7 +127,9 @@ describe("DecisionResult", () => {
   });
 
   it("leaves a reason optional except on deny", () => {
-    // A reason is allowed on any outcome; only deny requires it.
+    // `allow` and `ask` do not require a reason. These two pins carry the
+    // reason omitted on purpose: were either variant to require one, an object
+    // without it stops assigning.
     expectType<Assignable<
       { requestId: string; outcome: "allow"; authority: "rule"; basis: string },
       DecisionResult
@@ -134,6 +138,31 @@ describe("DecisionResult", () => {
       { requestId: string; outcome: "ask"; authority: "rule"; basis: string },
       DecisionResult
     > extends true ? true : false>();
+    // They still *accept* one. Without these pins the test would pass with
+    // `reason` removed from `allow` and `ask` altogether, which is the opposite
+    // of optional.
+    expectType<Assignable<
+      {
+        requestId: string;
+        outcome: "allow";
+        authority: "rule";
+        basis: string;
+        reason: string;
+      },
+      DecisionResult
+    > extends true ? true : false>();
+    expectType<Assignable<
+      {
+        requestId: string;
+        outcome: "ask";
+        authority: "rule";
+        basis: string;
+        reason: string;
+      },
+      DecisionResult
+    > extends true ? true : false>();
+    // `deny` requires one; the omitted-reason pin for it is in "requires a
+    // reason on deny" above, and this one is the reason it must still accept.
     expectType<Assignable<
       {
         requestId: string;
@@ -149,8 +178,8 @@ describe("DecisionResult", () => {
   it("narrows to the variant a reader expects", () => {
     // Exact, not one-way: `never` and `undefined` alone are both assignable to
     // the wider type, so a one-way pin stays true after the field is narrowed
-    // to nothing a caller could offer or read. `reason` must hold a string, and
-    // a grant on `ask` must hold a `GrantScope` (the optional field reads as
+    // to nothing a caller could read. `reason` must hold a string, and a grant
+    // on `ask` must hold a `GrantScope` (the optional field reads as
     // `GrantScope | undefined`).
     expectType<Identical<DenyResult["reason"], string>>();
     expectType<Identical<AskResult["grantOffer"], GrantScope | undefined>>();

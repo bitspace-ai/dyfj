@@ -22,13 +22,16 @@ README are tracked separately in its Revision history section.
   the declared scoping values), `DecisionResult` (what decided it — the
   outcome, whether a rule, a session grant or the fall-through default decided,
   the basis string and any grant on offer; a discriminated union on `outcome`,
-  so a `deny` must carry a `reason` string and `grantOffer` is typed `never` on
-  `allow` and `deny`, which excludes it for a value that reaches the type
-  through a variable as well as for a literal; that a reason's text is fixed
-  and never an argument value is an obligation on the producer, which no type
-  can check), `DecisionResolution` (whether anyone was asked and what they
-  answered) and the `DecisionRecord` that carries all three plus the final
-  outcome and basis. The shapes state requirements; they do not enforce one:
+  so a `deny` must carry a `reason` string and no defined value is assignable to
+  `grantOffer` on `allow` and `deny`, whether the value reaches the type through
+  a variable or as a literal, though an explicit `grantOffer: undefined` key is
+  still accepted, since the compiler does not distinguish it from an absent
+  property, so a reader checks the outcome rather than the key's presence; that
+  a reason's
+  text is fixed and never an argument value is an obligation on the producer,
+  which no type can check), `DecisionResolution` (whether anyone was asked and
+  what they answered) and the `DecisionRecord` that carries all three plus the
+  final outcome and basis. The shapes state requirements; they do not enforce one:
   the ordered, de-duplicated, never-empty effect list, the digest of the
   arguments and the equality of a tool call's final basis with that call's
   `authz_basis` are what the code that builds a record owes, and this change
@@ -36,10 +39,17 @@ README are tracked separately in its Revision history section.
   `prototype/src/tools/policy-decision.ts` holds the pure functions that map
   today's values onto it: a command's declared effects, an external agent's ACP
   tool kind, and an existing `authz_basis` string; plus the sha256 digest of a
-  canonical-JSON argument object and the identifier-checked scoping values (an
-  inherited, absent, non-string or non-identifier-shaped value is left out, so
-  the call is simply not covered by a grant, and a declared name of
-  `__proto__` stays an own entry of the returned record). `terminalAcpToolKind`
+  canonical-JSON argument object and the scoping values that match the
+  contract's pattern (an inherited, absent, non-string or non-matching value is
+  left out, so the call is simply not covered by a grant, and a declared name of
+  `__proto__` stays an own entry of the returned record). The pattern bounds a
+  value's characters, not its meaning: it admits `.`, `_`, `:` and `/` after the
+  first character, so a path or a URL matches it as an identifier does.
+  `authorityForBasis` classifies only a basis a decision started from, and
+  returns nothing for a basis it does not know: an operator's answer
+  (`policy:deny:approval-denied`, the `policy:allow:operator-approved*` family)
+  is the record's resolution rather than its authority, and a basis added later
+  without an entry is left unclassified instead of silently reading as a rule. `terminalAcpToolKind`
   and the ACP tool-kind set moved there from `server/rpc/approval.ts` and are
   still re-exported from it, so its one caller is unchanged: `approverOver`
   keeps labelling the "ACP kind" line of an external-agent permission prompt.

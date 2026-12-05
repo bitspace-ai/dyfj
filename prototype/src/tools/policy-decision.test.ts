@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  type DecisionAuthority,
   MAX_SCOPE_ARGUMENTS,
   OPERATION_EFFECTS,
   POLICY_DECISION_VERSION,
@@ -141,19 +142,56 @@ describe("agentPermissionEffects: ACP tool kind to OperationEffect", () => {
   }
 });
 
-describe("authorityForBasis: authzBasis to DecisionAuthority", () => {
-  const rows: Array<[string, string]> = [
+describe("authorityForBasis: an initial decision basis to its authority", () => {
+  // What decided the decision the contract records first: a rule, an existing
+  // session grant, or the fall-through default.
+  const rows: Array<[string, DecisionAuthority]> = [
     ["policy:allow:session-grant", "grant"],
     ["policy:allow:operator-opt-in-session-grant", "grant"],
     ["policy:ask:default", "default"],
     ["policy:deny:default", "default"],
     ["policy:allow:read-only-local", "rule"],
-    ["policy:deny:approval-denied", "rule"],
-    ["policy:ask:agent-permission", "rule"],
+    ["policy:allow:bash-allowlist", "rule"],
+    ["policy:allow:attested-envelope", "rule"],
+    ["policy:allow:sandboxed", "rule"],
+    ["policy:ask:unsandboxed", "rule"],
+    ["policy:deny:invalid-arguments", "rule"],
+    ["policy:deny:unsandboxed-without-reason", "rule"],
+    ["policy:deny:precheck", "rule"],
   ];
   for (const [basis, expected] of rows) {
     it(`${basis} is ${expected}`, () => {
       assert.equal(authorityForBasis(basis), expected);
+    });
+  }
+
+  // An operator's answer is a resolution, not an authority, so these are not
+  // classified at all: filing either as a rule credits a person's answer to a
+  // rulebook, which no reader could tell apart from a real rule decision.
+  const answers = [
+    "policy:deny:approval-denied",
+    "policy:allow:operator-approved",
+    "policy:allow:operator-approved-session-grant",
+    "policy:allow:operator-approved-opt-in-session-grant",
+  ];
+  for (const basis of answers) {
+    it(`an operator's answer (${basis}) is not filed as a rule`, () => {
+      assert.equal(authorityForBasis(basis), undefined);
+    });
+  }
+
+  // A basis this mapping does not know is classified by whoever adds it, not
+  // silently filed as a rule: a new grant basis would otherwise record every
+  // decision it made as a rule decision.
+  const unrecognised = [
+    "policy:allow:mode-session-grant",
+    "policy:allow:read-only-locl",
+    "policy:ask:agent-permission",
+    "",
+  ];
+  for (const basis of unrecognised) {
+    it(`an unrecognised basis (${basis || "empty"}) is not filed as a rule`, () => {
+      assert.equal(authorityForBasis(basis), undefined);
     });
   }
 });
@@ -190,6 +228,18 @@ describe("scopeValues", () => {
     const long = `A${"a".repeat(128)}`;
     assert.equal(SCOPE_VALUE_PATTERN.test(long), false);
     assert.deepEqual(scopeValues({ issueId: long }, ["issueId"]), {});
+  });
+
+  it("matches a value's characters, not its meaning", () => {
+    // The pattern admits `.`, `_`, `:` and `/` after the first character, so a
+    // traversal-shaped value and a URL both pass it. That is the pattern doing
+    // its job: it bounds the characters and the shape of a scoping value, and
+    // what the value means is for the code that compares it against a grant.
+    assert.equal(SCOPE_VALUE_PATTERN.test("a/../../x"), true);
+    assert.equal(SCOPE_VALUE_PATTERN.test("http://example.test/p"), true);
+    assert.deepEqual(scopeValues({ child: "a/../../x" }, ["child"]), {
+      child: "a/../../x",
+    });
   });
 
   it("leaves out a non-string value", () => {

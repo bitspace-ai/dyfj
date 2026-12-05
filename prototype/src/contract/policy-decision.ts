@@ -30,10 +30,11 @@ export const POLICY_DECISION_VERSION = 1 as const;
 export type DecisionPoint = "tool_call" | "agent_permission";
 
 /**
- * The normalized effect classes rules and classifiers reason about. Listed
- * least risky to most; that order is the sort order the record's effect list
- * uses (`operationEffects` in `tools/policy-decision.ts`), not a risk ranking
- * any decision reads.
+ * The normalized effect classes rules and classifiers reason about. The order
+ * below is the serialization order of a record's effect list: the sort order
+ * `operationEffects` in `tools/policy-decision.ts` writes the list in, so two
+ * records of the same effects read alike. It is not a risk ranking, and no
+ * decision reads it as one.
  */
 export type OperationEffect =
   | "read.local"
@@ -65,9 +66,11 @@ export interface OperationActor {
   readonly principalType: "human" | "agent" | "service";
   readonly sessionId: string;
   /**
-   * Set on a dispatched child. Grants are never looked up under it, and any
-   * consumer that looks a grant up in the parent session has to keep that rule:
-   * nothing here enforces it, and nothing reads this field yet.
+   * Set on a dispatched child. A grant consumer must not look a grant up using
+   * this id: grants live in one session and never reach a child, so a lookup
+   * under the child's id finds nothing, and a lookup under the parent's would
+   * hand a child its parent's grants. Nothing here enforces that, and nothing
+   * reads this field yet.
    */
   readonly parentSessionId?: string;
   readonly route: "native" | "acp";
@@ -94,9 +97,14 @@ export interface OperationTarget {
 }
 
 /**
- * Identifier-shaped values only. A memo of what a scoping value is allowed to
- * look like; nothing in this file or in the mappings applies it to a
- * declaration.
+ * The shape a scoping value must have: 1 to 128 characters, starting with an
+ * ASCII alphanumeric, then alphanumerics or any of `.`, `_`, `:` and `/`. Those
+ * four separators are what the pattern permits beyond letters and digits, and
+ * because it permits them anywhere after the first character, a value can name
+ * a path (`a/../../x`) or a URL (`http://example.test/p`) and still match: the
+ * pattern bounds the characters and the value's shape, not what the string
+ * means. Applying it to a declaration is the caller's job; nothing in this file
+ * or in the mappings does that yet.
  */
 export const SCOPE_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,127}$/;
 /**
@@ -185,15 +193,20 @@ export interface GrantScope {
  * - `deny` always carries `reason`.
  *
  * The union is what holds those three: `reason` is a required `string` on
- * `deny`, and `grantOffer` is typed `never` on the other two, so the exclusion
- * holds for a value that reaches the type through a variable as well as for a
- * literal. What the union cannot hold is the content: "fixed text, never an
- * argument value" is a requirement on whatever builds the value.
+ * `deny`, and `grantOffer` is typed `never` on the other two, so no defined
+ * offer is assignable there, whether the value reaches the type through a
+ * variable or as a literal. An explicit `grantOffer: undefined` key is still
+ * accepted (the compiler does not distinguish an absent optional property from
+ * one written as `undefined`), so a reader checks the outcome, not the presence
+ * of the key. What the union cannot hold is the content: "fixed text, never an
+ * argument value" is a requirement on whatever builds the value, and the type
+ * checks only that a `deny` carries a string.
  *
- * This is the projection into audit evidence, not the verdict a caller acts
- * on, and it carries no obligation. Acting on the result, offering the grant
- * and denying the call stay with the code that decides; nothing in this change
- * builds or reads one of these.
+ * This is the projection into audit evidence: the type holds which fields an
+ * outcome carries and which it requires, and holds nothing about what the
+ * values say. Building the value, offering a grant, and acting on the outcome
+ * stay with the code that decides; nothing in this change builds or reads one
+ * of these.
  */
 export type DecisionResult =
   | (DecisionResultCommon & {
@@ -217,13 +230,22 @@ export type DecisionResult =
 /** The fields every outcome carries. */
 interface DecisionResultCommon {
   readonly requestId: string;
+  /**
+   * What decided this outcome, derived from the basis the decision started
+   * from. `authorityForBasis` in `tools/policy-decision.ts` classifies only
+   * those bases and returns nothing for any other, so a builder that gets
+   * nothing back has a basis it must classify itself rather than file as a
+   * rule.
+   */
   readonly authority: DecisionAuthority;
   /** The authz_basis string, unchanged from today's values. */
   readonly basis: string;
   /**
    * A fixed string; never an argument value. Required on `deny`, where it is
-   * the only thing a record says about why the call did not run. That the text
-   * is fixed is the producer's obligation: the type checks only that a `deny`
+   * the record's only free-text explanation of why the call did not run; a
+   * record also says why in its `finalBasis` and its `resolution`, and an ask
+   * that an operator denied carries no `reason` at all. That the text is fixed
+   * is an obligation on the producer: the type checks only that a `deny`
    * carries a string.
    */
   readonly reason?: string;

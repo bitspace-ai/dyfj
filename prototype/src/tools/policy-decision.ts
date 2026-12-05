@@ -6,11 +6,11 @@
  *
  * Pure functions over their arguments. They record nothing, decide nothing and
  * read no configuration; the code that builds a request and a result from them
- * comes later. What they return is audit evidence (an effect list, a basis
- * string and a set of scoping values), and none of it is an obligation: the
- * four-argument cap on a declared scoping list and which commands may offer a
- * grant belong to the declaration validation and the grant-consuming slice
- * still to be written, and neither is enforced here.
+ * comes later. What they return is audit evidence: an effect list, a basis
+ * string and a set of scoping values. These functions check none of the
+ * requirements that evidence is later held to, and two belong to code still to
+ * be written: the four-argument cap on a declared scoping list (declaration
+ * validation) and which commands may offer a grant (the grant consumers).
  *
  * Two of them take a call's arguments, with different reach.
  * `argumentsDigest` reads the whole argument value, to hash it: nothing is
@@ -122,23 +122,64 @@ export function agentPermissionEffects(kind: string): OperationEffect[] {
   }
 }
 
-/** The bases that mean an existing session grant decided, not a rule. */
-const GRANT_BASES: ReadonlySet<string> = new Set([
-  "policy:allow:session-grant",
-  "policy:allow:operator-opt-in-session-grant",
+/**
+ * Every basis that decides a permission decision first, and what decided it.
+ *
+ * A basis that is not here is not classified. That is deliberate: a basis this
+ * table does not know is either one somebody added without deciding what
+ * authority it carries, or a resolution rather than a first decision. Filing
+ * either as `"rule"` would credit an operator's answer, or an unmapped new
+ * basis, to the rulebook, and a record could not tell that apart from a rule
+ * decision. An operator's own answer bases (`policy:deny:approval-denied` and
+ * the `policy:allow:operator-approved*` family) are resolutions and have no
+ * entry here at all.
+ */
+const BASIS_AUTHORITY: ReadonlyMap<string, DecisionAuthority> = new Map<
+  string,
+  DecisionAuthority
+>([
+  // An existing session grant decided, not a rule.
+  ["policy:allow:session-grant", "grant"],
+  ["policy:allow:operator-opt-in-session-grant", "grant"],
+  // The fall-through default decided.
+  ["policy:ask:default", "default"],
+  ["policy:deny:default", "default"],
+  // A rule in the command's declared envelope, or the read-only allowlist.
+  ["policy:allow:read-only-local", "rule"],
+  ["policy:allow:operator-profile", "rule"],
+  ["policy:allow:operator-configured-external-read", "rule"],
+  ["policy:allow:operator-configured-recall", "rule"],
+  ["policy:allow:bash-allowlist", "rule"],
+  ["policy:allow:attested-envelope", "rule"],
+  ["policy:allow:sandboxed", "rule"],
+  ["policy:ask:envelope-limit", "rule"],
+  ["policy:ask:unsandboxed", "rule"],
+  // A rule refused or stopped the call before it asked anyone.
+  ["policy:deny:invalid-arguments", "rule"],
+  ["policy:deny:unknown-command", "rule"],
+  ["policy:deny:envelope-limit", "rule"],
+  ["policy:deny:precheck", "rule"],
+  ["policy:deny:unsandboxed-without-reason", "rule"],
+  ["policy:deny:unsandboxed-headless", "rule"],
 ]);
 
-/** The bases that mean the fall-through default decided. */
-const DEFAULT_BASES: ReadonlySet<string> = new Set([
-  "policy:ask:default",
-  "policy:deny:default",
-]);
-
-/** What decided a verdict, from the `authz_basis` string it carries. */
-export function authorityForBasis(basis: string): DecisionAuthority {
-  if (GRANT_BASES.has(basis)) return "grant";
-  if (DEFAULT_BASES.has(basis)) return "default";
-  return "rule";
+/**
+ * What decided a permission decision, from the `authz_basis` string the
+ * decision carried first, or `undefined` when that basis is not one this
+ * mapping classifies.
+ *
+ * Only a basis a decision started from is classified. An operator's answer is
+ * the record's resolution, not its authority: `policy:deny:approval-denied` and
+ * the `policy:allow:operator-approved*` bases say what a person chose, and
+ * passing one here asks the wrong question, so they return `undefined` rather
+ * than `"rule"`. `"rule"` is reserved for the bases listed as rules above, so a
+ * basis that appears in the runtime without an entry here fails to classify
+ * rather than silently reading as a rulebook decision.
+ */
+export function authorityForBasis(
+  basis: string,
+): DecisionAuthority | undefined {
+  return BASIS_AUTHORITY.get(basis);
 }
 
 /**
@@ -154,7 +195,13 @@ export function argumentsDigest(value: unknown): string {
 }
 
 /**
- * The declared scoping values present in `arguments` that are identifier-shaped.
+ * The declared scoping values present in `arguments` that match
+ * `SCOPE_VALUE_PATTERN`.
+ *
+ * Matching the pattern is a shape check, not a meaning check: the pattern admits
+ * `.`, `_`, `:` and `/` after the first character, so a value that names a path
+ * or a URL matches it like an identifier does. What the value means is a
+ * question for the code that compares it against a grant.
  *
  * Only an own property of `arguments` counts, so a value inherited from its
  * prototype is not a value the call supplied. A value that is absent, is not a
