@@ -68,7 +68,12 @@ export {
   type ProjectionRow,
   type Projector,
 } from "./projectors.ts";
-export { createDoltPool, type DoltPool } from "./dolt-pool.ts";
+export {
+  createDoltPool,
+  type DoltPool,
+  type DoltSelect,
+  selectOnly,
+} from "./dolt-pool.ts";
 export {
   createStoreProbe,
   STORE_PROBE_TIMEOUT_MS,

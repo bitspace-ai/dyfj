@@ -11,6 +11,31 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **OTLP/HTTP batch trace exporter for Dolt events (`BIT-1044`).** Added a
+  standalone batch exporter (`prototype/scripts/export-otlp.ts`) backed by a
+  pure Dolt-to-OTLP projection (`prototype/scripts/otlp-mapper.ts`), a
+  zero-dependency proto3 wire encoder (`prototype/scripts/otlp-protobuf.ts`,
+  defaulting HTTP POSTs to `application/x-protobuf` with `--format json`
+  available), and a loopback/HTTPS endpoint guard
+  (`prototype/scripts/otlp-transport.ts`). Projects existing Dolt `events` rows
+  (`session_start`, `provider_call`, `tool_call`, paired
+  `approval_parked`/`approval_resolved` wait spans, `dispatch_started`, ACP
+  `runner_selected`/`agent_permission`/`agent_response`, and turn lifecycle
+  markers) into OpenTelemetry GenAI semantic conventions (`invoke_agent`,
+  `chat`, `execute_tool`, `gen_ai.*`, `dyfj.*`), with OTel `links[]` connecting
+  exported coordinator/child and multi-turn rows and `Resource` tags
+  (`service.name`, `deployment.environment.name`, optional `dyfj.node`). Reads
+  Dolt strictly through `selectOnly` (reporting row or child-discovery
+  truncation explicitly), defaults to metadata-only (omitting `content`,
+  `thinking`, `tool_arguments`, `tool_result`, and `runner_workspace` at both
+  SQL and mapper layers), caps each fetched content column in SQL
+  (`LEFT(..., 16385)` characters) and trims each emitted attribute to 16 KiB
+  UTF-8 under `--include-content`, writes `--out` files `0600` refusing a
+  symlink at the output path, requires `https://` for non-loopback endpoints
+  (permitting plain `http://` only for literal `127.0.0.0/8`, `::1`, or
+  `localhost`), refuses HTTP redirects (`redirect: "manual"`), and restricts
+  `--include-content` to loopback HTTP endpoints or `--out` local files.
+
 - **Coordinator REPL worker view and inline parked-approval resolution
   (`BIT-1042`).** Added the `workers/list` runtime-socket read method (not
   registered as an agent tool; `prototype/src/server/rpc/workers.ts`) and the
