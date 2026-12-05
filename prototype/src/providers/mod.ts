@@ -7,14 +7,19 @@
  * request over the `HttpTransport` port (`http.ts`), code the adapters share
  * (`shared/`: SSE reading, text tool-call extraction, token estimates, wire
  * tool names, base-URL rules), and one directory per API family:
- * `openai-compatible/`, `anthropic/`, `gemini/`. `runWorkbenchTurn` selects a
- * model and dispatches to the adapter that serves its provider.
+ * `openai-compatible/`, `anthropic/`, `gemini/`. Its `decisions/` holds the
+ * TypeSafe Jev `DecisionGate` backend for the provider-neutral decision
+ * contract (`contract/decision.ts`), which answers typed questions rather than
+ * running a model turn. `runWorkbenchTurn` selects a model and dispatches to
+ * the adapter that serves its provider.
  *
  * Allowed dependencies: `kernel/`, `contract/`, `config/`. The catalog is
  * read through a structurally typed reader, so this directory does not import
- * `store/`. Every adapter passes the provider conformance kit
+ * `store/`. Every `ProviderAdapter` passes the provider conformance kit
  * (`testing/conformance/provider-adapter.ts`); adding one follows
- * `specs/recipes/add-provider.md`.
+ * `specs/recipes/add-provider.md`. The decision gate is not a `ProviderAdapter`
+ * and the kit does not cover it: it answers typed questions rather than running
+ * a turn, and its own tests hold it to the decision contract.
  */
 
 export type {
@@ -125,3 +130,28 @@ export {
   type FetchFailureReason,
   type ProviderResponseVerdict,
 } from "./shared/failure.ts";
+export {
+  createTypeSafeJevGate,
+  DecisionGateRequestInvalidError,
+  DecisionGateResponseInvalidError,
+  JEV_ENDPOINT,
+  JEV_MAX_RESPONSE_BYTES,
+  JEV_REQUEST_INVALID,
+  JEV_RESPONSE_INVALID,
+  TYPESAFE_JEV_KEY_ENV_VAR,
+  TYPESAFE_JEV_PROVIDER,
+  type TypeSafeJevGateConfig,
+  type TypeSafeJevGateIO,
+} from "./decisions/jev-adapter.ts";
+export {
+  JEV_INPUT_USD_PER_MILLION_TOKENS,
+  JEV_MAX_MODEL_IDENTIFIER_LENGTH,
+  JEV_MAX_REPORTED_TOKENS,
+  JEV_OUTPUT_USD_PER_MILLION_TOKENS,
+  type JevWireEvaluation,
+  type JevWireQuestion,
+  type JevWireRequest,
+  jevUsageCost,
+  jevWireRequest,
+  readJevEvaluation,
+} from "./decisions/jev-wire.ts";

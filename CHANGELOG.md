@@ -85,6 +85,75 @@ README are tracked separately in its Revision history section.
   or mode. This slice constructs no gate, initiates no decision call, writes
   no decision event and adds no agent-routing behavior.
 
+- **TypeSafe Jev decision-gate adapter (`BIT-1011`).**
+  `prototype/src/providers/decisions/` holds the one `DecisionGate` backend
+  behind the provider-neutral contract: `createTypeSafeJevGate(config, io)`
+  posts the caller's state packet and typed questions to TypeSafe's System One
+  endpoint and maps the answers back. The state packet's size is the caller's to
+  bound (`[decisions].max_state_bytes`); the adapter does not check it. Egress
+  is pinned in code — the endpoint is the constant
+  `https://api.typesafe.ai/v1/systemone` and the factory takes no base URL, so
+  no table or catalog row can point the credential elsewhere. The
+  key is read from `TYPESAFE_API_KEY` through the `Env` port and trimmed of
+  leading and trailing whitespace before use, so a stray newline from a resolver
+  or `.env` file cannot become an invalid header value, and an empty result
+  fails with a typed error before any request. Each call carries
+  `redirect: "error"` and is bounded end to end by the configured `timeout_ms`
+  rather than by a header-only deadline. A 2xx body is a JSON document, so it is
+  refused past a 256 KiB cap rather than truncated; a non-2xx body is
+  diagnostic text the shared classifier matches and never relays, so it goes
+  through the shared truncating reader. A body read that fails part-way is
+  classified by the shared provider-failure helper, not as this backend's shape
+  failure. Questions map
+  `predicate` to wire `noul` and `choice` / `score` to their wire forms; answers
+  are validated strictly — every requested key answered with its question's wire
+  type, a `noul` probability in `[0, 1]`, a `choice` naming one of the
+  requested criteria keys with a full probability map, and a `score` within
+  `0..criteria.length - 1` with fractional values accepted — and every
+  validation failure is a typed `DomainError` that names the condition by
+  position and carries no part of the body, so a caller's criteria key never
+  travels in an error message. A score answer's per-level `probabilities`,
+  when the response carries one, is keyed by the rubric level's decimal 0-based
+  index and must report every level including zero-probability ones, and it
+  carries through to the contract unchanged; an absent map stays absent. The
+  response's model identifier is carried only when it is at most 256 characters
+  - the bound the configuration places on a configured identifier - and shaped
+  like a model name, checked for shape and length only and not matched against
+  the request or the catalog; otherwise the configured identifier stands in, so
+  a hostile response cannot put control characters or markup into an evaluation.
+  Reported token counts must be non-negative safe integers within
+  `JEV_MAX_REPORTED_TOKENS`, which is `2^32 - 1`, the ceiling the canonical
+  schema's `INT UNSIGNED` token columns carry, so an accepted count fits the
+  column a recorded evaluation would write it to; anything else reads as zero
+  rather than reaching `costUsd` and a spend row as an untrustworthy figure.
+
+  A question the adapter will not send is refused before the request body
+  exists, as the typed request error rather than the response one, with a
+  message that quotes no caller-supplied text: a score rubric that repeats a
+  level, a choice whose criteria name no alternative, a score whose rubric
+  names no level, and a request that asks no question at all. One bad question
+  refuses the whole request, so none of the calls is paid for. The questions and
+  answers maps are built with own keys, so a caller's `"__proto__"` key travels
+  as an entry rather than replacing the map's prototype. Usage preserves the
+  reported output tokens while billing input only, at $0.042 per million.
+  Failures reuse the shared provider classification (authentication, rate
+  limited, redirected, unreachable, and an unclassified status reported by its
+  status code and the size of the body it read). The listener a call registers
+  on the caller's abort signal is removed when the call settles, whether it
+  answered or threw, so a signal reused across evaluations does not accumulate
+  listeners. A caller abort settles as the shared `ProviderRequestAbortedError`
+  wherever it lands — before the call, while headers are pending, after them, or
+  during the body read — and the deadline settles as the shared
+  `ProviderUnreachableError` with reason `timeout`, including when it fires
+  while a non-2xx body is being read. The `[decisions]` table
+  remains configuration only: no gate is constructed, no engine hook calls one
+  and no event is written yet. The adapter's fixtures carry one observed
+  response from a live call with synthetic text - model `jev-1.14.0`, a per-key
+  `answers` map typed `noul` / `choice` / `score`, `confidence` on the choice
+  and score answers, a level-indexed `legend` and `probabilities` on the score
+  answer, and `usage.input_tokens` / `usage.output_tokens` - which is what pins
+  the field names and the fractional-score and usage handling.
+
 - **One decision contract is recorded for Workbench permissions.** README
   Section 1 ("Authority and policy") and
   `docs/adr/0002-one-decision-contract-for-workbench-permissions.md` now state

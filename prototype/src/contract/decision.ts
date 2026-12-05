@@ -39,6 +39,12 @@ export function isDecisionHookPoint(
  *
  * `criteria` is the model's rubric. A predicate may omit it; the choice and
  * score shapes require it, because their answers are named or ordered by it.
+ * Both are also required to name at least one alternative or level - an empty
+ * rubric asks the model to choose from nothing or score on no scale - which
+ * these types cannot express, since `{}` and `[]` are valid values of them. The
+ * adapter that sends a question refuses such a one before the request exists
+ * (`createTypeSafeJevGate`); a different adapter must refuse it too, because
+ * the request is the caller's input and the backend should never be asked it.
  */
 export type DecisionQuestion =
   | {
@@ -56,7 +62,11 @@ export type DecisionQuestion =
   | {
     readonly type: "score";
     readonly instructions: string;
-    /** The rubric levels, lowest first; an answer scores positionally. */
+    /**
+     * The rubric levels, lowest first; an answer scores positionally. Levels
+     * must be distinct: a per-level probability is keyed by the level's index,
+     * so a caller that maps those indices back to labels would get a collision.
+     */
     readonly criteria: readonly string[];
   };
 
@@ -90,7 +100,13 @@ export type DecisionAnswer =
     readonly type: "score";
     /** Position on the rubric, from 0 through `criteria.length - 1`, fractional allowed. */
     readonly score: number;
-    /** Probability per rubric level, in [0, 1] each. */
+    /**
+     * Probability per rubric level, in [0, 1] each. Keyed by the level's
+     * 0-based index in the question's `criteria`, as a decimal string (`"0"`
+     * through `String(criteria.length - 1)`), and reporting every level
+     * including those at zero probability. The same keying an adapter's wire
+     * uses, so an index key carries through unchanged.
+     */
     readonly probabilities?: Readonly<Record<string, number>>;
     /**
      * The model's self-reported confidence. Observability only: callers must
