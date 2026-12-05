@@ -109,9 +109,9 @@ CREATE TABLE events (
     content                   TEXT,
     stop_reason               ENUM('stop', 'length', 'tool_use', 'error', 'aborted'),
 
-    -- provider_call events are content-free trace spans. Their typed fields
-    -- reconstruct the provider-call attempts recorded for a Workbench turn
-    -- without duplicating replay text.
+    -- provider_call events keep content NULL (to avoid duplicating replay text);
+    -- their typed fields reconstruct each provider-call attempt and `thinking`
+    -- holds that call's bounded plaintext reasoning when the provider reported any.
     provider_call_order       INT UNSIGNED,
     provider_call_purpose     ENUM('initial', 'tool_followup', 'forced_conclusion', 'recovery', 'context_compression', 'step_limit_handoff'),
     provider_error_class      VARCHAR(64),

@@ -1,17 +1,25 @@
 /**
  * Anthropic Messages response reading: SSE line parsing, the buffered JSON
- * reader, and the streaming reader. The streaming reader carries text only:
- * tool-offering turns are buffered, and the buffered reader alone keeps the
- * reply's blocks for replay. A streamed reply offers no tools, so it never
- * becomes a tool step whose blocks a later request needs.
+ * reader, and the streaming reader. The streaming reader carries text and
+ * bounded plaintext thinking without tool or replay blocks: tool-offering turns
+ * are buffered, and the buffered reader alone keeps the reply's blocks for
+ * replay. A streamed reply offers no tools, so it never becomes a tool step
+ * whose blocks a later request needs.
  */
-import { DomainError } from "../../contract/mod.ts";
+import { createBoundedTextBuffer } from "../../kernel/mod.ts";
+import {
+  DomainError,
+  MAX_PERSISTED_THINKING_BYTES,
+  THINKING_TRUNCATION_SUFFIX,
+} from "../../contract/mod.ts";
 import type { WorkbenchCallTimings, WorkbenchToolCall } from "../types.ts";
 import { readSseLines } from "../shared/sse.ts";
 
 export interface AnthropicStreamEvent {
   done: boolean;
   textDelta?: string;
+  thinkingBlockStart?: boolean;
+  thinkingDelta?: string;
   stopReason?: string;
   inputTokens?: number;
   outputTokens?: number;
@@ -28,6 +36,7 @@ export function parseAnthropicStreamLine(
   const json = JSON.parse(trimmed.slice("data:".length).trim()) as {
     type?: string;
     error?: unknown;
+    content_block?: { type?: string };
     message?: {
       usage?: {
         input_tokens?: number;
@@ -35,7 +44,12 @@ export function parseAnthropicStreamLine(
         cache_read_input_tokens?: number;
       };
     };
-    delta?: { type?: string; text?: string; stop_reason?: string };
+    delta?: {
+      type?: string;
+      text?: string;
+      thinking?: string;
+      stop_reason?: string;
+    };
     usage?: { output_tokens?: number };
   };
   if (json.type === "error") {
@@ -50,10 +64,21 @@ export function parseAnthropicStreamLine(
         cacheReadTokens: json.message?.usage?.cache_read_input_tokens,
         cacheWriteTokens: json.message?.usage?.cache_creation_input_tokens,
       };
-    case "content_block_delta":
-      return json.delta?.type === "text_delta"
-        ? { done: false, textDelta: json.delta.text }
+    case "content_block_start":
+      return json.content_block?.type === "thinking"
+        ? { done: false, thinkingBlockStart: true }
         : { done: false };
+    case "content_block_delta":
+      if (json.delta?.type === "text_delta") {
+        return { done: false, textDelta: json.delta.text };
+      }
+      if (
+        json.delta?.type === "thinking_delta" &&
+        typeof json.delta.thinking === "string"
+      ) {
+        return { done: false, thinkingDelta: json.delta.thinking };
+      }
+      return { done: false };
     case "message_delta":
       return {
         done: false,
@@ -74,6 +99,7 @@ export async function readAnthropicMessagesJson(
   headersReceived: number,
 ): Promise<{
   text: string;
+  thinking?: string;
   aborted?: false;
   stopReason?: string;
   inputTokens?: number;
@@ -112,6 +138,11 @@ export async function readAnthropicMessagesJson(
   let text = "";
   const toolCalls: WorkbenchToolCall[] = [];
   const narration: string[] = [];
+  const thinkingBuf = createBoundedTextBuffer(
+    MAX_PERSISTED_THINKING_BYTES,
+    THINKING_TRUNCATION_SUFFIX,
+  );
+  let thinkingBlocksSeen = 0;
   let thinking = false;
   let replayable = true;
   for (const block of json.content ?? []) {
@@ -123,9 +154,17 @@ export async function readAnthropicMessagesJson(
       thinking = true;
     }
     // Under `display: "updates"` only a progress update carries text; under
-    // the default `omitted` every thinking block is empty.
-    if (block.type === "thinking" && block.thinking) {
+    // the default `omitted` every thinking block is empty. Only plaintext
+    // `thinking` is kept (never cryptographic `signature` or redacted payloads).
+    if (
+      block.type === "thinking" &&
+      typeof block.thinking === "string" &&
+      block.thinking.length > 0
+    ) {
       narration.push(block.thinking);
+      if (thinkingBlocksSeen > 0) thinkingBuf.append("\n\n");
+      thinkingBuf.append(block.thinking);
+      thinkingBlocksSeen += 1;
     }
     if (
       !["text", "tool_use", "thinking", "redacted_thinking"].includes(
@@ -143,8 +182,10 @@ export async function readAnthropicMessagesJson(
     }
   }
 
+  const thinkingText = thinkingBuf.finish();
   return {
     text,
+    ...(thinkingText === undefined ? {} : { thinking: thinkingText }),
     stopReason: json.stop_reason,
     inputTokens: json.usage?.input_tokens,
     outputTokens: json.usage?.output_tokens,
@@ -169,6 +210,7 @@ export async function readAnthropicMessagesStream(
   abortSignal?: AbortSignal,
 ): Promise<{
   text: string;
+  thinking?: string;
   aborted: boolean;
   stopReason?: string;
   inputTokens?: number;
@@ -184,6 +226,12 @@ export async function readAnthropicMessagesStream(
 
   const reader = response.body.getReader();
   let text = "";
+  const thinkingBuf = createBoundedTextBuffer(
+    MAX_PERSISTED_THINKING_BYTES,
+    THINKING_TRUNCATION_SUFFIX,
+  );
+  let hasThinkingContent = false;
+  let pendingThinkingSeparator = false;
   let stopReason: string | undefined;
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
@@ -192,6 +240,17 @@ export async function readAnthropicMessagesStream(
   let firstTokenAt: number | undefined;
 
   const applyEvent = (event: AnthropicStreamEvent) => {
+    if (event.thinkingBlockStart && hasThinkingContent) {
+      pendingThinkingSeparator = true;
+    }
+    if (event.thinkingDelta) {
+      if (pendingThinkingSeparator) {
+        thinkingBuf.append("\n\n");
+        pendingThinkingSeparator = false;
+      }
+      thinkingBuf.append(event.thinkingDelta);
+      hasThinkingContent = true;
+    }
     if (event.textDelta) {
       firstTokenAt ??= now();
       text += event.textDelta;
@@ -235,8 +294,10 @@ export async function readAnthropicMessagesStream(
   );
 
   const completed = now();
+  const thinking = thinkingBuf.finish();
   return {
     text,
+    ...(thinking === undefined ? {} : { thinking }),
     aborted,
     stopReason,
     inputTokens,

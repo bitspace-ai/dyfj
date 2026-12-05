@@ -145,6 +145,7 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP p
             tokens_output: 40,
             cost_total: 0.0005,
             cost_basis: "provider_billed",
+            thinking: "PRIVATE_PROVIDER_THINKING",
             duration_ms: 420,
           }),
           approvalParkedEvent({
@@ -258,6 +259,7 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP p
       assert.equal(protoWire.includes("SECRET_PAYLOAD"), false);
       assert.equal(protoWire.includes("SECRET_OUTPUT"), false);
       assert.equal(protoWire.includes("SECRET_ASSISTANT_TEXT"), false);
+      assert.equal(protoWire.includes("PRIVATE_PROVIDER_THINKING"), false);
 
       const summary = await runExportOtlp(
         {
@@ -304,6 +306,7 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP p
       assert.equal(wire.includes("SECRET_PAYLOAD"), false);
       assert.equal(wire.includes("SECRET_OUTPUT"), false);
       assert.equal(wire.includes("SECRET_ASSISTANT_TEXT"), false);
+      assert.equal(wire.includes("PRIVATE_PROVIDER_THINKING"), false);
 
       // Verify --out with --include-content writes mode 0600 and includes bounded payloads locally.
       const outPath = join(tempDir, "traces.otlp.json");
@@ -332,6 +335,11 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP p
       assert.ok(written.includes("SECRET_CHILD_PROMPT"));
       assert.ok(written.includes("SECRET_PAYLOAD"));
       assert.ok(written.includes("SECRET_ASSISTANT_TEXT"));
+      assert.ok(written.includes("PRIVATE_PROVIDER_THINKING"));
+      assert.ok(written.includes("dyfj.thinking"));
+      assert.ok(written.includes("input.value"));
+      assert.ok(written.includes("output.value"));
+      assert.ok(written.includes("tool.parameters"));
     } finally {
       await store.close();
     }

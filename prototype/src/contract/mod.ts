@@ -34,5 +34,9 @@ export {
 } from "./decision.ts";
 export { CODEX_WORKSPACE_TRUST_REQUIRED } from "./runner.ts";
 export * from "./runtime.ts";
+export {
+  MAX_PERSISTED_THINKING_BYTES,
+  THINKING_TRUNCATION_SUFFIX,
+} from "./thinking.ts";
 export type { WorkbenchSessionEvent } from "./session-event.ts";
 export * from "./turn.ts";

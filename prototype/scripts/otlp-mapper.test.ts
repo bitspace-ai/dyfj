@@ -266,15 +266,27 @@ describe("mapEventsToOtlp", () => {
     assert.equal(root.startTimeUnixNano, "1796482800000000000");
     assert.equal(root.endTimeUnixNano, "1796482803010000000");
     const rootAttrs = attrMap(root.attributes);
+    assert.equal(rootAttrs["openinference.span.kind"], "AGENT");
+    assert.equal(rootAttrs["session.id"], "01SESSIONPARENT00000000000");
     assert.equal(rootAttrs["gen_ai.operation.name"], "invoke_agent");
     assert.equal(
       rootAttrs["gen_ai.conversation.id"],
       "01SESSIONPARENT00000000000",
     );
+    assert.equal(rootAttrs["llm.model_name"], "deepseek/deepseek-v4.1-flash-1017");
+    assert.equal(rootAttrs["llm.provider"], "openrouter");
+    // OpenInference token counts live on per-call LLM child spans when present
+    // so viewers that roll up descendant spans do not double-count.
+    assert.equal(rootAttrs["llm.token_count.prompt"], undefined);
+    assert.equal(rootAttrs["llm.token_count.completion"], undefined);
+    assert.equal(rootAttrs["llm.token_count.total"], undefined);
     assert.equal(rootAttrs["dyfj.turn_route"], "native");
     assert.equal(rootAttrs["dyfj.cost_total"], 0.00125);
     assert.equal(rootAttrs["dyfj.stop_reason"], "stop");
     assert.equal(rootAttrs["gen_ai.output.messages"], undefined);
+    assert.equal(rootAttrs["input.value"], undefined);
+    assert.equal(rootAttrs["output.value"], undefined);
+    assert.equal(rootAttrs["dyfj.thinking"], undefined);
     assert.ok(root.events?.some((e) => e.name === "model_selected"));
 
     assert.ok(call);
@@ -283,16 +295,30 @@ describe("mapEventsToOtlp", () => {
     assert.equal(call.startTimeUnixNano, "1796482800500000000");
     assert.equal(call.endTimeUnixNano, "1796482802000000000");
     const callAttrs = attrMap(call.attributes);
+    assert.equal(callAttrs["openinference.span.kind"], "LLM");
+    assert.equal(callAttrs["session.id"], "01SESSIONPARENT00000000000");
     assert.equal(callAttrs["gen_ai.operation.name"], "chat");
     assert.equal(callAttrs["gen_ai.provider.name"], "openrouter");
+    assert.equal(callAttrs["llm.provider"], "openrouter");
     assert.equal(
       callAttrs["gen_ai.request.model"],
+      "deepseek/deepseek-v4.1-flash-1017",
+    );
+    assert.equal(
+      callAttrs["llm.model_name"],
       "deepseek/deepseek-v4.1-flash-1017",
     );
     assert.equal(callAttrs["gen_ai.usage.input_tokens"], "1200");
     assert.equal(callAttrs["gen_ai.usage.output_tokens"], "300");
     assert.equal(callAttrs["gen_ai.usage.cache_read.input_tokens"], "800");
     assert.equal(callAttrs["gen_ai.usage.cache_creation.input_tokens"], "100");
+    assert.equal(callAttrs["llm.token_count.prompt"], "1200");
+    assert.equal(callAttrs["llm.token_count.completion"], "300");
+    assert.equal(callAttrs["llm.token_count.total"], "1500");
+    assert.equal(callAttrs["llm.token_count.prompt_details.cache_read"], "800");
+    assert.equal(callAttrs["llm.token_count.prompt_details.cache_write"], "100");
+    assert.equal(callAttrs["dyfj.thinking"], undefined);
+    assert.equal(callAttrs["output.value"], undefined);
     assert.equal(callAttrs["dyfj.upstream_provider"], "DeepSeek");
     assert.equal(callAttrs["dyfj.provider_call.order"], "1");
     assert.equal(callAttrs["dyfj.provider_call.purpose"], "initial");
@@ -301,12 +327,18 @@ describe("mapEventsToOtlp", () => {
     assert.equal(tool1.parentSpanId, SPAN_CALL_1);
     assert.equal(tool1.kind, 3); // CLIENT from span_kind='client'
     const tool1Attrs = attrMap(tool1.attributes);
+    assert.equal(tool1Attrs["openinference.span.kind"], "TOOL");
+    assert.equal(tool1Attrs["session.id"], "01SESSIONPARENT00000000000");
     assert.equal(tool1Attrs["gen_ai.operation.name"], "execute_tool");
     assert.equal(tool1Attrs["gen_ai.tool.name"], "mcp.linear.get_issue");
+    assert.equal(tool1Attrs["tool.name"], "mcp.linear.get_issue");
     assert.equal(tool1Attrs["gen_ai.tool.call.id"], "call_1");
     assert.equal(tool1Attrs["dyfj.permission_verdict"], "approved");
     assert.equal(tool1Attrs["gen_ai.tool.call.arguments"], undefined);
     assert.equal(tool1Attrs["gen_ai.tool.call.result"], undefined);
+    assert.equal(tool1Attrs["tool.parameters"], undefined);
+    assert.equal(tool1Attrs["input.value"], undefined);
+    assert.equal(tool1Attrs["output.value"], undefined);
 
     assert.ok(tool2);
     assert.equal(tool2.kind, 1); // INTERNAL
@@ -320,7 +352,7 @@ describe("mapEventsToOtlp", () => {
     assert.equal(wire.includes("secret private text"), false);
   });
 
-  it("includes bounded content and tool I/O only when includeContent is true", () => {
+  it("includes bounded content, thinking, and OpenInference I/O only when includeContent is true", () => {
     const bigResult = "x".repeat(20_000);
     const rows: DoltEventRow[] = [
       baseRow({
@@ -328,6 +360,17 @@ describe("mapEventsToOtlp", () => {
         event_type: "session_start",
         span_id: SPAN_ROOT,
         content: "Please read README.md",
+      }),
+      baseRow({
+        event_id: "E1B",
+        event_type: "provider_call",
+        created_at: "2026-12-05T15:00:00.800000Z",
+        span_id: SPAN_CALL_1,
+        parent_span_id: SPAN_ROOT,
+        model_id: "deepseek/deepseek-v4.1-flash-1017",
+        provider: "openrouter",
+        thinking: "Step 1 reasoning before read_file",
+        duration_ms: 400,
       }),
       baseRow({
         event_id: "E2",
@@ -354,14 +397,41 @@ describe("mapEventsToOtlp", () => {
     const res = mapEventsToOtlp(rows, { includeContent: true });
     const spans = spansOf(res);
     const rootAttrs = attrMap(spans.find((s) => s.spanId === SPAN_ROOT)!.attributes);
+    const callAttrs = attrMap(spans.find((s) => s.spanId === SPAN_CALL_1)!.attributes);
     const toolAttrs = attrMap(spans.find((s) => s.spanId === SPAN_TOOL_1)!.attributes);
 
     assert.equal(rootAttrs["gen_ai.input.messages"], "Please read README.md");
+    assert.equal(rootAttrs["input.value"], "Please read README.md");
     assert.equal(rootAttrs["gen_ai.output.messages"], "Done reading README.");
+    assert.equal(rootAttrs["output.value"], "Done reading README.");
+    assert.equal(callAttrs["dyfj.thinking"], "Step 1 reasoning before read_file");
+    assert.equal(callAttrs["output.value"], undefined);
     assert.equal(toolAttrs["gen_ai.tool.call.arguments"], '{"path":"README.md"}');
+    assert.equal(toolAttrs["tool.parameters"], '{"path":"README.md"}');
+    assert.equal(toolAttrs["input.value"], '{"path":"README.md"}');
+    assert.equal(toolAttrs["input.mime_type"], "application/json");
     const resultStr = String(toolAttrs["gen_ai.tool.call.result"]);
     assert.ok(resultStr.length < 17_000);
     assert.ok(resultStr.endsWith("…[truncated]"));
+    assert.equal(toolAttrs["output.value"], resultStr);
+
+    // Truncated JSON tool arguments fall back to text/plain mime_type rather
+    // than labeling truncated output as valid JSON.
+    const truncatedRes = mapEventsToOtlp([
+      baseRow({
+        event_id: "E_TRUNC",
+        event_type: "tool_call",
+        span_id: SPAN_TOOL_2,
+        tool_name: "write_file",
+        tool_call_id: "call_w",
+        tool_arguments: JSON.stringify({ content: "z".repeat(20_000) }),
+        duration_ms: 5,
+      }),
+    ], { includeContent: true });
+    const truncAttrs = attrMap(
+      spansOf(truncatedRes).find((s) => s.spanId === SPAN_TOOL_2)!.attributes,
+    );
+    assert.equal(truncAttrs["input.mime_type"], "text/plain");
   });
 
   it("synthesizes timed approval.wait spans and handles ACP external-agent turns without leaking workspace paths", () => {

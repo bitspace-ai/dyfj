@@ -156,6 +156,7 @@ describe("queryEventsForExport", () => {
     assert.equal(mainQuery.sql.includes("tool_result"), false);
     assert.equal(mainQuery.sql.includes("runner_workspace"), false);
     assert.equal(mainQuery.sql.includes(", content"), false);
+    assert.equal(/\bthinking\b/.test(mainQuery.sql), false);
     assert.ok(mainQuery.params.includes("S_PARENT"));
     assert.ok(mainQuery.params.includes("S_CHILD"));
   });
@@ -182,6 +183,7 @@ describe("queryEventsForExport", () => {
 
     assert.equal(calls.length, 1);
     assert.ok(calls[0].sql.includes("LEFT(content, 16385) AS content"));
+    assert.ok(calls[0].sql.includes("LEFT(thinking, 16385) AS thinking"));
     assert.ok(calls[0].sql.includes("LEFT(CAST(tool_arguments AS CHAR), 16385)"));
     assert.ok(calls[0].sql.includes("LEFT(tool_result, 16385) AS tool_result"));
     assert.equal(calls[0].sql.includes("runner_workspace"), false);

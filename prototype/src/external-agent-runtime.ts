@@ -1210,6 +1210,7 @@ export async function runExternalAgentWorkbenchRuntime(
       authz_basis: authContext.authzBasis,
       ...authnFields,
       content: result.text,
+      thinking: result.thinking ?? null,
       stop_reason: result.stopReason,
       duration_ms: result.elapsedMs,
       model_id:

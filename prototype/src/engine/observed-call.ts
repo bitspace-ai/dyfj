@@ -172,7 +172,7 @@ export async function observedProviderCall(
           provider_generation_id: turn.upstream.providerGenerationId ?? null,
         }),
         content: null,
-        thinking: null,
+        thinking: turn.thinking ?? null,
         duration_ms: context.clock.now() - startedAt,
         ...context.authnEventFields,
       })),

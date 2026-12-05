@@ -160,6 +160,7 @@ export const geminiAdapter: ProviderAdapter = {
       text: result.text,
       model,
       selection,
+      ...(result.thinking === undefined ? {} : { thinking: result.thinking }),
       usage: {
         input,
         output,
