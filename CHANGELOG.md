@@ -11,6 +11,32 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Persisted bounded model reasoning (`events.thinking`) and OpenInference
+  OTLP attributes (`BIT-142`).** Native provider adapters (OpenAI-compatible
+  streaming and JSON `reasoning_content`/`reasoning`/`reasoning_details`,
+  Gemini streaming and JSON `thought` parts, and Anthropic streaming
+  `thinking_delta` and JSON plaintext `thinking` blocks without cryptographic
+  signatures or `redacted_thinking`) plus ACP `agent_thought_chunk` /
+  `thought_chunk` streams now capture plaintext reasoning through a shared
+  UTF-8 byte-bounded accumulator (`prototype/src/kernel/bounded-text.ts`),
+  capped at 60 KiB (`MAX_PERSISTED_THINKING_BYTES`) with a `\n… [truncated]`
+  marker to fit inside Dolt's existing `events.thinking` (`TEXT`) column
+  without a schema migration. `observedProviderCall` persists per-step
+  reasoning on `provider_call.thinking` (keeping `provider_call.content`
+  `NULL`), and ACP turns persist turn-level thought text on
+  `agent_response.thinking`. `prototype/scripts/export-otlp.ts` and
+  `prototype/scripts/otlp-mapper.ts` continue to omit `thinking` in the
+  metadata-only default while emitting OpenInference metadata
+  (`openinference.span.kind`, `session.id`, `llm.model_name`, `llm.provider`,
+  `tool.name`, and `llm.token_count.*` on per-call `LLM` spans, or on the
+  `AGENT` root only when no token-bearing `provider_call` child spans exist so
+  OpenInference token rollups do not double-count); under `--include-content`
+  (loopback or `--out` only), they additionally select
+  `LEFT(thinking, 16385) AS thinking` and emit bounded `dyfj.thinking` (never
+  into `output.value` on `LLM` spans), plus `input.value`, `output.value`, and
+  `tool.parameters` (setting `input.mime_type` to `application/json` only when
+  bounded tool arguments remain valid JSON).
+
 - **The permission decision contract's types and deterministic mappings.** The
   contract every permission decision is meant to follow now exists as code, in
   two pieces. Nothing builds a decision from either yet, so no decision is

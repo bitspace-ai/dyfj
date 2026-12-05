@@ -1,3 +1,9 @@
+import { createBoundedTextBuffer } from "../../kernel/mod.ts";
+import {
+  MAX_PERSISTED_THINKING_BYTES,
+  THINKING_TRUNCATION_SUFFIX,
+} from "../../contract/mod.ts";
+
 export function acpMessageSeparator(
   previousMessageId: unknown,
   messageId: unknown,
@@ -33,5 +39,47 @@ export function acpTextDisplay(onTextDelta?: (text: string) => void) {
     previousMessageId = update.messageId;
     previousTextEnding = ((previousTextEnding ?? "") + separator + delta).slice(-2);
     return delta;
+  };
+}
+
+function thoughtTextFromUpdate(update: Record<string, unknown>): string | null {
+  const content = update.content;
+  if (typeof content === "object" && content !== null) {
+    const block = content as Record<string, unknown>;
+    if (block.type === "text" && typeof block.text === "string") {
+      return block.text;
+    }
+  }
+  return typeof update.text === "string" ? update.text : null;
+}
+
+/**
+ * One ACP prompt's bounded thought-chunk accumulator for `events.thinking`.
+ * Returns `true` from `record()` whenever the update is a thought chunk so the
+ * caller can also emit live progress pulses without checking the update twice.
+ */
+export function acpThoughtCapture(): {
+  record(update: Record<string, unknown>): boolean;
+  finish(): string | undefined;
+} {
+  const buffer = createBoundedTextBuffer(
+    MAX_PERSISTED_THINKING_BYTES,
+    THINKING_TRUNCATION_SUFFIX,
+  );
+  return {
+    record(update: Record<string, unknown>): boolean {
+      if (
+        update.sessionUpdate !== "agent_thought_chunk" &&
+        update.sessionUpdate !== "thought_chunk"
+      ) {
+        return false;
+      }
+      const delta = thoughtTextFromUpdate(update);
+      if (delta !== null && delta.length > 0) buffer.append(delta);
+      return true;
+    },
+    finish(): string | undefined {
+      return buffer.finish();
+    },
   };
 }

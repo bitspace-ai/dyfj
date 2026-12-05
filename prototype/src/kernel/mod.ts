@@ -38,6 +38,10 @@ export {
   scrubSensitiveShapes,
 } from "./sensitive-shapes.ts";
 export {
+  type BoundedTextBuffer,
+  createBoundedTextBuffer,
+} from "./bounded-text.ts";
+export {
   clipToUtf8Bytes,
   utf8ByteLengthWithinLimit,
   utf8SafePrefix,

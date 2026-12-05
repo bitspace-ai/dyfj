@@ -373,6 +373,7 @@ async function executeOpenAICompatibleTurn(
     text,
     model,
     selection,
+    ...(result.thinking === undefined ? {} : { thinking: result.thinking }),
     usage: {
       input: metered.input,
       output: metered.output,

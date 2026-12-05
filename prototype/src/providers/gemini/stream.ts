@@ -2,7 +2,12 @@
  * Gemini response reading: SSE line parsing, the buffered JSON reader, and the
  * streaming reader. Thinking parts are counted as reasoning, never as text.
  */
-import { DomainError } from "../../contract/mod.ts";
+import { createBoundedTextBuffer } from "../../kernel/mod.ts";
+import {
+  DomainError,
+  MAX_PERSISTED_THINKING_BYTES,
+  THINKING_TRUNCATION_SUFFIX,
+} from "../../contract/mod.ts";
 import type { WorkbenchCallTimings } from "../types.ts";
 import { readSseLines } from "../shared/sse.ts";
 import { finiteNonnegativeTokenCount } from "../shared/tokens.ts";
@@ -10,6 +15,7 @@ import { finiteNonnegativeTokenCount } from "../shared/tokens.ts";
 export interface GeminiStreamEvent {
   done: boolean;
   textDelta?: string;
+  reasoningDelta?: string;
   reasoningCharacters?: number;
   stopReason?: string;
   inputTokens?: number;
@@ -43,12 +49,15 @@ export function parseGeminiStreamLine(line: string): GeminiStreamEvent | null {
     .filter((part) => !part.thought)
     .map((part) => part.text ?? "")
     .join("") || undefined;
-  const reasoningCharacters = parts
-    .filter((part) => part.thought)
-    .reduce((total, part) => total + (part.text?.length ?? 0), 0);
+  const reasoningDelta = parts
+    .filter((part) => part.thought && typeof part.text === "string")
+    .map((part) => part.text as string)
+    .join("") || undefined;
+  const reasoningCharacters = reasoningDelta?.length ?? 0;
   return {
     done: false,
     textDelta,
+    ...(reasoningDelta !== undefined ? { reasoningDelta } : {}),
     ...(reasoningCharacters > 0 ? { reasoningCharacters } : {}),
     stopReason: candidate?.finishReason,
     inputTokens: json.usageMetadata?.promptTokenCount,
@@ -66,6 +75,7 @@ export async function readGeminiJson(
   headersReceived: number,
 ): Promise<{
   text: string;
+  thinking?: string;
   aborted?: false;
   stopReason?: string;
   inputTokens?: number;
@@ -87,14 +97,26 @@ export async function readGeminiJson(
   };
   const completed = now();
   const candidate = json.candidates?.[0];
+  const parts = candidate?.content?.parts ?? [];
   // Exclude thinking parts: reasoning content is not answer text.
-  const text = (candidate?.content?.parts ?? [])
+  const text = parts
     .filter((part) => !part.thought)
     .map((part) => part.text ?? "")
     .join("");
+  const thinkingBuf = createBoundedTextBuffer(
+    MAX_PERSISTED_THINKING_BYTES,
+    THINKING_TRUNCATION_SUFFIX,
+  );
+  for (const part of parts) {
+    if (part.thought && typeof part.text === "string" && part.text.length > 0) {
+      thinkingBuf.append(part.text);
+    }
+  }
+  const thinking = thinkingBuf.finish();
 
   return {
     text,
+    ...(thinking === undefined ? {} : { thinking }),
     stopReason: candidate?.finishReason,
     inputTokens: json.usageMetadata?.promptTokenCount,
     outputTokens: json.usageMetadata?.candidatesTokenCount,
@@ -115,6 +137,7 @@ export async function readGeminiStream(
   abortSignal?: AbortSignal,
 ): Promise<{
   text: string;
+  thinking?: string;
   aborted: boolean;
   stopReason?: string;
   inputTokens?: number;
@@ -131,6 +154,10 @@ export async function readGeminiStream(
 
   const reader = response.body.getReader();
   let text = "";
+  const thinkingBuf = createBoundedTextBuffer(
+    MAX_PERSISTED_THINKING_BYTES,
+    THINKING_TRUNCATION_SUFFIX,
+  );
   let stopReason: string | undefined;
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
@@ -145,6 +172,9 @@ export async function readGeminiStream(
       firstTokenAt ??= now();
       text += event.textDelta;
       onTextDelta(event.textDelta);
+    }
+    if (event.reasoningDelta) {
+      thinkingBuf.append(event.reasoningDelta);
     }
     reasoningCharacters += event.reasoningCharacters ?? 0;
     if (event.stopReason) stopReason = event.stopReason;
@@ -198,8 +228,10 @@ export async function readGeminiStream(
   );
 
   const completed = now();
+  const thinking = thinkingBuf.finish();
   return {
     text,
+    ...(thinking === undefined ? {} : { thinking }),
     aborted,
     stopReason,
     inputTokens,

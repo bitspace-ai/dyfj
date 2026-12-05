@@ -3,8 +3,15 @@
  * accumulates structured tool-call deltas and withholds recoverable text
  * tool-call markup from live output.
  */
-import { MAX_CANONICAL_JSON_CHARACTERS } from "../../kernel/mod.ts";
-import { DomainError } from "../../contract/mod.ts";
+import {
+  createBoundedTextBuffer,
+  MAX_CANONICAL_JSON_CHARACTERS,
+} from "../../kernel/mod.ts";
+import {
+  DomainError,
+  MAX_PERSISTED_THINKING_BYTES,
+  THINKING_TRUNCATION_SUFFIX,
+} from "../../contract/mod.ts";
 import type {
   WorkbenchCallTimings,
   WorkbenchToolCall,
@@ -102,18 +109,29 @@ export function parseOpenAIChatStreamLine(
   const choice = json.choices?.[0];
   const reasoningDetails = choice?.delta?.reasoning_details ??
     choice?.message?.reasoning_details;
-  const structuredReasoning = reasoningDetails
-    ?.map((detail) =>
-      detail.type === "reasoning.text"
-        ? detail.text ?? ""
-        : detail.type === "reasoning.summary"
-        ? detail.summary ?? ""
-        : ""
-    )
-    .join("");
-  const legacyReasoning = choice?.delta?.reasoning ??
+  const structuredReasoning = Array.isArray(reasoningDetails)
+    ? reasoningDetails
+      .map((detail) => {
+        if (detail === null || typeof detail !== "object") return "";
+        if (detail.type === "reasoning.text" && typeof detail.text === "string") {
+          return detail.text;
+        }
+        if (
+          detail.type === "reasoning.summary" &&
+          typeof detail.summary === "string"
+        ) {
+          return detail.summary;
+        }
+        return "";
+      })
+      .join("")
+    : "";
+  const legacyCandidate = choice?.delta?.reasoning ??
     choice?.delta?.reasoning_content ?? choice?.message?.reasoning ??
     choice?.message?.reasoning_content;
+  const legacyReasoning = typeof legacyCandidate === "string"
+    ? legacyCandidate
+    : undefined;
   const rawToolCalls = choice?.delta?.tool_calls;
   if (rawToolCalls && rawToolCalls.length > MAX_STRUCTURED_TOOL_CALLS) {
     throw new DomainError("Provider returned too many structured tool calls");
@@ -148,6 +166,7 @@ export async function readOpenAIChatStream(
 ): Promise<{
   text: string;
   visibleText: string;
+  thinking?: string;
   reasoningCharacters: number;
   toolCallCharacters: number;
   usageGeneratedCharacters?: number;
@@ -181,6 +200,10 @@ export async function readOpenAIChatStream(
   const toolCallAcc = createToolCallAccumulator();
   let lineFragments: string[] = [];
   let reasoningCharacters = 0;
+  const thinkingBuf = createBoundedTextBuffer(
+    MAX_PERSISTED_THINKING_BYTES,
+    THINKING_TRUNCATION_SUFFIX,
+  );
   let finishReason: string | undefined;
   let usageState: StreamUsageState = {};
   let upstream: ProviderUpstreamEvidence | undefined;
@@ -193,6 +216,7 @@ export async function readOpenAIChatStream(
   const applyEvent = (event: OpenAIChatStreamEvent) => {
     if (event.reasoningDelta) {
       reasoningCharacters += event.reasoningDelta.length;
+      thinkingBuf.append(event.reasoningDelta);
     }
     if (event.textDelta) {
       firstTokenAt ??= now();
@@ -266,9 +290,11 @@ export async function readOpenAIChatStream(
   const toolCalls = toolCallAcc.toolCalls();
 
   const completed = now();
+  const thinking = thinkingBuf.finish();
   return {
     text: presenter.text,
     visibleText,
+    ...(thinking === undefined ? {} : { thinking }),
     reasoningCharacters,
     toolCallCharacters: toolCallAcc.characters,
     usageGeneratedCharacters: usageState.usageGeneratedCharacters,

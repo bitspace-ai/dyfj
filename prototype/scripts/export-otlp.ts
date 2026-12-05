@@ -4,7 +4,8 @@
  *
  * Reads persisted events from Dolt through a read-only `DoltSelect` handle,
  * projects them with the pure `otlp-mapper.ts` module into OpenTelemetry GenAI
- * semantic conventions (`gen_ai.*` + `dyfj.*`), and either POSTs OTLP/HTTP
+ * and OpenInference semantic conventions (`gen_ai.*`, `openinference.*`,
+ * `dyfj.*`), and either POSTs OTLP/HTTP
  * batches (protobuf by default, JSON optional; at most `--batch-size` spans
  * per request) to a collector or viewer (default local Arize Phoenix at
  * `http://127.0.0.1:6006/v1/traces`), writes OTLP JSON to `--out <file>` with
@@ -133,7 +134,7 @@ Resource & privacy options:
   --service-name <name>    OTel resource service.name (default: dyfj-workbench)
   --env <name>             OTel deployment.environment.name (default: local)
   --node <name>            Optional dyfj.node resource label (e.g. workstation, cluster-node-1)
-  --include-content        Include bounded prompt/reply & tool I/O (loopback or --out only)
+  --include-content        Include bounded prompt/reply, thinking & tool I/O (loopback or --out only)
   --batch-size <N>         Max spans per HTTP POST (default: ${DEFAULT_BATCH_SIZE}, max: ${MAX_BATCH_SIZE})
   --timeout-ms <N>         Per-request HTTP timeout in ms (default: ${DEFAULT_TIMEOUT_MS}, max: ${MAX_TIMEOUT_MS})
   --limit <N>              Max Dolt event rows to read (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})
@@ -422,6 +423,7 @@ const METADATA_EVENT_COLUMNS = [
 
 const CONTENT_EVENT_COLUMNS = [
   `LEFT(content, ${SQL_CONTENT_CHAR_CAP}) AS content`,
+  `LEFT(thinking, ${SQL_CONTENT_CHAR_CAP}) AS thinking`,
   `LEFT(CAST(tool_arguments AS CHAR), ${SQL_CONTENT_CHAR_CAP}) AS tool_arguments`,
   `LEFT(tool_result, ${SQL_CONTENT_CHAR_CAP}) AS tool_result`,
 ] as const;
@@ -548,7 +550,7 @@ function toDoltEventRow(raw: Record<string, unknown>): DoltEventRow {
     tool_arguments: str("tool_arguments"),
     tool_result: str("tool_result"),
     tool_is_error: numOrStr("tool_is_error"),
-    thinking: null,
+    thinking: str("thinking"),
     duration_ms: numOrStr("duration_ms"),
   };
 }

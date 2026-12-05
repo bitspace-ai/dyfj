@@ -35,7 +35,7 @@ import { AcpReplay, ACP_REPLAY_TIMEOUT_MS, type LiveSdkSession, loadVerifiedAcpS
 import { Readable, Writable } from "node:stream";
 import { collectBoundedStderr, settlesWithin } from "./acp-child-io.ts";
 import { acpSessionBuilder, assertAbsoluteSessionRoots } from "./acp-session-roots.ts";
-import { acpTextDisplay } from "./runners/acp/message-display.ts";
+import { acpTextDisplay, acpThoughtCapture } from "./runners/acp/message-display.ts";
 import {
   type AcpToolEvidence,
   applyAcpToolPatch,
@@ -176,6 +176,8 @@ export interface AcpRunInput {
 
 export interface AcpRunResult {
   text: string;
+  /** Plaintext thought chunks captured during the prompt, bounded to `MAX_PERSISTED_THINKING_BYTES`. */
+  thinking?: string;
   stopReason: "stop" | "length" | "error" | "aborted";
   acpStopReason?: AcpStopReason;
   protocolVersion?: number;
@@ -952,11 +954,6 @@ function deliverProgress(
   }
 }
 
-function isThoughtUpdate(update: Record<string, unknown>): boolean {
-  return update.sessionUpdate === "agent_thought_chunk" ||
-    update.sessionUpdate === "thought_chunk";
-}
-
 function nonnegativeSafeInteger(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? value
@@ -1308,6 +1305,7 @@ class LiveAcpSession implements AcpSessionHandle {
       if (input.abortSignal?.aborted) requestCancelAndWake();
       let text = "";
       const displayText = acpTextDisplay(input.onTextDelta);
+      const thought = acpThoughtCapture();
       let usageSnapshot: AcpUsageSnapshot | undefined;
       const toolEvidence = newAcpToolEvidenceAccumulator();
       const progressState: AcpProgressState = { tools: new Map() };
@@ -1388,10 +1386,8 @@ class LiveAcpSession implements AcpSessionHandle {
           usageSnapshot = usageSnapshotFromUpdate(updateRecord) ??
             usageSnapshot;
           const delta = displayText(updateRecord);
-          if (delta !== null) {
-            text += delta;
-          }
-          if (isThoughtUpdate(updateRecord)) {
+          if (delta !== null) text += delta;
+          if (thought.record(updateRecord)) {
             deliverProgress(input.onProgress, { kind: "thought" });
           }
           applyAcpToolPatch(toolEvidence, updateRecord);
@@ -1422,8 +1418,10 @@ class LiveAcpSession implements AcpSessionHandle {
             "cancel",
           );
         }
+        const thinking = thought.finish();
         return {
           text,
+          ...(thinking === undefined ? {} : { thinking }),
           stopReason,
           acpStopReason: message.stopReason,
           ...resultEvidence,

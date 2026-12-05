@@ -2,7 +2,12 @@
  * OpenAI-compatible response shapes, structured tool-call limits, and the
  * bounded buffered (JSON) reader.
  */
-import { DomainError } from "../../contract/mod.ts";
+import { createBoundedTextBuffer } from "../../kernel/mod.ts";
+import {
+  DomainError,
+  MAX_PERSISTED_THINKING_BYTES,
+  THINKING_TRUNCATION_SUFFIX,
+} from "../../contract/mod.ts";
 import type { WorkbenchCallTimings, WorkbenchToolCall } from "../types.ts";
 import {
   MAX_OPENAI_RESPONSE_BYTES,
@@ -111,6 +116,7 @@ export async function readOpenAIChatJson(
 ): Promise<{
   text: string;
   visibleText?: string;
+  thinking?: string;
   aborted?: false;
   finishReason?: string;
   usage?: OpenAIChatUsage;
@@ -126,6 +132,13 @@ export async function readOpenAIChatJson(
     choices?: Array<{
       message?: {
         content?: string;
+        reasoning?: string;
+        reasoning_content?: string;
+        reasoning_details?: Array<{
+          type?: string;
+          text?: string;
+          summary?: string;
+        }>;
         tool_calls?: Array<{
           id?: string;
           type?: string;
@@ -144,6 +157,39 @@ export async function readOpenAIChatJson(
   }
   const completed = now();
   const choice = json.choices?.[0];
+  const rawDetails = choice?.message?.reasoning_details;
+  const structuredReasoning = Array.isArray(rawDetails)
+    ? rawDetails
+      .map((detail) => {
+        if (detail === null || typeof detail !== "object") return "";
+        if (detail.type === "reasoning.text" && typeof detail.text === "string") {
+          return detail.text;
+        }
+        if (
+          detail.type === "reasoning.summary" &&
+          typeof detail.summary === "string"
+        ) {
+          return detail.summary;
+        }
+        return "";
+      })
+      .join("")
+    : "";
+  const rawReasoning = structuredReasoning ||
+    (typeof choice?.message?.reasoning === "string"
+      ? choice.message.reasoning
+      : undefined) ||
+    (typeof choice?.message?.reasoning_content === "string"
+      ? choice.message.reasoning_content
+      : undefined);
+  const thinkingBuf = createBoundedTextBuffer(
+    MAX_PERSISTED_THINKING_BYTES,
+    THINKING_TRUNCATION_SUFFIX,
+  );
+  if (typeof rawReasoning === "string" && rawReasoning.length > 0) {
+    thinkingBuf.append(rawReasoning);
+  }
+  const thinking = thinkingBuf.finish();
   const rawToolCalls = choice?.message?.tool_calls;
   const toolCallCharacters = (rawToolCalls ?? []).reduce(
     (total, call) =>
@@ -153,6 +199,7 @@ export async function readOpenAIChatJson(
   );
   return {
     text: choice?.message?.content ?? "",
+    ...(thinking === undefined ? {} : { thinking }),
     finishReason: choice?.finish_reason,
     usage: json.usage,
     toolCalls: parseOpenAIToolCalls(rawToolCalls),

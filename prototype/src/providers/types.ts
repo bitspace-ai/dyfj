@@ -101,6 +101,14 @@ export interface WorkbenchTurnResult {
    * its progress-update thinking text. Display only: never sent back.
    */
   progressText?: string;
+  /**
+   * Plaintext model reasoning captured from this provider call, bounded to
+   * `MAX_PERSISTED_THINKING_BYTES` UTF-8 bytes for `events.thinking`. Absent
+   * when the provider returned no plaintext reasoning; never carries opaque
+   * replay signatures. Not read back into subsequent requests (provider replay
+   * uses `replay` separately).
+   */
+  thinking?: string;
   usage: {
     input: number;
     output: number;

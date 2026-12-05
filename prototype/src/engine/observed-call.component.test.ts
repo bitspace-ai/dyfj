@@ -695,3 +695,32 @@ for (
     }
   });
 }
+
+test("observedProviderCall persists provider reasoning into provider_call.thinking while keeping content null", async () => {
+  const h = harness();
+  const { request, transport } = callRequest(h, LOCAL, [{
+    respond: {
+      body: JSON.stringify({
+        choices: [{
+          message: {
+            content: "final answer",
+            reasoning_content: "Step-by-step check before replying.",
+          },
+          finish_reason: "stop",
+        }],
+        usage: { prompt_tokens: 18, completion_tokens: 9 },
+      }),
+    },
+  }]);
+
+  const result = await observedProviderCall(h.context, request);
+
+  transport.assertDone();
+  assert.strictEqual(result.turn.thinking, "Step-by-step check before replying.");
+  assert.strictEqual(h.written.length, 1);
+  assert.strictEqual(h.written[0].content, null);
+  assert.strictEqual(
+    h.written[0].thinking,
+    "Step-by-step check before replying.",
+  );
+});

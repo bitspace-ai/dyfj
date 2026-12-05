@@ -344,22 +344,56 @@ function buildResourceAttributes(options: OtlpMapOptions): OtlpKeyValue[] {
   return attrs.build();
 }
 
+function isValidJsonText(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function addOpenInferenceTokenCounts(
+  attrs: AttrBuilder,
+  row: DoltEventRow,
+): void {
+  const input = asInt(row.tokens_input);
+  const output = asInt(row.tokens_output);
+  if (input !== null) attrs.int("llm.token_count.prompt", input);
+  if (output !== null) attrs.int("llm.token_count.completion", output);
+  if (input !== null && output !== null) {
+    attrs.int("llm.token_count.total", input + output);
+  }
+  attrs.int("llm.token_count.prompt_details.cache_read", row.tokens_cache_read);
+  attrs.int(
+    "llm.token_count.prompt_details.cache_write",
+    row.tokens_cache_write,
+  );
+}
+
 function buildProviderCallSpan(
   entry: ParsedRow,
   rootSpanId: string,
+  includeContent: boolean,
+  maxContentBytes: number,
 ): OtlpSpan {
   const { row } = entry;
   const { start, end } = durationRange(entry.tsNano, row.duration_ms);
   const attrs = new AttrBuilder();
+  attrs.str("openinference.span.kind", "LLM");
+  attrs.str("session.id", row.session_id);
   attrs.str("gen_ai.operation.name", "chat");
   attrs.str("gen_ai.conversation.id", row.session_id);
   attrs.str("gen_ai.provider.name", row.provider);
   attrs.str("gen_ai.request.model", row.model_id);
+  attrs.str("llm.provider", row.provider);
+  attrs.str("llm.model_name", row.model_id);
   attrs.str("gen_ai.response.id", row.provider_generation_id);
   attrs.int("gen_ai.usage.input_tokens", row.tokens_input);
   attrs.int("gen_ai.usage.output_tokens", row.tokens_output);
   attrs.int("gen_ai.usage.cache_read.input_tokens", row.tokens_cache_read);
   attrs.int("gen_ai.usage.cache_creation.input_tokens", row.tokens_cache_write);
+  addOpenInferenceTokenCounts(attrs, row);
   if (asNonEmptyString(row.stop_reason) !== null) {
     attrs.strArray("gen_ai.response.finish_reasons", [row.stop_reason!.trim()]);
     attrs.str("dyfj.stop_reason", row.stop_reason);
@@ -371,6 +405,10 @@ function buildProviderCallSpan(
   attrs.str("dyfj.provider_call.purpose", row.provider_call_purpose);
   attrs.str("dyfj.reasoning_effort", row.reasoning_effort);
   attrs.int("dyfj.unparsed_tool_call_count", row.unparsed_tool_call_count);
+
+  if (includeContent && typeof row.thinking === "string" && row.thinking.length > 0) {
+    attrs.rawStr("dyfj.thinking", boundText(row.thinking, maxContentBytes));
+  }
 
   const errClass = asNonEmptyString(row.provider_error_class);
   if (errClass !== null) attrs.str("error.type", errClass);
@@ -404,9 +442,12 @@ function buildToolCallSpan(
   const { row } = entry;
   const { start, end } = durationRange(entry.tsNano, row.duration_ms);
   const attrs = new AttrBuilder();
+  attrs.str("openinference.span.kind", "TOOL");
+  attrs.str("session.id", row.session_id);
   attrs.str("gen_ai.operation.name", "execute_tool");
   attrs.str("gen_ai.conversation.id", row.session_id);
   attrs.str("gen_ai.tool.name", row.tool_name);
+  attrs.str("tool.name", row.tool_name);
   attrs.str("gen_ai.tool.call.id", row.tool_call_id);
   attrs.str("dyfj.permission_verdict", row.permission_verdict);
   attrs.str("dyfj.authz_basis", row.authz_basis);
@@ -416,16 +457,20 @@ function buildToolCallSpan(
 
   if (includeContent) {
     if (typeof row.tool_arguments === "string" && row.tool_arguments.length > 0) {
-      attrs.rawStr(
-        "gen_ai.tool.call.arguments",
-        boundText(row.tool_arguments, maxContentBytes),
+      const boundedArgs = boundText(row.tool_arguments, maxContentBytes);
+      attrs.rawStr("gen_ai.tool.call.arguments", boundedArgs);
+      attrs.rawStr("tool.parameters", boundedArgs);
+      attrs.rawStr("input.value", boundedArgs);
+      attrs.str(
+        "input.mime_type",
+        isValidJsonText(boundedArgs) ? "application/json" : "text/plain",
       );
     }
     if (typeof row.tool_result === "string" && row.tool_result.length > 0) {
-      attrs.rawStr(
-        "gen_ai.tool.call.result",
-        boundText(row.tool_result, maxContentBytes),
-      );
+      const boundedResult = boundText(row.tool_result, maxContentBytes);
+      attrs.rawStr("gen_ai.tool.call.result", boundedResult);
+      attrs.rawStr("output.value", boundedResult);
+      attrs.str("output.mime_type", "text/plain");
     }
   }
 
@@ -450,6 +495,8 @@ function buildToolCallSpan(
 function buildDispatchSpan(entry: ParsedRow, rootSpanId: string): OtlpSpan {
   const { row } = entry;
   const attrs = new AttrBuilder();
+  attrs.str("openinference.span.kind", "CHAIN");
+  attrs.str("session.id", row.session_id);
   attrs.str("dyfj.event.type", "dispatch_started");
   attrs.str("gen_ai.conversation.id", row.session_id);
   attrs.str("dyfj.child_session_id", row.resource);
@@ -499,6 +546,8 @@ function buildApprovalSpansAndEvents(
       }
       const end = entry.tsNano >= parked.tsNano ? entry.tsNano : parked.tsNano;
       const attrs = new AttrBuilder();
+      attrs.str("openinference.span.kind", "CHAIN");
+      attrs.str("session.id", entry.row.session_id);
       attrs.str("dyfj.event.type", "approval_wait");
       attrs.str("gen_ai.conversation.id", entry.row.session_id);
       attrs.str("dyfj.approval.id", approvalId);
@@ -558,6 +607,8 @@ function buildTraceSpans(
   const startEntry = trace.rows.find((e) => e.row.event_type === "session_start");
   const rootSpanId = trace.rootSpanId;
   const rootAttrs = new AttrBuilder();
+  rootAttrs.str("openinference.span.kind", "AGENT");
+  rootAttrs.str("session.id", trace.sessionId);
   rootAttrs.str("gen_ai.operation.name", "invoke_agent");
   rootAttrs.str("gen_ai.conversation.id", trace.sessionId);
 
@@ -571,20 +622,27 @@ function buildTraceSpans(
     rootAttrs.int("dyfj.lineage_depth", r.lineage_depth);
     rootAttrs.str("dyfj.lineage_label", r.lineage_label);
     rootAttrs.str("gen_ai.request.model", r.model_id);
+    rootAttrs.str("llm.model_name", r.model_id);
     rootAttrs.str("dyfj.reasoning_effort", r.reasoning_effort);
     rootAttrs.str("dyfj.model_family", r.model_family);
     rootAttrs.str("dyfj.principal_type", r.principal_type);
     if (includeContent && typeof r.content === "string" && r.content.length > 0) {
-      rootAttrs.rawStr(
-        "gen_ai.input.messages",
-        boundText(r.content, maxContentBytes),
-      );
+      const boundedInput = boundText(r.content, maxContentBytes);
+      rootAttrs.rawStr("gen_ai.input.messages", boundedInput);
+      rootAttrs.rawStr("input.value", boundedInput);
+      rootAttrs.str("input.mime_type", "text/plain");
     }
   }
 
   const childSpans: OtlpSpan[] = [];
   const rootEvents: OtlpSpanEvent[] = [];
   const approvalRows: ParsedRow[] = [];
+  const hasProviderCallUsage = trace.rows.some(
+    (e) =>
+      e.row.event_type === "provider_call" &&
+      (asInt(e.row.tokens_input) !== null ||
+        asInt(e.row.tokens_output) !== null),
+  );
   let rootStart = startEntry?.tsNano ?? trace.firstTs;
   let rootEnd = rootStart;
   let rootError: string | null = null;
@@ -596,7 +654,12 @@ function buildTraceSpans(
 
     if (row.event_type === "session_start") continue;
     if (row.event_type === "provider_call") {
-      const span = buildProviderCallSpan(entry, rootSpanId);
+      const span = buildProviderCallSpan(
+        entry,
+        rootSpanId,
+        includeContent,
+        maxContentBytes,
+      );
       const sStart = BigInt(span.startTimeUnixNano);
       if (sStart < rootStart) rootStart = sStart;
       childSpans.push(span);
@@ -630,11 +693,19 @@ function buildTraceSpans(
     // private workspace paths or raw content unless explicitly requested.
     if (row.event_type === "model_response" || row.event_type === "agent_response") {
       rootAttrs.str("gen_ai.request.model", row.model_id);
+      rootAttrs.str("llm.model_name", row.model_id);
       rootAttrs.str("gen_ai.provider.name", row.provider ?? row.runner_profile);
+      rootAttrs.str("llm.provider", row.provider ?? row.runner_profile);
       rootAttrs.int("gen_ai.usage.input_tokens", row.tokens_input);
       rootAttrs.int("gen_ai.usage.output_tokens", row.tokens_output);
       rootAttrs.int("gen_ai.usage.cache_read.input_tokens", row.tokens_cache_read);
       rootAttrs.int("gen_ai.usage.cache_creation.input_tokens", row.tokens_cache_write);
+      // Deduplicate only OpenInference llm.token_count.* on the AGENT root when
+      // token-bearing LLM child spans exist (gen_ai.usage.* stays on the root
+      // as a turn-level rollup).
+      if (!hasProviderCallUsage) {
+        addOpenInferenceTokenCounts(rootAttrs, row);
+      }
       rootAttrs.double("dyfj.cost_total", row.cost_total);
       rootAttrs.str("dyfj.cost_basis", row.cost_basis ?? row.runner_cost_basis);
       rootAttrs.str("dyfj.stop_reason", row.stop_reason ?? row.runner_stop_reason);
@@ -643,11 +714,19 @@ function buildTraceSpans(
       rootAttrs.str("dyfj.runner.access_route", row.runner_access_route);
       rootAttrs.str("dyfj.runner.evidence_scope", row.runner_evidence_scope);
       if (row.stop_reason === "error") rootError ??= "stop_reason:error";
-      if (includeContent && typeof row.content === "string" && row.content.length > 0) {
-        rootAttrs.rawStr(
-          "gen_ai.output.messages",
-          boundText(row.content, maxContentBytes),
-        );
+      if (includeContent) {
+        if (typeof row.content === "string" && row.content.length > 0) {
+          const boundedOutput = boundText(row.content, maxContentBytes);
+          rootAttrs.rawStr("gen_ai.output.messages", boundedOutput);
+          rootAttrs.rawStr("output.value", boundedOutput);
+          rootAttrs.str("output.mime_type", "text/plain");
+        }
+        if (typeof row.thinking === "string" && row.thinking.length > 0) {
+          rootAttrs.rawStr(
+            "dyfj.thinking",
+            boundText(row.thinking, maxContentBytes),
+          );
+        }
       }
     } else if (row.event_type === "runner_selected") {
       rootAttrs.str("dyfj.runner.profile", row.runner_profile);

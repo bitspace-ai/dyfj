@@ -218,6 +218,7 @@ export const anthropicAdapter: ProviderAdapter = {
       text: result.text,
       model,
       selection,
+      ...(result.thinking === undefined ? {} : { thinking: result.thinking }),
       ...(replayContent === undefined || result.aborted ? {} : {
         replay: {
           api: ANTHROPIC_REPLAY_API,
