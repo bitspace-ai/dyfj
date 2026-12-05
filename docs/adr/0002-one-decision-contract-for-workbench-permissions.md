@@ -1,8 +1,11 @@
 # ADR-0002: One decision contract for Workbench permissions
 
 - Status: accepted (2026-11-29)
-- Implementation: not started. This record fixes the contract and its record
-  shape; the runtime behavior described here lands in later changes.
+- Implementation: partial. This record fixes the contract and its record
+  shape. `prototype/src/contract/policy-decision.ts` now declares the types and
+  `prototype/src/tools/policy-decision.ts` the deterministic mappings onto them;
+  nothing calls either yet, so no decision is recorded and no runtime behavior
+  described here has landed. The rest lands in later changes.
 - Tracker: BIT-1001
 
 ## Context

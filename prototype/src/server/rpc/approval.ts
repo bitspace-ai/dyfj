@@ -11,6 +11,13 @@ import type {
 } from "../../contract/mod.ts";
 import type { ExecuteTurnDeps, TurnTicket } from "../../engine/mod.ts";
 import type { ToolApprovalVerdict } from "../../tools/mod.ts";
+// The ACP tool kind is one of the deterministic inputs to the permission
+// decision contract, so the mapping lives with the contract's other mappings.
+// Imported for this module's own prompt text, and re-exported so callers here
+// keep one import site.
+import { terminalAcpToolKind } from "../../tools/policy-decision.ts";
+
+export { terminalAcpToolKind };
 
 // Parse the client's response to an `approval` request into a verdict. Anything
 // that is not an explicit approve denies — fail-closed.
@@ -53,25 +60,6 @@ export function approvalWasAborted(response: unknown): boolean {
   return typeof response === "object" &&
     response !== null &&
     (response as Record<string, unknown>).decision === "abort";
-}
-
-const ACP_TOOL_KINDS = new Set([
-  "read",
-  "edit",
-  "delete",
-  "move",
-  "search",
-  "execute",
-  "think",
-  "fetch",
-  "switch_mode",
-  "other",
-]);
-
-export function terminalAcpToolKind(value: string | undefined): string {
-  return value !== undefined && ACP_TOOL_KINDS.has(value)
-    ? value
-    : "(not supplied)";
 }
 
 export function rejectedAcpPermissionSelection(

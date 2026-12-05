@@ -1,0 +1,235 @@
+// Tests for the deterministic mappings onto the decision contract
+// (`contract/policy-decision.ts`). One test per row of each mapping table the
+// contract states, plus the ordering, digest and scoping rules.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  MAX_SCOPE_ARGUMENTS,
+  OPERATION_EFFECTS,
+  POLICY_DECISION_VERSION,
+  SCOPE_VALUE_PATTERN,
+} from "../contract/policy-decision.ts";
+import type {
+  CommandCall,
+  CommandDefinition,
+  CommandEffect,
+  Containment,
+} from "./definition.ts";
+import {
+  ACP_TOOL_KINDS,
+  agentPermissionEffects,
+  argumentsDigest,
+  authorityForBasis,
+  operationEffects,
+  scopeValues,
+  terminalAcpToolKind,
+} from "./policy-decision.ts";
+
+/** A definition carrying only the declared effects and containment. */
+function command(
+  effects: CommandEffect[],
+  containment?: Containment,
+): CommandDefinition {
+  return {
+    id: "t",
+    title: "T",
+    description: "",
+    inputSchema: { type: "object" },
+    permission: { effects, defaultDecision: "ask", resources: [] },
+    containment,
+    executor: () => undefined,
+  };
+}
+
+/** A call with only what the mappings read. */
+function call(arguments_: Record<string, unknown> = {}): CommandCall {
+  return {
+    commandId: "t",
+    callId: "call-1",
+    caller: { principalId: "dyfj-agent", principalType: "agent" },
+    arguments: arguments_,
+  };
+}
+
+/** A containment whose only behaviour is the escape declaration under test. */
+function escaping(escapes: boolean): Containment {
+  return {
+    route: "srt",
+    attest: () => Promise.resolve({ status: "sandboxed", backend: "srt" }),
+    escapesSandbox: () => escapes,
+  };
+}
+
+describe("operationEffects: CommandEffect to OperationEffect", () => {
+  const rows: Array<[CommandEffect, string]> = [
+    ["read.memory", "read.local"],
+    ["read.filesystem", "read.local"],
+    ["read.external", "read.external"],
+    ["write.filesystem", "write.local"],
+    ["write.external", "write.external"],
+    ["call.model.local", "call.model"],
+    ["call.model.paid", "call.model"],
+    ["run.checks", "run.process"],
+    ["run.process", "run.process"],
+  ];
+  for (const [effect, expected] of rows) {
+    it(`${effect} is ${expected}`, () => {
+      assert.deepEqual(operationEffects(command([effect]), call()), [expected]);
+    });
+  }
+
+  it("drops emit.event, leaving no effect", () => {
+    assert.deepEqual(operationEffects(command(["emit.event"]), call()), [
+      "unknown",
+    ]);
+  });
+
+  it("reports run.unsandboxed when the containment escapes the sandbox", () => {
+    assert.deepEqual(
+      operationEffects(command(["run.process"], escaping(true)), call()),
+      ["run.unsandboxed"],
+    );
+  });
+
+  it("reports run.process when the containment does not escape", () => {
+    assert.deepEqual(
+      operationEffects(command(["run.process"], escaping(false)), call()),
+      ["run.process"],
+    );
+  });
+
+  it("collapses duplicates", () => {
+    assert.deepEqual(
+      operationEffects(command(["read.memory", "read.filesystem"]), call()),
+      ["read.local"],
+    );
+  });
+
+  it("sorts by OPERATION_EFFECTS order", () => {
+    const effects: CommandEffect[] = [
+      "write.external",
+      "read.external",
+      "read.filesystem",
+    ];
+    const mapped = operationEffects(command(effects), call());
+    assert.deepEqual(mapped, ["read.local", "read.external", "write.external"]);
+    assert.deepEqual(mapped, [...OPERATION_EFFECTS].filter((e) => mapped.includes(e)));
+  });
+});
+
+describe("agentPermissionEffects: ACP tool kind to OperationEffect", () => {
+  const rows: Array<[string, string]> = [
+    ["read", "read.local"],
+    ["search", "read.local"],
+    ["edit", "write.local"],
+    ["delete", "write.local"],
+    ["move", "write.local"],
+    ["fetch", "read.external"],
+    ["execute", "run.unsandboxed"],
+    ["think", "unknown"],
+    ["switch_mode", "unknown"],
+    ["other", "unknown"],
+    ["(not supplied)", "unknown"],
+  ];
+  for (const [kind, expected] of rows) {
+    it(`${kind} is ${expected}`, () => {
+      assert.deepEqual(agentPermissionEffects(kind), [expected]);
+    });
+  }
+});
+
+describe("authorityForBasis: authzBasis to DecisionAuthority", () => {
+  const rows: Array<[string, string]> = [
+    ["policy:allow:session-grant", "grant"],
+    ["policy:allow:operator-opt-in-session-grant", "grant"],
+    ["policy:ask:default", "default"],
+    ["policy:deny:default", "default"],
+    ["policy:allow:read-only-local", "rule"],
+    ["policy:deny:approval-denied", "rule"],
+    ["policy:ask:agent-permission", "rule"],
+  ];
+  for (const [basis, expected] of rows) {
+    it(`${basis} is ${expected}`, () => {
+      assert.equal(authorityForBasis(basis), expected);
+    });
+  }
+});
+
+describe("argumentsDigest", () => {
+  it("is insensitive to key order", () => {
+    assert.equal(
+      argumentsDigest({ b: 1, a: 2 }),
+      argumentsDigest({ a: 2, b: 1 }),
+    );
+  });
+
+  it("is empty when canonicalJson gives up on the value", () => {
+    // Beyond the depth budget, so canonicalJson returns undefined.
+    let deep: Record<string, unknown> = {};
+    for (let i = 0; i < 80; i++) deep = { nested: deep };
+    assert.equal(argumentsDigest(deep), "");
+  });
+});
+
+describe("scopeValues", () => {
+  it("keeps a declared identifier value", () => {
+    assert.deepEqual(
+      scopeValues({ issueId: "BIT-928", body: "x" }, ["issueId"]),
+      { issueId: "BIT-928" },
+    );
+  });
+
+  it("leaves out a value with a space", () => {
+    assert.deepEqual(scopeValues({ issueId: "BIT 928" }, ["issueId"]), {});
+  });
+
+  it("leaves out a value longer than the pattern allows", () => {
+    const long = `A${"a".repeat(128)}`;
+    assert.equal(SCOPE_VALUE_PATTERN.test(long), false);
+    assert.deepEqual(scopeValues({ issueId: long }, ["issueId"]), {});
+  });
+
+  it("leaves out a non-string value", () => {
+    assert.deepEqual(scopeValues({ issueId: 928 }, ["issueId"]), {});
+  });
+
+  it("leaves out an absent argument", () => {
+    assert.deepEqual(scopeValues({}, ["issueId"]), {});
+  });
+
+  it("is empty when nothing is declared", () => {
+    assert.deepEqual(scopeValues({ issueId: "BIT-928" }, undefined), {});
+  });
+});
+
+describe("ACP tool kinds", () => {
+  it("names the kinds the mapping covers", () => {
+    assert.deepEqual(
+      [...ACP_TOOL_KINDS].sort(),
+      [
+        "delete",
+        "edit",
+        "execute",
+        "fetch",
+        "move",
+        "other",
+        "read",
+        "search",
+        "switch_mode",
+        "think",
+      ],
+    );
+  });
+
+  it("keeps a known kind and reports an unknown one as not supplied", () => {
+    assert.equal(terminalAcpToolKind("read"), "read");
+    assert.equal(terminalAcpToolKind("bogus"), "(not supplied)");
+    assert.equal(terminalAcpToolKind(undefined), "(not supplied)");
+  });
+
+  it("names the contract's scoping limits", () => {
+    assert.equal(MAX_SCOPE_ARGUMENTS, 4);
+    assert.equal(POLICY_DECISION_VERSION, 1);
+  });
+});

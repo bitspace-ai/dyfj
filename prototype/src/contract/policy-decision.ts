@@ -1,0 +1,160 @@
+/**
+ * The permission decision contract: the types one decision request, result and
+ * record are made of, whichever path makes the decision (native tool call,
+ * bridged tool call, or an ACP permission request). Plain JSON-serializable
+ * data and constants only: no I/O, no `node:` imports, no functions beyond the
+ * declared pattern.
+ *
+ * This file is policy, and stays separate from `contract/decision.ts`, which
+ * describes the model-judgment seam. Neither re-exports the other. The
+ * deterministic mappings onto these types live in `tools/policy-decision.ts`
+ * (they read the tool shape, so they are not a contract-layer concern).
+ */
+
+/** Bumped only by a change to this file that a stored record could not be read under. */
+export const POLICY_DECISION_VERSION = 1 as const;
+
+/** Where a decision was made. */
+export type DecisionPoint = "tool_call" | "agent_permission";
+
+/**
+ * The normalized effect classes rules and classifiers reason about. Ordered
+ * here from least to most risky; that order is documentation, not logic.
+ */
+export type OperationEffect =
+  | "read.local"
+  | "read.external"
+  | "write.local"
+  | "write.external"
+  | "call.model"
+  | "run.process"
+  | "run.unsandboxed"
+  | "unknown";
+
+export const OPERATION_EFFECTS: readonly OperationEffect[] = [
+  "read.local",
+  "read.external",
+  "write.local",
+  "write.external",
+  "call.model",
+  "run.process",
+  "run.unsandboxed",
+  "unknown",
+];
+
+/** Who declared the effects: the command's own envelope, or the external agent. */
+export type EffectsSource = "command_declared" | "agent_declared";
+
+export interface OperationActor {
+  /** The caller: events.principal_id of the tool call. */
+  readonly principalId: string;
+  readonly principalType: "human" | "agent" | "service";
+  readonly sessionId: string;
+  /** Set on a dispatched child. Grants are never looked up under it. */
+  readonly parentSessionId?: string;
+  readonly route: "native" | "acp";
+  /** e.g. "codex-chatgpt"; absent on native turns. */
+  readonly runnerProfile?: string;
+  readonly loopback: boolean;
+  readonly posture: "strict" | "operator";
+}
+
+export interface OperationTarget {
+  /**
+   * Exactly the string the event's `resource` column gets:
+   * "command:<commandId>" for a tool call, "acp:<kind>" for an ACP permission.
+   */
+  readonly resource: string;
+  /** Tool calls only. */
+  readonly commandId?: string;
+  /** `mcp.<server>.<tool>` commands only. */
+  readonly server?: string;
+  readonly tool?: string;
+  /** ACP permission requests only: the `terminalAcpToolKind` value. */
+  readonly acpKind?: string;
+}
+
+/** Identifier-shaped values only. A scoping value that does not match makes the call not grantable. */
+export const SCOPE_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,127}$/;
+/** Most scoping arguments one command may declare. */
+export const MAX_SCOPE_ARGUMENTS = 4;
+
+export interface OperationRequest {
+  readonly version: typeof POLICY_DECISION_VERSION;
+  /** ULID. */
+  readonly requestId: string;
+  readonly point: DecisionPoint;
+  /** The tool call id, or the ACP permission ref ("acp-permission-3"). */
+  readonly callId: string;
+  readonly actor: OperationActor;
+  /** Sorted by OPERATION_EFFECTS order, no duplicates, never empty ("unknown" when nothing is known). */
+  readonly effects: readonly OperationEffect[];
+  readonly effectsSource: EffectsSource;
+  readonly target: OperationTarget;
+  /** sha256 hex of canonicalJson(arguments); for ACP, of canonicalJson(rawInput). "" when canonicalJson returns undefined. */
+  readonly argsDigest: string;
+  /** Values of the declared scoping arguments that are present and match SCOPE_VALUE_PATTERN. {} otherwise. */
+  readonly scope: Readonly<Record<string, string>>;
+}
+
+export type DecisionOutcome = "allow" | "ask" | "deny";
+
+/** What decided: a rule, an existing session grant, or the fall-through default. */
+export type DecisionAuthority = "rule" | "grant" | "default";
+
+export interface GrantScope {
+  /**
+   * exact_call: every argument (sessionGrantKey with no grantArguments).
+   * arguments:  only the named arguments (grantArguments), values in `values`.
+   * mode:       the operator opt-in for a gate mode ([approvals] session_grantable).
+   */
+  readonly kind: "exact_call" | "arguments" | "mode";
+  readonly commandId: string;
+  readonly values: Readonly<Record<string, string>>;
+  /** exact_call only. */
+  readonly argsDigest?: string;
+  /** The existing grantScope() value: "contained:<digest>", "sandboxed:<backend>" or "operator-opt-in". */
+  readonly containment?: string;
+  /** v1 has one expiry. */
+  readonly expires: "session_end";
+}
+
+export interface DecisionResult {
+  readonly requestId: string;
+  readonly outcome: DecisionOutcome;
+  readonly authority: DecisionAuthority;
+  /** The authz_basis string, unchanged from today's values. */
+  readonly basis: string;
+  /** Required when outcome is "deny". Fixed text; never an argument value. */
+  readonly reason?: string;
+  /** Present only when outcome is "ask" and the prompt may offer a session grant. */
+  readonly grantOffer?: GrantScope;
+}
+
+export type DecisionResolution =
+  /** Outcome was allow or deny; nobody was asked. */
+  | { readonly kind: "none" }
+  /** An approver was asked and answered. */
+  | {
+    readonly kind: "answered";
+    readonly verdict: "approved" | "denied";
+    /** "operator" when a person answered; "policy" when the approver was unavailable and denied. */
+    readonly answeredBy: "operator" | "policy";
+    /** Set when the operator approved with "for the rest of the session". */
+    readonly grantCreated?: GrantScope;
+  }
+  /** The turn was cancelled while asking. */
+  | { readonly kind: "cancelled" };
+
+/** The `content` of a `policy_decision` event. */
+export interface DecisionRecord {
+  readonly version: typeof POLICY_DECISION_VERSION;
+  readonly request: OperationRequest;
+  readonly result: DecisionResult;
+  readonly resolution: DecisionResolution;
+  /** What happened: allow when the call ran (or the ACP option selected was an allow), deny otherwise. */
+  readonly finalOutcome: "allow" | "deny";
+  /** Equals tool_call.authz_basis for the same call. */
+  readonly finalBasis: string;
+  readonly durationMs: number;
+}
