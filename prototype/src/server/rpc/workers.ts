@@ -1,13 +1,14 @@
-// The `workers` namespace: the operator's read-only view of dispatched child
-// workers belonging to one coordinator session (`BIT-1042`). `workers/list` is
-// an operator RPC method on the runtime socket, never an agent tool.
+// The `workers` namespace: a read-only runtime-socket method (not registered
+// as an agent tool) listing dispatched child workers belonging to one
+// coordinator session (`BIT-1042`).
 //
 // Each entry reports live state (`running`, `awaiting_approval`, or settled
 // `idle` / `failed` / `cancelled`), model/route metadata, pending-approval
 // count, and up to 3 recent bounded activity lines projected from persisted
-// events. Pending approval prompts are NEVER included here; the operator
-// reviews and answers them through the existing `approvals/pending` and
-// `approvals/answer` path bound to the selected child session.
+// events. Parked-approval events, tool results, and body/command arguments are
+// omitted; only tool names, allowlisted locator keys (such as `path`), response
+// outcomes, and error classes appear here. Operators review and answer parked
+// prompts through `approvals/pending` and `approvals/answer`.
 
 import type { WorkbenchSessionEvent } from "../../contract/mod.ts";
 import {
@@ -15,6 +16,7 @@ import {
   scrubSensitiveShapes,
   stripAnsiEscapes,
 } from "../../kernel/mod.ts";
+import { REDACTED } from "../../tools/mod.ts";
 import {
   asRecord,
   RpcError,
@@ -41,7 +43,22 @@ const MAX_RECENT_ACTIVITY = 3;
 const MAX_TOOL_NAME_BYTES = 48;
 const MAX_SUBJECT_BYTES = 80;
 const EVENT_SCAN_LIMIT = 40;
-const REDACTED_SENTINEL = "[REDACTED]";
+const MAX_ACTIVITY_FETCHES = 16;
+const MAX_ACTIVITY_CONCURRENCY = 4;
+
+// Fixed-priority allowlist of non-body locator keys. Never reads body or
+// command fields (`content`, `command`, `new_string`, `prompt`, etc.)
+// regardless of model-emitted JSON key order.
+const SAFE_LOCATOR_KEYS = [
+  "path",
+  "file",
+  "directory",
+  "dir",
+  "pattern",
+  "query",
+  "label",
+  "subcommand",
+] as const;
 
 function requiredSessionId(params: Record<string, unknown>): string {
   const value = params.sessionId;
@@ -57,12 +74,13 @@ function requiredSessionId(params: Record<string, unknown>): string {
   return value;
 }
 
-function firstArgumentSubject(
+function safeLocatorSubject(
   args: Record<string, unknown> | null,
 ): string | undefined {
   if (args === null) return undefined;
-  for (const value of Object.values(args)) {
-    if (typeof value !== "string" || value === REDACTED_SENTINEL) continue;
+  for (const key of SAFE_LOCATOR_KEYS) {
+    const value = args[key];
+    if (typeof value !== "string" || value === REDACTED) continue;
     const cleaned = sanitizeBoundaryText(
       scrubSensitiveShapes(stripAnsiEscapes(value.slice(0, 4 * MAX_SUBJECT_BYTES))),
       MAX_SUBJECT_BYTES,
@@ -80,7 +98,7 @@ function summarizeEvent(event: WorkbenchSessionEvent): string | null {
         MAX_TOOL_NAME_BYTES,
       ).trim() || "tool";
       const mark = event.toolIsError === true ? "✗" : "✓";
-      const subject = firstArgumentSubject(event.toolArguments);
+      const subject = safeLocatorSubject(event.toolArguments);
       return subject === undefined ? `${mark} ${name}` : `${mark} ${name} ${subject}`;
     }
     case "model_response":
@@ -98,7 +116,7 @@ function summarizeEvent(event: WorkbenchSessionEvent): string | null {
     }
     default:
       // Explicitly omit approval_parked / approval_resolved and bookkeeping
-      // events so prompt payloads never enter workers/list.
+      // events so parked approval payloads never enter workers/list.
       return null;
   }
 }
@@ -114,14 +132,46 @@ export function recentWorkerActivity(
   return lines.slice(-MAX_RECENT_ACTIVITY);
 }
 
+function selectActivityIndices(
+  children: readonly DispatchedChildSnapshot[],
+): Set<number> {
+  if (children.length <= MAX_ACTIVITY_FETCHES) {
+    return new Set(children.map((_, index) => index));
+  }
+  const active: number[] = [];
+  const settled: number[] = [];
+  for (let i = 0; i < children.length; i += 1) {
+    const state = children[i]!.state;
+    if (state === "awaiting_approval" || state === "running") {
+      active.push(i);
+    } else {
+      settled.push(i);
+    }
+  }
+  // Prefer active workers first, then the most recently projected settled ones.
+  const selected = [
+    ...active,
+    ...settled.slice(-Math.max(0, MAX_ACTIVITY_FETCHES - active.length)),
+  ].slice(0, MAX_ACTIVITY_FETCHES);
+  return new Set(selected);
+}
+
 export function buildWorkersHandlers(deps: WorkersHandlerDeps): RpcHandlers {
   return {
     "workers/list": async (params) => {
       const sessionId = requiredSessionId(asRecord(params));
       const children = deps.listChildren(sessionId);
-      const workers: WorkerSnapshot[] = await Promise.all(
-        children.map(async (child) => {
-          let recentActivity: string[] = [];
+      const workers: WorkerSnapshot[] = children.map((child) => ({
+        ...child,
+        recentActivity: [],
+      }));
+      const fetchIndices = [...selectActivityIndices(children)];
+      let cursor = 0;
+      const runWorker = async (): Promise<void> => {
+        while (cursor < fetchIndices.length) {
+          const index = fetchIndices[cursor]!;
+          cursor += 1;
+          const child = children[index]!;
           try {
             const events = await deps.fetchSessionEvents({
               sessionId: child.sessionId,
@@ -129,16 +179,16 @@ export function buildWorkersHandlers(deps: WorkersHandlerDeps): RpcHandlers {
               order: "desc",
             });
             // `order: "desc"` returns newest-first; reverse to oldest-to-newest.
-            recentActivity = recentWorkerActivity([...events].reverse());
+            workers[index]!.recentActivity = recentWorkerActivity(
+              [...events].reverse(),
+            );
           } catch {
-            recentActivity = [];
+            workers[index]!.recentActivity = [];
           }
-          return {
-            ...child,
-            recentActivity,
-          };
-        }),
-      );
+        }
+      };
+      const poolSize = Math.min(MAX_ACTIVITY_CONCURRENCY, fetchIndices.length);
+      await Promise.all(Array.from({ length: poolSize }, () => runWorker()));
       return { workers };
     },
   };

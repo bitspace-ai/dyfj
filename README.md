@@ -4239,7 +4239,7 @@ Document revisions only. Code and behavior changes are tracked in
   in "Build the core" and `core/README.md`.
 - 2026-12-02 - Document the CodeQL workflow triggers and language coverage.
 - 2026-12-03 - Link the optional Rex connector and its Workbench configuration.
-- 2026-12-04 - Document `workers/list` and the Rust REPL `/workers [<label>]`
-  view for inspecting dispatched child workers and resolving their parked
-  approvals inline without exposing approval prompt content on model-facing
-  paths.
+- 2026-12-04 - Document `workers/list` (a read-only runtime-socket method, not
+  an agent tool) and the Rust REPL `/workers [<label>]` view for inspecting
+  dispatched child workers and resolving their parked approvals inline via
+  `approvals/pending` and `approvals/answer`.

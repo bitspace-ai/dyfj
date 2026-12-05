@@ -1,12 +1,13 @@
 //! Coordinator-side worker progress view and inline parked-approval resolution.
 //!
-//! `/workers` calls the operator-only `workers/list` RPC for the active
-//! coordinator session and renders each dispatched child's current state and
-//! latest bounded activity. `/workers <label>` selects a worker belonging to
-//! this session, fetches its parked approvals via `approvals/pending`, prompts
-//! the operator in this same REPL using the standard fail-closed approval
-//! prompt, and submits `approvals/answer` strictly bound to that worker's
-//! `sessionId` and `approvalId`.
+//! `/workers` calls the runtime-socket `workers/list` method (not registered
+//! as an agent tool) for the active coordinator session and renders each
+//! dispatched child's current state and bounded recent activity.
+//! `/workers <label>` selects a worker belonging to this session, fetches its
+//! parked approvals via `approvals/pending`, prompts the operator in this same
+//! REPL using the standard fail-closed approval prompt, and submits
+//! `approvals/answer` strictly bound to that worker's `sessionId` and
+//! `approvalId`.
 
 use crate::activity::is_child_label;
 use crate::approval::{self, Asked, Outcome, visible};
@@ -14,6 +15,9 @@ use crate::client::Client;
 use crate::commands::{Command, Prompter};
 use crate::session::Session;
 use serde_json::{Value, json};
+
+const MAX_DISPLAY_ACTIVITY_LINES: usize = 3;
+const MAX_DISPLAY_ACTIVITY_CHARS: usize = 160;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WorkerSummary {
@@ -33,6 +37,17 @@ pub fn parse(args: &[&str]) -> Command {
         [] => Command::Workers(None),
         [label] if is_child_label(label) => Command::Workers(Some((*label).to_string())),
         _ => Command::Usage("usage: /workers [<label>]".into()),
+    }
+}
+
+fn bound_activity_line(line: &str) -> String {
+    let clean = visible(line);
+    let mut chars = clean.chars();
+    let bounded: String = chars.by_ref().take(MAX_DISPLAY_ACTIVITY_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{bounded}…")
+    } else {
+        bounded
     }
 }
 
@@ -76,11 +91,9 @@ pub(crate) fn parse_workers_reply(reply: &Value) -> Vec<WorkerSummary> {
             .get("recentActivity")
             .and_then(Value::as_array)
             .map(|lines| {
-                lines
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(ToString::to_string)
-                    .collect()
+                let raw: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
+                let start = raw.len().saturating_sub(MAX_DISPLAY_ACTIVITY_LINES);
+                raw[start..].iter().map(|line| bound_activity_line(line)).collect()
             })
             .unwrap_or_default();
         workers.push(WorkerSummary {
@@ -98,9 +111,12 @@ pub(crate) fn parse_workers_reply(reply: &Value) -> Vec<WorkerSummary> {
 }
 
 fn state_badge(worker: &WorkerSummary) -> String {
-    if worker.state == "awaiting_approval" || worker.pending_approvals > 0 {
-        let count = worker.pending_approvals.max(1);
-        format!("awaiting_approval ({count} pending)")
+    if worker.state == "awaiting_approval" {
+        if worker.pending_approvals > 0 {
+            format!("awaiting_approval ({} pending)", worker.pending_approvals)
+        } else {
+            "awaiting_approval".to_string()
+        }
     } else if worker.state == "running" {
         "running".to_string()
     } else if matches!(worker.state.as_str(), "idle" | "failed" | "cancelled") {
@@ -130,21 +146,21 @@ pub(crate) fn format_worker_list(workers: &[WorkerSummary]) -> Vec<String> {
     let count = workers.len();
     let plural = if count == 1 { "" } else { "s" };
     let mut lines = vec![format!("workers in this session ({count} worker{plural}):")];
-    let mut any_pending = false;
+    let mut any_waiting = false;
     for worker in workers {
-        if worker.state == "awaiting_approval" || worker.pending_approvals > 0 {
-            any_pending = true;
+        if worker.state == "awaiting_approval" {
+            any_waiting = true;
         }
         lines.push(format_worker_line(worker));
         if worker.recent_activity.is_empty() {
             lines.push("    · (no recent activity yet)".to_string());
         } else {
             for activity in &worker.recent_activity {
-                lines.push(format!("    · {}", visible(activity)));
+                lines.push(format!("    · {}", bound_activity_line(activity)));
             }
         }
     }
-    if any_pending {
+    if any_waiting {
         lines.push("run /workers <label> to review and answer a waiting approval".to_string());
     }
     lines
@@ -156,15 +172,27 @@ pub(crate) fn format_worker_header(worker: &WorkerSummary) -> Vec<String> {
         lines.push(format!("    workspace: {}", visible(&worker.workspace)));
     }
     for activity in &worker.recent_activity {
-        lines.push(format!("    · {}", visible(activity)));
+        lines.push(format!("    · {}", bound_activity_line(activity)));
     }
     lines
 }
 
 /// Run `/workers [<label>]` against the active coordinator session.
+/// Always drains any queued SIGINTs on exit so an interrupt pressed during
+/// `/workers` never leaks into the next command or turn.
 pub async fn run(
     client: &Client,
-    prompter: Prompter<'_>,
+    mut prompter: Prompter<'_>,
+    session: &Session,
+    target: Option<&str>,
+) {
+    run_inner(client, &mut prompter, session, target).await;
+    while prompter.interrupts.try_recv().is_ok() {}
+}
+
+async fn run_inner(
+    client: &Client,
+    prompter: &mut Prompter<'_>,
     session: &Session,
     target: Option<&str>,
 ) {
@@ -289,7 +317,6 @@ pub async fn run(
             ),
         }
     }
-    while prompter.interrupts.try_recv().is_ok() {}
 }
 
 #[cfg(test)]

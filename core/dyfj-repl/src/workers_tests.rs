@@ -2,6 +2,7 @@ use super::*;
 use crate::commands::parse as parse_command;
 use crate::fake_runtime::{FakeRuntime, socket_path};
 use crate::terminal::{Ask, ReadOutcome};
+use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -21,7 +22,7 @@ fn sample_workers_reply() -> Value {
                 "route": "native",
                 "model": "local/qwen",
                 "workspace": "/tmp/ws-alpha",
-                "recentActivity": ["tool: write_file {path: \"a.txt\"}"]
+                "recentActivity": ["✓ read_file a.txt"]
             },
             {
                 "label": "beta",
@@ -31,7 +32,7 @@ fn sample_workers_reply() -> Value {
                 "route": "native",
                 "model": "local/qwen",
                 "workspace": "/tmp/ws-beta",
-                "recentActivity": ["tool: read_file {path: \"README.md\"}"]
+                "recentActivity": ["✓ read_file README.md"]
             }
         ]
     })
@@ -50,24 +51,33 @@ fn parked_write_file(id: &str) -> Value {
     })
 }
 
-fn fake_terminal(
+/// Keeps receiving until the sender drops and fails the test if more approval
+/// prompts arrive than scripted.
+fn strict_terminal(
     lines: Vec<ReadOutcome>,
 ) -> (mpsc::Sender<Ask>, tokio::task::JoinHandle<Vec<String>>) {
     let (tx, mut rx) = mpsc::channel::<Ask>(4);
     let shown = tokio::spawn(async move {
+        let mut queue: VecDeque<ReadOutcome> = lines.into();
         let mut shown = Vec::new();
-        for line in lines {
-            match rx.recv().await {
-                Some(Ask::Approval {
+        while let Some(ask) = rx.recv().await {
+            match ask {
+                Ask::Approval {
                     preamble, respond, ..
-                }) => {
+                } => {
                     shown.push(preamble);
-                    let _ = respond.send(line);
+                    let outcome = queue
+                        .pop_front()
+                        .expect("unexpected approval prompt was shown");
+                    let _ = respond.send(outcome);
                 }
-                Some(Ask::Prompt { .. }) => panic!("expected an approval question"),
-                None => break,
+                Ask::Prompt { .. } => panic!("expected an approval question"),
             }
         }
+        assert!(
+            queue.is_empty(),
+            "scripted approval answers were not all consumed: {queue:?}"
+        );
         shown
     });
     (tx, shown)
@@ -95,7 +105,7 @@ fn parse_accepts_list_and_valid_label_and_rejects_invalid_args() {
 }
 
 #[test]
-fn format_worker_list_distinguishes_states_and_sanitizes_control_chars() {
+fn format_worker_list_distinguishes_states_respects_server_state_and_sanitizes() {
     let workers = vec![
         WorkerSummary {
             label: "alpha".into(),
@@ -105,7 +115,7 @@ fn format_worker_list_distinguishes_states_and_sanitizes_control_chars() {
             route: "native".into(),
             model: "local/qwen".into(),
             workspace: "/tmp/a".into(),
-            recent_activity: vec!["tool: bash \x1b[31mhidden\x1b[0m\r\nnext".into()],
+            recent_activity: vec!["✓ read_file \x1b[31mhidden\x1b[0m\r\nnext".into()],
         },
         WorkerSummary {
             label: "beta".into(),
@@ -120,18 +130,31 @@ fn format_worker_list_distinguishes_states_and_sanitizes_control_chars() {
         WorkerSummary {
             label: "gamma".into(),
             session_id: "01J9ZQ4W8X6V5T3R2P1N0M9K83".into(),
-            state: "idle".into(),
-            pending_approvals: 0,
+            state: "failed".into(),
+            // Even if a stale count arrived on a failed row, do not turn it into awaiting_approval.
+            pending_approvals: 1,
             route: "native".into(),
             model: "local/qwen".into(),
             workspace: "/tmp/c".into(),
-            recent_activity: vec!["response: done".into()],
+            recent_activity: vec!["error (timeout)".into()],
+        },
+        WorkerSummary {
+            label: "delta".into(),
+            session_id: "01J9ZQ4W8X6V5T3R2P1N0M9K84".into(),
+            state: "awaiting_approval".into(),
+            // Zero count does not fabricate "1 pending".
+            pending_approvals: 0,
+            route: "native".into(),
+            model: "local/qwen".into(),
+            workspace: "/tmp/d".into(),
+            recent_activity: vec![],
         },
     ];
     let rendered = format_worker_list(&workers).join("\n");
     assert!(rendered.contains("awaiting_approval (1 pending)"), "{rendered}");
     assert!(rendered.contains("[running]"), "{rendered}");
-    assert!(rendered.contains("[settled: idle]"), "{rendered}");
+    assert!(rendered.contains("[settled: failed]"), "{rendered}");
+    assert!(rendered.contains("delta  [awaiting_approval]"), "{rendered}");
     assert!(
         rendered.contains("run /workers <label> to review and answer a waiting approval"),
         "{rendered}"
@@ -140,13 +163,36 @@ fn format_worker_list_distinguishes_states_and_sanitizes_control_chars() {
     assert!(!rendered.contains('\r'), "CR leaked: {rendered:?}");
 }
 
+#[test]
+fn parse_workers_reply_caps_recent_activity_lines_and_length() {
+    let long_line = "x".repeat(200);
+    let reply = json!({
+        "workers": [{
+            "label": "alpha",
+            "sessionId": ALPHA_SESSION,
+            "state": "running",
+            "pendingApprovals": 0,
+            "route": "native",
+            "model": "local/qwen",
+            "recentActivity": ["one", "two", "three", "four", long_line]
+        }]
+    });
+    let workers = parse_workers_reply(&reply);
+    assert_eq!(workers.len(), 1);
+    assert_eq!(workers[0].recent_activity.len(), 3);
+    assert_eq!(workers[0].recent_activity[0], "three");
+    assert_eq!(workers[0].recent_activity[1], "four");
+    assert!(workers[0].recent_activity[2].ends_with('…'));
+    assert_eq!(workers[0].recent_activity[2].chars().count(), 161);
+}
+
 #[tokio::test]
-async fn workers_list_queries_coordinator_session_and_asks_nothing() {
+async fn workers_list_queries_coordinator_session_and_never_prompts() {
     let path = socket_path();
     let runtime = FakeRuntime::bind(&path);
     let (client, mut incoming) = Client::connect(&path).await.unwrap();
     let mut conn = runtime.accept().await;
-    let (input, _shown) = fake_terminal(vec![]);
+    let (input, shown) = strict_terminal(vec![]);
     let (_int_tx, mut interrupts) = mpsc::channel(4);
     let session = Session {
         id: Some(COORD_SESSION.into()),
@@ -167,6 +213,7 @@ async fn workers_list_queries_coordinator_session_and_asks_nothing() {
     conn.answer(&req, sample_workers_reply()).await;
 
     task.await.unwrap();
+    assert!(shown.await.unwrap().is_empty());
     assert!(conn.frame_within(Duration::from_millis(150)).await.is_none());
 }
 
@@ -176,7 +223,7 @@ async fn selecting_parked_worker_shows_prompt_and_answers_only_that_worker() {
     let runtime = FakeRuntime::bind(&path);
     let (client, mut incoming) = Client::connect(&path).await.unwrap();
     let mut conn = runtime.accept().await;
-    let (input, shown) = fake_terminal(vec![ReadOutcome::Line("y".into())]);
+    let (input, shown) = strict_terminal(vec![ReadOutcome::Line("y".into())]);
     let (_int_tx, mut interrupts) = mpsc::channel(4);
     let session = Session {
         id: Some(COORD_SESSION.into()),
@@ -219,12 +266,13 @@ async fn selecting_parked_worker_shows_prompt_and_answers_only_that_worker() {
 }
 
 #[tokio::test]
-async fn ctrl_c_during_worker_approval_leaves_it_parked_and_sends_nothing() {
+async fn ctrl_c_during_worker_approval_leaves_both_parked_and_prompts_only_once() {
     let path = socket_path();
     let runtime = FakeRuntime::bind(&path);
     let (client, mut incoming) = Client::connect(&path).await.unwrap();
     let mut conn = runtime.accept().await;
-    let (input, _shown) = fake_terminal(vec![ReadOutcome::Interrupted]);
+    // Strict terminal has exactly 1 scripted response; asking apr-2 would panic.
+    let (input, shown) = strict_terminal(vec![ReadOutcome::Interrupted]);
     let (_int_tx, mut interrupts) = mpsc::channel(4);
     let session = Session {
         id: Some(COORD_SESSION.into()),
@@ -250,16 +298,17 @@ async fn ctrl_c_during_worker_approval_leaves_it_parked_and_sends_nothing() {
     .await;
 
     task.await.unwrap();
+    assert_eq!(shown.await.unwrap().len(), 1);
     assert!(conn.frame_within(Duration::from_millis(150)).await.is_none());
 }
 
 #[tokio::test]
-async fn stale_selection_and_unknown_worker_do_not_send_stray_answers() {
+async fn unknown_worker_label_stops_after_workers_list_without_prompting() {
     let path = socket_path();
     let runtime = FakeRuntime::bind(&path);
     let (client, mut incoming) = Client::connect(&path).await.unwrap();
     let mut conn = runtime.accept().await;
-    let (input, _shown) = fake_terminal(vec![]);
+    let (input, shown) = strict_terminal(vec![]);
     let (_int_tx, mut interrupts) = mpsc::channel(4);
     let session = Session {
         id: Some(COORD_SESSION.into()),
@@ -272,23 +321,23 @@ async fn stale_selection_and_unknown_worker_do_not_send_stray_answers() {
             incoming: &mut incoming,
             interrupts: &mut interrupts,
         };
-        // Unknown label: stops after workers/list without calling approvals/pending.
         run(&client, prompter, &session, Some("nope")).await;
     });
 
     let listed = conn.expect_request("workers/list").await;
     conn.answer(&listed, sample_workers_reply()).await;
     task.await.unwrap();
+    assert!(shown.await.unwrap().is_empty());
     assert!(conn.frame_within(Duration::from_millis(150)).await.is_none());
 }
 
 #[tokio::test]
-async fn worker_with_no_pending_approvals_does_not_prompt() {
+async fn worker_with_no_pending_approvals_never_prompts() {
     let path = socket_path();
     let runtime = FakeRuntime::bind(&path);
     let (client, mut incoming) = Client::connect(&path).await.unwrap();
     let mut conn = runtime.accept().await;
-    let (input, _shown) = fake_terminal(vec![]);
+    let (input, shown) = strict_terminal(vec![]);
     let (_int_tx, mut interrupts) = mpsc::channel(4);
     let session = Session {
         id: Some(COORD_SESSION.into()),
@@ -311,16 +360,17 @@ async fn worker_with_no_pending_approvals_does_not_prompt() {
     conn.answer(&pending, json!({"approvals": []})).await;
 
     task.await.unwrap();
+    assert!(shown.await.unwrap().is_empty());
     assert!(conn.frame_within(Duration::from_millis(150)).await.is_none());
 }
 
 #[tokio::test]
-async fn older_runtime_without_workers_list_reports_cleanly() {
+async fn older_runtime_without_workers_list_sends_no_followup_and_never_prompts() {
     let path = socket_path();
     let runtime = FakeRuntime::bind(&path);
     let (client, mut incoming) = Client::connect(&path).await.unwrap();
     let mut conn = runtime.accept().await;
-    let (input, _shown) = fake_terminal(vec![]);
+    let (input, shown) = strict_terminal(vec![]);
     let (_int_tx, mut interrupts) = mpsc::channel(4);
     let session = Session {
         id: Some(COORD_SESSION.into()),
@@ -344,16 +394,17 @@ async fn older_runtime_without_workers_list_reports_cleanly() {
     }))
     .await;
     task.await.unwrap();
+    assert!(shown.await.unwrap().is_empty());
     assert!(conn.frame_within(Duration::from_millis(150)).await.is_none());
 }
 
 #[tokio::test]
-async fn stale_answer_rejection_reports_cleanly_without_retrying_elsewhere() {
+async fn rejected_approval_answer_does_not_retry_or_touch_other_workers() {
     let path = socket_path();
     let runtime = FakeRuntime::bind(&path);
     let (client, mut incoming) = Client::connect(&path).await.unwrap();
     let mut conn = runtime.accept().await;
-    let (input, _shown) = fake_terminal(vec![ReadOutcome::Line("y".into())]);
+    let (input, shown) = strict_terminal(vec![ReadOutcome::Line("y".into())]);
     let (_int_tx, mut interrupts) = mpsc::channel(4);
     let session = Session {
         id: Some(COORD_SESSION.into()),
@@ -385,5 +436,38 @@ async fn stale_answer_rejection_reports_cleanly_without_retrying_elsewhere() {
     .await;
 
     task.await.unwrap();
+    assert_eq!(shown.await.unwrap().len(), 1);
     assert!(conn.frame_within(Duration::from_millis(150)).await.is_none());
+}
+
+#[tokio::test]
+async fn interrupted_workers_list_drains_duplicate_ctrl_c_on_early_return() {
+    let path = socket_path();
+    let runtime = FakeRuntime::bind(&path);
+    let (client, mut incoming) = Client::connect(&path).await.unwrap();
+    let mut conn = runtime.accept().await;
+    let (input, shown) = strict_terminal(vec![]);
+    let (int_tx, mut interrupts) = mpsc::channel(4);
+    int_tx.send(()).await.unwrap();
+    int_tx.send(()).await.unwrap();
+    let session = Session {
+        id: Some(COORD_SESSION.into()),
+        ..Session::default()
+    };
+
+    let task = tokio::spawn(async move {
+        let prompter = Prompter {
+            input: &input,
+            incoming: &mut incoming,
+            interrupts: &mut interrupts,
+        };
+        run(&client, prompter, &session, None).await;
+        interrupts.try_recv().is_err()
+    });
+
+    // Server intentionally never answers before Ctrl-C fires.
+    let _ = conn.frame_within(Duration::from_millis(100)).await;
+    let drained = task.await.unwrap();
+    assert!(drained, "queued Ctrl-C must be drained even on early return");
+    assert!(shown.await.unwrap().is_empty());
 }

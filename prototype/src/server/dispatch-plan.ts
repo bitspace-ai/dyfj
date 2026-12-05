@@ -440,8 +440,9 @@ export interface ProjectableChildEntry {
 }
 
 /**
- * Latest non-abandoned child entry per label for one coordinator session,
- * reflecting live parked-approval state without carrying prompt content.
+ * Latest non-abandoned child entry per label for one coordinator session.
+ * Reports `awaiting_approval` and a positive `pendingApprovals` count only for
+ * an in-flight turn that currently has parked approval requests.
  */
 export function projectDispatchedChildren(
   entries: readonly ProjectableChildEntry[],
@@ -454,11 +455,9 @@ export function projectDispatchedChildren(
   }
   const out: DispatchedChildSnapshot[] = [];
   for (const entry of latestByLabel.values()) {
-    const pendingCount = parked.pending(entry.sessionId).length;
+    const pendingApprovals = entry.turnInFlight ? parked.pending(entry.sessionId).length : 0;
     const state: DispatchChildState =
-      entry.turnInFlight && (pendingCount > 0 || parked.hasPending(entry.sessionId))
-        ? "awaiting_approval"
-        : entry.state;
+      entry.turnInFlight && pendingApprovals > 0 ? "awaiting_approval" : entry.state;
     out.push({
       label: entry.label,
       sessionId: entry.sessionId,
@@ -466,7 +465,7 @@ export function projectDispatchedChildren(
       model: entry.model,
       route: entry.route,
       effort: entry.effort,
-      pendingApprovals: pendingCount,
+      pendingApprovals,
       released: entry.released,
     });
   }

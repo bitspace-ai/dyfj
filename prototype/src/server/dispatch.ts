@@ -214,7 +214,6 @@ export class DispatchService implements DispatchEnginePorts {
 
   /** Read-only snapshot of one coordinator session's dispatched children. */
   listChildren(parentSessionId: string): DispatchedChildSnapshot[] {
-    this.#sweepIdle(parentSessionId);
     return projectDispatchedChildren(this.#childrenByCoordinator.get(parentSessionId) ?? [], this.#parkedApprovals);
   }
 
