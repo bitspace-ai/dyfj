@@ -528,6 +528,41 @@ describe("mapEventsToOtlp", () => {
     );
   });
 
+  it("synthesizes a distinct root spanId when session_start is missing and the first row has no parent", () => {
+    const rows: DoltEventRow[] = [
+      baseRow({
+        event_id: "E1",
+        event_type: "approval_parked",
+        created_at: "2026-12-05T15:00:01.000000Z",
+        span_id: SPAN_PARKED,
+        parent_span_id: null,
+        resource: "approval-uuid-2",
+        tool_name: "bash",
+      }),
+      baseRow({
+        event_id: "E2",
+        event_type: "approval_resolved",
+        created_at: "2026-12-05T15:00:05.000000Z",
+        span_id: SPAN_RESOLVED,
+        parent_span_id: null,
+        resource: "approval-uuid-2",
+        tool_name: "bash",
+        permission_verdict: "approved",
+      }),
+    ];
+
+    const res = mapEventsToOtlp(rows);
+    const spans = spansOf(res);
+    assert.equal(spans.length, 2);
+    const root = spans.find((s) => s.name === "invoke_agent workbench")!;
+    const wait = spans.find((s) => s.name === "approval.wait bash")!;
+    assert.ok(root);
+    assert.ok(wait);
+    assert.notEqual(root.spanId, wait.spanId);
+    assert.equal(wait.parentSpanId, root.spanId);
+    assert.notEqual(wait.parentSpanId, wait.spanId);
+  });
+
   it("skips rows with non-canonical trace/span IDs and reports counts explicitly", () => {
     const rows: DoltEventRow[] = [
       baseRow({

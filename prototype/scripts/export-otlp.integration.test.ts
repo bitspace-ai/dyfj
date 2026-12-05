@@ -2,7 +2,7 @@
 // fixture and a loopback OTLP/HTTP JSON receiver.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -261,13 +261,15 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP J
       assert.ok(spans.some((s) => s.spanId === SPAN_CHILD_CALL));
       assert.ok(spans.some((s) => s.spanId === SPAN_CHILD_TOOL));
 
-      // Metadata-only default must never emit raw content/tool payloads.
+      // Metadata-only default omits all five seeded prompt/reply/tool payload secrets.
       const wire = JSON.stringify(received[0]);
+      assert.equal(wire.includes("SECRET_PARENT_PROMPT"), false);
+      assert.equal(wire.includes("SECRET_CHILD_PROMPT"), false);
       assert.equal(wire.includes("SECRET_PAYLOAD"), false);
       assert.equal(wire.includes("SECRET_OUTPUT"), false);
       assert.equal(wire.includes("SECRET_ASSISTANT_TEXT"), false);
 
-      // Verify --out with --include-content includes payloads locally.
+      // Verify --out with --include-content writes mode 0600 and includes bounded payloads locally.
       const outPath = join(tempDir, "traces.otlp.json");
       await runExportOtlp(
         {
@@ -288,6 +290,9 @@ test("export-otlp exports coordinator + child session from Dolt over OTLP/HTTP J
         { reader },
       );
       const written = await readFile(outPath, "utf8");
+      const outStat = await stat(outPath);
+      assert.equal(outStat.mode & 0o777, 0o600);
+      assert.ok(written.includes("SECRET_CHILD_PROMPT"));
       assert.ok(written.includes("SECRET_PAYLOAD"));
       assert.ok(written.includes("SECRET_ASSISTANT_TEXT"));
     } finally {

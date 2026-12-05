@@ -2,22 +2,28 @@
 /**
  * Batch OTLP/HTTP JSON trace exporter for DYFJ Dolt `events`.
  *
- * Reads persisted events from Dolt strictly through a read-only `DoltSelect`
- * handle, projects them with the pure `otlp-mapper.ts` module into standard
- * OpenTelemetry GenAI semantic conventions (`gen_ai.*` + `dyfj.*`), and either
- * POSTs bounded OTLP/HTTP JSON batches to a collector/viewer (default local
- * Arize Phoenix at `http://127.0.0.1:6006/v1/traces`), writes `--out <file>`,
- * or prints a `--dry-run` summary.
+ * Reads persisted events from Dolt through a read-only `DoltSelect` handle,
+ * projects them with the pure `otlp-mapper.ts` module into OpenTelemetry GenAI
+ * semantic conventions (`gen_ai.*` + `dyfj.*`), and either POSTs OTLP/HTTP
+ * JSON batches (at most `--batch-size` spans per request) to a collector or
+ * viewer (default local Arize Phoenix at `http://127.0.0.1:6006/v1/traces`),
+ * writes `--out <file>` with owner-only permissions (`0600`, refusing
+ * symlinks), or prints a `--dry-run` summary.
  *
- * Privacy posture (fail closed):
- * - Default is metadata-only: content, thinking, tool arguments/results, and
- *   workspace paths are omitted at the SQL query and mapper layers.
- * - `--include-content` includes bounded content and tool I/O and is permitted
- *   only for canonical loopback HTTP endpoints or `--out` local files.
- * - Non-loopback HTTP endpoints require `https://` and reject credentials.
+ * Privacy and transport boundaries:
+ * - Default is metadata-only: `content`, `thinking`, `tool_arguments`,
+ *   `tool_result`, and `runner_workspace` are omitted from the SQL SELECT and
+ *   mapper.
+ * - `--include-content` caps each fetched text column in SQL (`LEFT(...,
+ *   16385)`) and trims each emitted attribute to 16 KiB UTF-8 in the mapper.
+ *   It is refused for non-loopback HTTP endpoints (permitted only for literal
+ *   `127.0.0.0/8`, `::1`, `localhost`, or `--out` local files).
+ * - Non-loopback HTTP endpoints require `https://`, reject embedded URL
+ *   credentials, and all HTTP POSTs refuse redirects (`redirect: "manual"`).
  */
 
-import { writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -40,15 +46,25 @@ import {
   mapEventsToOtlp,
   type OtlpMapStats,
 } from "./otlp-mapper.ts";
-import { assertOtlpEndpoint, postOtlpTraces } from "./otlp-transport.ts";
+import {
+  assertOtlpEndpoint,
+  DEFAULT_TIMEOUT_MS,
+  MAX_TIMEOUT_MS,
+  postOtlpTraces,
+} from "./otlp-transport.ts";
 
 export const DEFAULT_OTLP_ENDPOINT = "http://127.0.0.1:6006/v1/traces";
 export const DEFAULT_BATCH_SIZE = 200;
-export const DEFAULT_TIMEOUT_MS = 15_000;
+export const MAX_BATCH_SIZE = 5_000;
 export const DEFAULT_LIMIT = 20_000;
 export const MAX_LIMIT = 200_000;
+const SQL_CONTENT_CHAR_CAP = 16_385;
 const MAX_CHILD_DISCOVERY_DEPTH = 4;
 const MAX_DISCOVERED_SESSIONS = 256;
+
+const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATETIME_TZ_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
 
 export interface ExportOtlpCliOptions {
   help: boolean;
@@ -78,10 +94,18 @@ export interface ExportQuery {
   limit: number;
 }
 
+export interface ExportQueryResult {
+  rows: DoltEventRow[];
+  rowsTruncated: boolean;
+  childDiscoveryTruncated: boolean;
+}
+
 export interface ExportOtlpResult {
   stats: OtlpMapStats;
   batchesSent: number;
   sessionCount: number;
+  rowsTruncated: boolean;
+  childDiscoveryTruncated: boolean;
   outputPath?: string;
 }
 
@@ -89,28 +113,83 @@ const USAGE = `Usage: node prototype/scripts/export-otlp.ts [selectors] [options
 
 Selectors (at least one required):
   --session <id>           Export a specific session ID (repeatable)
-  --since <iso|duration>   Export events at/after ISO timestamp or relative window (e.g. 30m, 24h, 7d)
-  --until <iso>            Upper bound ISO timestamp (optional)
+  --since <iso|duration>   ISO-8601 UTC/offset timestamp (e.g. 2026-12-05T00:00:00Z, 2026-12-05)
+                           or relative window (e.g. 30m, 24h, 7d)
+  --until <iso>            Upper bound ISO-8601 UTC/offset timestamp (optional)
   --include-children       Follow dispatched child sessions when --session is used (default with --session)
   --no-include-children    Do not follow child sessions
 
 Destination (defaults to local Phoenix OTLP/HTTP endpoint):
   --endpoint <url>         OTLP/HTTP JSON URL (default: ${DEFAULT_OTLP_ENDPOINT})
-  --out <path>             Write combined OTLP JSON to a local file (skips HTTP unless --endpoint given)
+  --out <path>             Write combined OTLP JSON to a local file (mode 0600, refuses symlinks;
+                           skips HTTP unless --endpoint is also passed)
   --dry-run                Query and map only; print summary without writing or sending
 
 Resource & privacy options:
   --service-name <name>    OTel resource service.name (default: dyfj-workbench)
   --env <name>             OTel deployment.environment.name (default: local)
   --node <name>            Optional dyfj.node resource label (e.g. workstation, cluster-node-1)
-  --include-content        Include bounded reply content & tool args/results (loopback or --out only)
-  --batch-size <N>         Max spans per HTTP POST (default: ${DEFAULT_BATCH_SIZE})
-  --timeout-ms <N>         Per-request HTTP timeout in ms (default: ${DEFAULT_TIMEOUT_MS})
+  --include-content        Include bounded prompt/reply & tool I/O (loopback or --out only)
+  --batch-size <N>         Max spans per HTTP POST (default: ${DEFAULT_BATCH_SIZE}, max: ${MAX_BATCH_SIZE})
+  --timeout-ms <N>         Per-request HTTP timeout in ms (default: ${DEFAULT_TIMEOUT_MS}, max: ${MAX_TIMEOUT_MS})
   --limit <N>              Max Dolt event rows to read (default: ${DEFAULT_LIMIT}, max: ${MAX_LIMIT})
   --help                   Show this help text
 `;
 
-/** Parse a relative duration (`30m`, `24h`, `7d`) or ISO-8601 timestamp. */
+/** Strictly parse ISO-8601 date (`YYYY-MM-DD`, interpreted as UTC) or timestamp with explicit offset. */
+export function parseIsoTimestamp(raw: string, flag: string): Date {
+  const trimmed = raw.trim();
+  const dateOnly = trimmed.match(ISO_DATE_ONLY_RE);
+  if (dateOnly !== null) {
+    const [year, month, day] = [
+      Number(dateOnly[1]),
+      Number(dateOnly[2]),
+      Number(dateOnly[3]),
+    ];
+    const parsed = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
+    if (
+      parsed.getUTCFullYear() !== year ||
+      parsed.getUTCMonth() !== month - 1 ||
+      parsed.getUTCDate() !== day
+    ) {
+      throw new Error(`${flag} is not a valid calendar date: ${raw}`);
+    }
+    return parsed;
+  }
+
+  const dt = trimmed.match(ISO_DATETIME_TZ_RE);
+  if (dt === null) {
+    throw new Error(
+      `${flag} must be an ISO-8601 timestamp with explicit timezone (Z or +/-HH:MM) or YYYY-MM-DD: ${raw}`,
+    );
+  }
+  const [year, month, day, hour, minute, second] = [
+    Number(dt[1]),
+    Number(dt[2]),
+    Number(dt[3]),
+    Number(dt[4]),
+    Number(dt[5]),
+    Number(dt[6]),
+  ];
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() !== month - 1 ||
+    calendarCheck.getUTCDate() !== day ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  ) {
+    throw new Error(`${flag} is not a valid ISO-8601 timestamp: ${raw}`);
+  }
+  const ms = Date.parse(trimmed);
+  if (Number.isNaN(ms)) {
+    throw new Error(`${flag} is not a valid ISO-8601 timestamp: ${raw}`);
+  }
+  return new Date(ms);
+}
+
+/** Parse a relative duration (`30m`, `24h`, `7d`) or strict ISO-8601 timestamp. */
 export function parseSinceValue(raw: string, now: Date = new Date()): Date {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
@@ -129,20 +208,13 @@ export function parseSinceValue(raw: string, now: Date = new Date()): Date {
       : 86_400_000;
     return new Date(now.getTime() - amount * unitMs);
   }
-  const parsed = Date.parse(trimmed);
-  if (Number.isNaN(parsed)) {
-    throw new Error(
-      `--since must be an ISO-8601 timestamp or relative duration (e.g. 30m, 24h, 7d): ${raw}`,
-    );
-  }
-  return new Date(parsed);
+  return parseIsoTimestamp(trimmed, "--since");
 }
 
-function parsePositiveInt(flag: string, raw: string, max?: number): number {
+function parsePositiveInt(flag: string, raw: string, max: number): number {
   const n = Number(raw);
-  if (!Number.isInteger(n) || n <= 0 || (max !== undefined && n > max)) {
-    const bound = max !== undefined ? ` between 1 and ${max}` : "";
-    throw new Error(`${flag} must be a positive integer${bound}: ${raw}`);
+  if (!Number.isInteger(n) || n <= 0 || n > max) {
+    throw new Error(`${flag} must be an integer between 1 and ${max}: ${raw}`);
   }
   return n;
 }
@@ -192,16 +264,10 @@ export function parseExportOtlpArgs(
         since = parseSinceValue(nextValue(argv, i, arg), now);
         i += 1;
         break;
-      case "--until": {
-        const raw = nextValue(argv, i, arg);
-        const ms = Date.parse(raw);
-        if (Number.isNaN(ms)) {
-          throw new Error(`--until must be a valid ISO-8601 timestamp: ${raw}`);
-        }
-        until = new Date(ms);
+      case "--until":
+        until = parseIsoTimestamp(nextValue(argv, i, arg), "--until");
         i += 1;
         break;
-      }
       case "--include-children":
         includeChildrenFlag = true;
         break;
@@ -236,11 +302,11 @@ export function parseExportOtlpArgs(
         i += 1;
         break;
       case "--batch-size":
-        batchSize = parsePositiveInt(arg, nextValue(argv, i, arg));
+        batchSize = parsePositiveInt(arg, nextValue(argv, i, arg), MAX_BATCH_SIZE);
         i += 1;
         break;
       case "--timeout-ms":
-        timeoutMs = parsePositiveInt(arg, nextValue(argv, i, arg));
+        timeoutMs = parsePositiveInt(arg, nextValue(argv, i, arg), MAX_TIMEOUT_MS);
         i += 1;
         break;
       case "--limit":
@@ -340,9 +406,9 @@ const METADATA_EVENT_COLUMNS = [
 ] as const;
 
 const CONTENT_EVENT_COLUMNS = [
-  "content",
-  "CAST(tool_arguments AS CHAR) AS tool_arguments",
-  "tool_result",
+  `LEFT(content, ${SQL_CONTENT_CHAR_CAP}) AS content`,
+  `LEFT(CAST(tool_arguments AS CHAR), ${SQL_CONTENT_CHAR_CAP}) AS tool_arguments`,
+  `LEFT(tool_result, ${SQL_CONTENT_CHAR_CAP}) AS tool_result`,
 ] as const;
 
 function placeholders(count: number): string {
@@ -352,37 +418,51 @@ function placeholders(count: number): string {
 async function discoverDescendantSessions(
   reader: DoltSelect,
   seeds: readonly string[],
-): Promise<string[]> {
+): Promise<{ sessions: string[]; truncated: boolean }> {
   const discovered = new Set<string>(seeds);
   let frontier = [...discovered];
+  let truncated = false;
+  const discoveryLimit = MAX_DISCOVERED_SESSIONS + 1;
 
   for (let depth = 0; depth < MAX_CHILD_DISCOVERY_DEPTH; depth += 1) {
-    if (frontier.length === 0 || discovered.size >= MAX_DISCOVERED_SESSIONS) {
+    if (frontier.length === 0) break;
+    if (discovered.size >= MAX_DISCOVERED_SESSIONS) {
+      truncated = true;
       break;
     }
     const ph = placeholders(frontier.length);
     const [byParent, byDispatch] = await Promise.all([
       reader.select(
-        `SELECT DISTINCT session_id FROM events WHERE parent_session_id IN (${ph})`,
+        `SELECT DISTINCT session_id FROM events WHERE parent_session_id IN (${ph}) LIMIT ${discoveryLimit}`,
         frontier,
       ),
       reader.select(
         `SELECT DISTINCT resource AS session_id FROM events ` +
-          `WHERE event_type = 'dispatch_started' AND session_id IN (${ph})`,
+          `WHERE event_type = 'dispatch_started' AND session_id IN (${ph}) LIMIT ${discoveryLimit}`,
         frontier,
       ),
     ]);
+    if (byParent.length > MAX_DISCOVERED_SESSIONS || byDispatch.length > MAX_DISCOVERED_SESSIONS) {
+      truncated = true;
+    }
     const next: string[] = [];
     for (const row of [...byParent, ...byDispatch]) {
       const id = typeof row.session_id === "string" ? row.session_id.trim() : "";
       if (id.length === 0 || discovered.has(id)) continue;
-      if (discovered.size >= MAX_DISCOVERED_SESSIONS) break;
+      if (discovered.size >= MAX_DISCOVERED_SESSIONS) {
+        truncated = true;
+        break;
+      }
       discovered.add(id);
       next.push(id);
     }
     frontier = next;
   }
-  return [...discovered];
+  if (frontier.length > 0 && discovered.size < MAX_DISCOVERED_SESSIONS) {
+    // Reached MAX_CHILD_DISCOVERY_DEPTH with newly discovered children still unexpanded.
+    truncated = true;
+  }
+  return { sessions: [...discovered], truncated };
 }
 
 function toDoltEventRow(raw: Record<string, unknown>): DoltEventRow {
@@ -458,22 +538,32 @@ function toDoltEventRow(raw: Record<string, unknown>): DoltEventRow {
   };
 }
 
-/** Read events from Dolt using a single parameterized read-only SELECT. */
+/**
+ * Read events from Dolt through read-only parameterized SELECTs (one event
+ * SELECT, preceded by up to 8 bounded discovery SELECTs when `includeChildren`
+ * is enabled). Reports truncation explicitly when `limit` or discovery caps hit.
+ */
 export async function queryEventsForExport(
   reader: DoltSelect,
   query: ExportQuery,
-): Promise<DoltEventRow[]> {
+): Promise<ExportQueryResult> {
   const columns = query.includeContent
     ? [...METADATA_EVENT_COLUMNS, ...CONTENT_EVENT_COLUMNS]
     : [...METADATA_EVENT_COLUMNS];
 
   const where: string[] = [];
   const params: unknown[] = [];
+  let childDiscoveryTruncated = false;
 
   if (query.sessions.length > 0) {
-    const targetSessions = query.includeChildren
-      ? await discoverDescendantSessions(reader, query.sessions)
-      : [...new Set(query.sessions)];
+    let targetSessions: string[];
+    if (query.includeChildren) {
+      const discovered = await discoverDescendantSessions(reader, query.sessions);
+      targetSessions = discovered.sessions;
+      childDiscoveryTruncated = discovered.truncated;
+    } else {
+      targetSessions = [...new Set(query.sessions)];
+    }
     where.push(`session_id IN (${placeholders(targetSessions.length)})`);
     params.push(...targetSessions);
   }
@@ -490,10 +580,30 @@ export async function queryEventsForExport(
   const limit = Math.min(Math.max(1, Math.trunc(query.limit)), MAX_LIMIT);
   const sql =
     `SELECT ${columns.join(", ")} FROM events${whereSql} ` +
-    `ORDER BY created_at ASC, event_id ASC LIMIT ${limit}`;
+    `ORDER BY created_at ASC, event_id ASC LIMIT ${limit + 1}`;
 
-  const rows = await reader.select(sql, params);
-  return rows.map(toDoltEventRow);
+  const rawRows = await reader.select(sql, params);
+  const rowsTruncated = rawRows.length > limit;
+  const rows = (rowsTruncated ? rawRows.slice(0, limit) : rawRows).map(
+    toDoltEventRow,
+  );
+  return { rows, rowsTruncated, childDiscoveryTruncated };
+}
+
+/** Write the exported JSON with owner-only mode `0600` without following symlinks. */
+export async function writePrivateExportFile(
+  outPath: string,
+  payload: string,
+): Promise<void> {
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC |
+    (constants.O_NOFOLLOW ?? 0);
+  const handle = await open(outPath, flags, 0o600);
+  try {
+    await handle.chmod(0o600);
+    await handle.writeFile(payload, "utf8");
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Run the full Dolt -> OTLP export pipeline against an injected read-only reader. */
@@ -509,7 +619,7 @@ export async function runExportOtlp(
     });
   }
 
-  const rows = await queryEventsForExport(deps.reader, {
+  const queried = await queryEventsForExport(deps.reader, {
     sessions: options.sessions,
     since: options.since,
     until: options.until,
@@ -518,21 +628,20 @@ export async function runExportOtlp(
     limit: options.limit,
   });
 
-  const mapped = mapEventsToOtlp(rows, {
+  const mapped = mapEventsToOtlp(queried.rows, {
     serviceName: options.serviceName,
     environment: options.environment,
     node: options.node,
     includeContent: options.includeContent,
   });
 
-  const sessionIds = new Set(rows.map((r) => r.session_id).filter(Boolean));
+  const sessionIds = new Set(queried.rows.map((r) => r.session_id).filter(Boolean));
   let batchesSent = 0;
 
   if (!options.dryRun && options.outPath !== undefined) {
-    await writeFile(
+    await writePrivateExportFile(
       options.outPath,
       JSON.stringify(mapped.request, null, 2) + "\n",
-      "utf8",
     );
   }
   if (shouldPost && mapped.stats.spanCount > 0) {
@@ -548,6 +657,8 @@ export async function runExportOtlp(
     stats: mapped.stats,
     batchesSent,
     sessionCount: sessionIds.size,
+    rowsTruncated: queried.rowsTruncated,
+    childDiscoveryTruncated: queried.childDiscoveryTruncated,
     ...(options.outPath !== undefined && !options.dryRun
       ? { outputPath: options.outPath }
       : {}),
@@ -582,6 +693,15 @@ async function main(): Promise<void> {
       : result.batchesSent > 0
       ? `sent ${result.batchesSent} batch(es) to ${options.endpoint}`
       : "nothing to send";
+    const warnings: string[] = [];
+    if (result.rowsTruncated) {
+      warnings.push(
+        `truncated at --limit ${options.limit} (narrow --since/--until or raise --limit to include newer events)`,
+      );
+    }
+    if (result.childDiscoveryTruncated) {
+      warnings.push("child session discovery hit its depth or session cap");
+    }
     console.log(
       `otlp-export (${mode}): ${result.stats.traceCount} trace(s), ` +
         `${result.stats.spanCount} span(s), ${result.stats.eventCount} span event(s) ` +
@@ -593,6 +713,9 @@ async function main(): Promise<void> {
           ? ` (skipped ${result.stats.skippedInvalidTimestamp} invalid timestamp row(s))`
           : ""),
     );
+    for (const warning of warnings) {
+      console.error(`otlp-export warning: ${warning}`);
+    }
   } finally {
     await pool.end();
   }

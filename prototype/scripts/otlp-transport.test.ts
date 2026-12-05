@@ -74,14 +74,21 @@ describe("isLoopbackHostname / assertOtlpEndpoint", () => {
 });
 
 describe("postOtlpTraces", { skip: await loopbackBindSkip() }, () => {
-  it("POSTs OTLP JSON batches to a loopback collector and reports non-2xx errors", async () => {
+  it("POSTs OTLP JSON batches, refuses redirects, enforces timeout bounds, and reports partial delivery on failure", async () => {
     const received: { contentType: string | undefined; body: unknown }[] = [];
-    let failNext = false;
+    let mode: "ok" | "redirect" | "fail-second" = "ok";
+    let requestCount = 0;
 
     const server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(Buffer.from(chunk));
-      if (failNext) {
+      requestCount += 1;
+      if (mode === "redirect") {
+        res.writeHead(307, { location: "http://other.example/v1/traces" });
+        res.end("redirecting");
+        return;
+      }
+      if (mode === "fail-second" && requestCount === 2) {
         res.writeHead(503, { "content-type": "text/plain" });
         res.end("collector overloaded");
         return;
@@ -106,6 +113,15 @@ describe("postOtlpTraces", { skip: await loopbackBindSkip() }, () => {
     };
 
     try {
+      await assert.rejects(
+        () =>
+          postOtlpTraces(endpoint, [sample], {
+            includeContent: false,
+            timeoutMs: 3_000_000_000,
+          }),
+        /timeoutMs/,
+      );
+
       const result = await postOtlpTraces(endpoint, [sample, sample], {
         includeContent: false,
         timeoutMs: 5_000,
@@ -114,14 +130,25 @@ describe("postOtlpTraces", { skip: await loopbackBindSkip() }, () => {
       assert.equal(received.length, 2);
       assert.equal(received[0].contentType, "application/json");
 
-      failNext = true;
+      mode = "redirect";
       await assert.rejects(
         () =>
           postOtlpTraces(endpoint, [sample], {
+            includeContent: true,
+            timeoutMs: 5_000,
+          }),
+        /refused redirect \(HTTP 307\)/,
+      );
+
+      mode = "fail-second";
+      requestCount = 0;
+      await assert.rejects(
+        () =>
+          postOtlpTraces(endpoint, [sample, sample], {
             includeContent: false,
             timeoutMs: 5_000,
           }),
-        /HTTP 503/,
+        /HTTP 503 after delivering 1\/2 batch\(es\)/,
       );
     } finally {
       await new Promise<void>((resolve, reject) =>

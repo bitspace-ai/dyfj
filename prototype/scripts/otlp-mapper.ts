@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /**
  * Pure projection from DYFJ Dolt `events` rows into OTLP/HTTP JSON
  * (`opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest`) using
@@ -694,6 +696,57 @@ function buildTraceSpans(
   };
 }
 
+function synthesizeRootSpanId(
+  traceId: string,
+  usedSpanIds: ReadonlySet<string>,
+): string {
+  for (let nonce = 0; nonce < 16; nonce += 1) {
+    const candidate = createHash("sha256")
+      .update(`dyfj:synthetic-root:${traceId}:${nonce}`)
+      .digest("hex")
+      .slice(0, 16);
+    if (!ALL_ZERO_RE.test(candidate) && !usedSpanIds.has(candidate)) {
+      return candidate;
+    }
+  }
+  return "ffffffffffffffff";
+}
+
+function buildTraceWorkList(byTrace: Map<string, ParsedRow[]>): TraceWork[] {
+  const traces: TraceWork[] = [];
+  for (const [traceId, traceRows] of byTrace.entries()) {
+    traceRows.sort((a, b) =>
+      a.tsNano < b.tsNano
+        ? -1
+        : a.tsNano > b.tsNano
+        ? 1
+        : a.row.event_id.localeCompare(b.row.event_id)
+    );
+    const startEntry = traceRows.find((e) => e.row.event_type === "session_start");
+    const usedSpanIds = new Set(traceRows.map((e) => e.spanId));
+    const candidateParent = traceRows[0].parentSpanId;
+    const rootSpanId = startEntry?.spanId ??
+      (candidateParent !== null && !usedSpanIds.has(candidateParent)
+        ? candidateParent
+        : synthesizeRootSpanId(traceId, usedSpanIds));
+    traces.push({
+      traceId,
+      sessionId: startEntry?.row.session_id ?? traceRows[0].row.session_id,
+      rows: traceRows,
+      firstTs: traceRows[0].tsNano,
+      rootSpanId,
+    });
+  }
+  traces.sort((a, b) =>
+    a.firstTs < b.firstTs
+      ? -1
+      : a.firstTs > b.firstTs
+      ? 1
+      : a.traceId.localeCompare(b.traceId)
+  );
+  return traces;
+}
+
 /**
  * Project ordered Dolt `events` rows into a single OTLP/HTTP JSON
  * `ExportTraceServiceRequest`.
@@ -742,35 +795,7 @@ export function mapEventsToOtlp(
     }
   }
 
-  const traces: TraceWork[] = [];
-  for (const [traceId, traceRows] of byTrace.entries()) {
-    traceRows.sort((a, b) =>
-      a.tsNano < b.tsNano
-        ? -1
-        : a.tsNano > b.tsNano
-        ? 1
-        : a.row.event_id.localeCompare(b.row.event_id)
-    );
-    const startEntry = traceRows.find((e) => e.row.event_type === "session_start");
-    const rootSpanId = startEntry?.spanId ??
-      traceRows[0].parentSpanId ??
-      traceRows[0].spanId;
-    traces.push({
-      traceId,
-      sessionId: startEntry?.row.session_id ?? traceRows[0].row.session_id,
-      rows: traceRows,
-      firstTs: traceRows[0].tsNano,
-      rootSpanId,
-    });
-  }
-
-  traces.sort((a, b) =>
-    a.firstTs < b.firstTs
-      ? -1
-      : a.firstTs > b.firstTs
-      ? 1
-      : a.traceId.localeCompare(b.traceId)
-  );
+  const traces = buildTraceWorkList(byTrace);
 
   const prevTurnBySession = new Map<
     string,

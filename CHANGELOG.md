@@ -20,13 +20,18 @@ README are tracked separately in its Revision history section.
   `dispatch_started`, ACP `runner_selected`/`agent_permission`/`agent_response`,
   and turn lifecycle markers) into OpenTelemetry GenAI semantic conventions
   (`invoke_agent`, `chat`, `execute_tool`, `gen_ai.*`, `dyfj.*`), with OTel
-  `links[]` connecting dispatched child sessions and multi-turn chains and
+  `links[]` connecting exported coordinator/child and multi-turn rows and
   `Resource` tags (`service.name`, `deployment.environment.name`, optional
-  `dyfj.node`). Reads Dolt strictly through `selectOnly`, defaults to
-  metadata-only (omitting `content`, `thinking`, `tool_arguments`,
-  `tool_result`, and `runner_workspace` at both SQL and mapper layers),
-  requires `https://` for non-loopback endpoints, and restricts
-  `--include-content` to canonical loopback endpoints or `--out` local files.
+  `dyfj.node`). Reads Dolt strictly through `selectOnly` (reporting row or
+  child-discovery truncation explicitly), defaults to metadata-only (omitting
+  `content`, `thinking`, `tool_arguments`, `tool_result`, and
+  `runner_workspace` at both SQL and mapper layers), caps fetched content
+  columns in SQL and emitted attributes to 16 KiB UTF-8 under
+  `--include-content`, writes `--out` files `0600` without following symlinks,
+  requires `https://` for non-loopback endpoints (permitting plain `http://`
+  only for literal `127.0.0.0/8`, `::1`, or `localhost`), refuses HTTP
+  redirects (`redirect: "manual"`), and restricts `--include-content` to
+  loopback HTTP endpoints or `--out` local files.
 
 - **Coordinator REPL worker view and inline parked-approval resolution
   (`BIT-1042`).** Added the `workers/list` runtime-socket read method (not

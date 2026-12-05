@@ -1,10 +1,12 @@
 /**
- * OTLP/HTTP JSON endpoint guard and bounded POST transport.
+ * OTLP/HTTP JSON endpoint guard and chunked POST transport.
  *
  * Mirrors the loopback/HTTPS boundary of `prototype/src/config/memory-url.ts`:
- * plain HTTP is permitted only to canonical loopback hosts; non-loopback
- * destinations require HTTPS, reject embedded credentials, and refuse
- * `--include-content` payloads fail-closed.
+ * plain HTTP is permitted only to literal `127.0.0.0/8`, `::1`, or `localhost`;
+ * non-loopback destinations require HTTPS, reject embedded credentials, and
+ * refuse `--include-content` payloads. Redirects are refused (`redirect:
+ * "manual"`) so a 3xx reply can never steer a POST or content payload off the
+ * validated target.
  */
 
 import type { OtlpExportTraceServiceRequest } from "./otlp-mapper.ts";
@@ -22,10 +24,12 @@ export interface PostOtlpResult {
   batchesSent: number;
 }
 
-const DEFAULT_TIMEOUT_MS = 15_000;
+export const DEFAULT_TIMEOUT_MS = 15_000;
+export const MAX_TIMEOUT_MS = 300_000;
+const MAX_ERROR_READ_BYTES = 4_096;
 const MAX_ERROR_BODY_CHARS = 240;
 
-/** Canonical loopback hosts, the only destination allowed for plain HTTP or content payloads. */
+/** Literal 127.0.0.0/8, ::1, or the name `localhost` (DNS resolution is not checked). */
 export function isLoopbackHostname(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   if (lower === "localhost" || lower === "::1" || lower === "[::1]") {
@@ -62,13 +66,38 @@ export function assertOtlpEndpoint(
   }
   if (policy.includeContent && !loopback) {
     throw new Error(
-      "--include-content is restricted to canonical loopback OTLP endpoints (or --out to a local file)",
+      "--include-content is restricted to loopback OTLP endpoints (or --out to a local file)",
     );
   }
   return parsed;
 }
 
-/** POST OTLP/HTTP JSON trace batches to a validated endpoint. */
+async function readBoundedErrorSnippet(response: Response): Promise<string> {
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < MAX_ERROR_READ_BYTES) {
+      const { done, value } = await reader.read();
+      if (done || value === undefined) break;
+      const take = Math.min(value.byteLength, MAX_ERROR_READ_BYTES - total);
+      chunks.push(take === value.byteLength ? value : value.subarray(0, take));
+      total += take;
+    }
+  } catch {
+    // Ignore read errors while building an error diagnostic.
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks)
+    .toString("utf8")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_ERROR_BODY_CHARS);
+}
+
+/** POST OTLP/HTTP JSON trace batches to a validated endpoint, refusing redirects. */
 export async function postOtlpTraces(
   endpoint: string,
   batches: readonly OtlpExportTraceServiceRequest[],
@@ -78,14 +107,16 @@ export async function postOtlpTraces(
     includeContent: options.includeContent,
   });
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
-    throw new Error("timeoutMs must be a positive integer");
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new Error(`timeoutMs must be an integer between 1 and ${MAX_TIMEOUT_MS}`);
   }
 
   let batchesSent = 0;
+  const totalBatches = batches.length;
   for (const batch of batches) {
     const response = await fetch(parsed, {
       method: "POST",
+      redirect: "manual",
       headers: {
         ...(options.headers ?? {}),
         "content-type": "application/json",
@@ -93,16 +124,21 @@ export async function postOtlpTraces(
       body: JSON.stringify(batch),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) {
-      const body = (await response.text().catch(() => ""))
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, MAX_ERROR_BODY_CHARS);
+
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
       throw new Error(
-        `OTLP export failed with HTTP ${response.status}` +
+        `OTLP export refused redirect (HTTP ${response.status}) after delivering ${batchesSent}/${totalBatches} batch(es)`,
+      );
+    }
+    if (!response.ok) {
+      const body = await readBoundedErrorSnippet(response);
+      throw new Error(
+        `OTLP export failed with HTTP ${response.status} after delivering ${batchesSent}/${totalBatches} batch(es)` +
           (body.length > 0 ? `: ${body}` : ""),
       );
     }
+    await response.body?.cancel().catch(() => {});
     batchesSent += 1;
   }
   return { batchesSent };
