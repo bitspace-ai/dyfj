@@ -29,7 +29,10 @@ import {
 } from "../errors.ts";
 import {
   createTypeSafeJevGate,
+  DecisionGateRequestInvalidError,
+  DecisionGateResponseInvalidError,
   JEV_ENDPOINT,
+  JEV_REQUEST_INVALID,
   JEV_RESPONSE_INVALID,
   TYPESAFE_JEV_PROVIDER,
 } from "./jev-adapter.ts";
@@ -73,9 +76,10 @@ const FRUSTRATION_LEVELS = ["calm", "annoyed", "upset", "angry", "furious"];
  * model version the backend reported, and input and output token counts.
  *
  * The score answer carries both `legend` (level index to rubric label) and
- * per-level `probabilities` keyed by the same index; neither reaches the
- * contract's answer, whose optional `probabilities` is keyed by name, so the
- * adapter reports the score and the confidence and drops them.
+ * per-level `probabilities` keyed by the same index. The contract's optional
+ * `score.probabilities` is keyed that way too, so the map carries through as
+ * the wire sent it - every level present, the zero-probability ones included -
+ * and `legend` is the label lookup the contract does not need.
  */
 const CANARY_BODY =
   '{"model":"jev-1.14.0","answers":{"is_urgent":{"type":"noul","noul":0.6},' +
@@ -245,9 +249,14 @@ describe("TypeSafe Jev gate: response mapping", () => {
           probabilities: { billing: 1, technical: 0 },
           confidence: 1,
         },
-        // Fractional on a five-level rubric, with the wire's positional
-        // `probabilities` deliberately absent from the contract answer.
-        frustration: { type: "score", score: 0.82, confidence: 0.64 },
+        // Fractional on a five-level rubric, carrying the wire's per-level
+        // probabilities keyed by rubric index.
+        frustration: {
+          type: "score",
+          score: 0.82,
+          probabilities: { "0": 0.31, "1": 0.57, "2": 0.12, "3": 0, "4": 0 },
+          confidence: 0.64,
+        },
       },
       usage: {
         inputTokens: 397,
@@ -277,7 +286,18 @@ describe("TypeSafe Jev gate: response mapping", () => {
     assert.equal(evaluation.provider, "typesafe-jev");
   });
 
-  it("accepts a fractional score inside the rubric, without inventing probabilities", async () => {
+  it("carries a score's per-level probabilities through, keyed by rubric index", async () => {
+    const { gate } = gateOver([{ respond: { body: CANARY_BODY } }]);
+    const evaluation = await gate.evaluate(request);
+    assert.deepEqual(evaluation.answers.frustration, {
+      type: "score",
+      score: 0.82,
+      probabilities: { "0": 0.31, "1": 0.57, "2": 0.12, "3": 0, "4": 0 },
+      confidence: 0.64,
+    });
+  });
+
+  it("accepts a fractional score with no per-level probabilities", async () => {
     const { gate } = gateOver([{ respond: { body: OK_BODY } }]);
     const evaluation = await gate.evaluate(request);
     assert.deepEqual(evaluation.answers.frustration, {
@@ -537,6 +557,102 @@ describe("TypeSafe Jev gate: rejections", () => {
         `score ${score} should be rejected`,
       );
     }
+  });
+
+  it("rejects a score answer that does not carry every rubric level", async () => {
+    const { gate } = singleAnswer(
+      singleAnswerBody({
+        type: "score",
+        score: 1.5,
+        probabilities: { "0": 0.4, "1": 0.6 },
+      }, { input_tokens: 10, output_tokens: 0 }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "score",
+        instructions: "How bad?",
+        criteria: FRUSTRATION_LEVELS,
+      })),
+      isInvalidResponse,
+    );
+  });
+
+  it("rejects a score answer whose probabilities are not keyed by rubric index", async () => {
+    const { gate } = singleAnswer(
+      singleAnswerBody({
+        type: "score",
+        score: 1.5,
+        probabilities: {
+          calm: 0.4,
+          annoyed: 0.6,
+          upset: 0,
+          angry: 0,
+          furious: 0,
+        },
+      }, { input_tokens: 10, output_tokens: 0 }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "score",
+        instructions: "How bad?",
+        criteria: FRUSTRATION_LEVELS,
+      })),
+      isInvalidResponse,
+    );
+  });
+
+  it("rejects a score probability outside 0..1", async () => {
+    const { gate } = singleAnswer(
+      singleAnswerBody({
+        type: "score",
+        score: 1.5,
+        probabilities: { "0": 1.4, "1": 0.6, "2": 0, "3": 0, "4": 0 },
+      }, { input_tokens: 10, output_tokens: 0 }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "score",
+        instructions: "How bad?",
+        criteria: FRUSTRATION_LEVELS,
+      })),
+      isInvalidResponse,
+    );
+  });
+
+  it("rejects a score question whose rubric repeats a level, before sending", async () => {
+    const { gate, transport } = singleAnswer(
+      singleAnswerBody({ type: "score", score: 0.5 }, {
+        input_tokens: 10,
+        output_tokens: 0,
+      }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "score",
+        instructions: "How bad?",
+        criteria: ["calm", "upset", "calm"],
+      })),
+      (error: unknown) => {
+        // Caller input, not a backend answer: the request error class, never
+        // the response one.
+        assert.ok(error instanceof DecisionGateRequestInvalidError);
+        assert.ok(!(error instanceof DecisionGateResponseInvalidError));
+        // The message names the condition and quotes nothing the caller sent -
+        // not the question key, not the instructions, not a level. It is the
+        // fixed text, so there is nothing else in it to leak.
+        assert.equal(
+          error.message,
+          `${JEV_REQUEST_INVALID}: ` +
+            "a score question's rubric levels must be distinct",
+        );
+        return true;
+      },
+    );
+    assert.equal(
+      transport.requests.length,
+      0,
+      "a duplicate rubric level must be refused before the request is sent",
+    );
   });
 
   it("rejects a response body past the 256 KiB bound", async () => {

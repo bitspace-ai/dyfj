@@ -78,20 +78,23 @@ README are tracked separately in its Revision history section.
   requested criteria keys with a full probability map, and a `score` within
   `0..criteria.length - 1` with fractional values accepted — and every
   validation failure is a typed `DomainError` that names the condition and
-  carries no part of the body. Usage preserves the reported output tokens while
-  billing input only, at $0.042 per million. Failures reuse the shared provider
-  classification (authentication, rate limited, redirected, unreachable, an
-  unclassified status by code alone). The contract's optional
-  `score.probabilities` is not populated: the wire keys per-level
-  probabilities by index and the contract keys them by name, which is a
-  decision this change does not make. The `[decisions]` table remains
-  configuration only: no gate is constructed, no engine hook calls one and no
-  event is written yet. The adapter's fixtures carry one observed response from
-  a live call with synthetic text - model `jev-1.14.0`, a per-key `answers` map
-  typed `noul` / `choice` / `score`, `confidence` on the choice and score
-  answers, a level-indexed `legend` and `probabilities` on the score answer, and
-  `usage.input_tokens` / `usage.output_tokens` - which is what pins the field
-  names and the fractional-score and usage handling.
+  carries no part of the body. A score answer's per-level `probabilities`,
+  when the response carries one, is keyed by the rubric level's decimal 0-based
+  index and must report every level including zero-probability ones, and it
+  carries through to the contract unchanged; an absent map stays absent. A
+  score question's rubric levels must be distinct, and a request that repeats
+  one is refused before the request exists as a typed request error whose
+  message quotes no caller-supplied text. Usage preserves the reported output
+  tokens while billing input only, at $0.042 per million. Failures reuse the
+  shared provider classification (authentication, rate limited, redirected,
+  unreachable, an unclassified status by code alone). The `[decisions]` table
+  remains configuration only: no gate is constructed, no engine hook calls one
+  and no event is written yet. The adapter's fixtures carry one observed
+  response from a live call with synthetic text - model `jev-1.14.0`, a per-key
+  `answers` map typed `noul` / `choice` / `score`, `confidence` on the choice
+  and score answers, a level-indexed `legend` and `probabilities` on the score
+  answer, and `usage.input_tokens` / `usage.output_tokens` - which is what pins
+  the field names and the fractional-score and usage handling.
 
 - **One decision contract is recorded for Workbench permissions.** README
   Section 1 ("Authority and policy") and

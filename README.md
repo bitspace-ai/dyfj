@@ -890,13 +890,22 @@ names the condition and carries no part of the body:
   its `probabilities` must cover exactly those keys, each in `[0, 1]`;
 - a `score` must be a finite number from `0` through `criteria.length - 1`,
   0-indexed over the rubric, fractional values included: a five-level rubric
-  accepts `1.43` and `2.67` and refuses `-0.1` and `4.1`.
+  accepts `1.43` and `2.67` and refuses `-0.1` and `4.1`;
+- a `score` answer's optional `probabilities` map, when present, must be keyed
+  by the rubric level's decimal 0-based index (`"0"` through
+  `String(criteria.length - 1)`) and must report every level, zero-probability
+  ones included; a missing level, a non-index key or a value outside `[0, 1]`
+  is refused. An absent map stays absent, which is not the same answer as a map
+  of zeros.
 
-The contract's optional `score.probabilities` is left absent. The wire reports
-per-level probabilities keyed by level index; the contract keys them by name,
-and mapping one to the other is a decision the contract has not made. The score
-and the reported `confidence` are carried, and `confidence` stays observability
-only, as the contract requires.
+The wire keys a score answer's per-level `probabilities` by rubric index and
+echoes the same index-to-label mapping in `legend`, and the contract keys
+`score.probabilities` the same way, so that map carries through unchanged
+without a name mapping. An answer that carries none leaves the field absent.
+The score and the reported `confidence` are carried, and `confidence` stays
+observability only, as the contract requires. A score question's rubric levels
+must be distinct: two indices naming the same level would leave a per-level
+probability unable to say which level it belongs to.
 
 Usage preserves the backend's reported output tokens even though output is
 billed at $0.00, and computes `costUsd` from input tokens at $0.042 per
@@ -907,8 +916,11 @@ identifier in place.
 Failures are classified as the model adapters classify them: authentication,
 rate limited, redirected, unreachable (this call's deadline included), an
 unclassified non-2xx reported by status with its body withheld, and the shape
-failure only this backend produces. All of them are `DomainError`s, so a shadow
-caller can record a class and continue instead of relaying a foreign message.
+failure only this backend produces. A request the adapter will not send - a
+score rubric repeating a level - fails before the request exists, as its own
+typed request error, with a message that names the condition and quotes no
+caller-supplied text. All of these are `DomainError`s, so a shadow caller can
+record a class and continue instead of relaying a foreign message.
 
 Nothing constructs a gate yet. The `[decisions]` table stays configuration
 only, no engine hook calls a gate, and no `decision_evaluated` event is written;

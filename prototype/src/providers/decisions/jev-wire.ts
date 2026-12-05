@@ -14,7 +14,9 @@
  *
  * The one place this adapter has to translate rather than rename is the
  * predicate: the contract calls it `predicate`, the wire calls it `noul`, and
- * the wire's answer field is also `noul`.
+ * the wire's answer field is also `noul`. A score answer's per-level
+ * `probabilities` need no translation either: the wire keys them by rubric
+ * index and the contract now keys them the same way.
  */
 
 import type {
@@ -23,7 +25,10 @@ import type {
   DecisionRequest,
   DecisionUsage,
 } from "../../contract/mod.ts";
-import { DecisionGateResponseInvalidError } from "./types.ts";
+import {
+  DecisionGateRequestInvalidError,
+  DecisionGateResponseInvalidError,
+} from "./types.ts";
 
 /** The published price per million input tokens, in US dollars. */
 export const JEV_INPUT_USD_PER_MILLION_TOKENS = 0.042;
@@ -96,6 +101,11 @@ export function jevWireRequest(
 ): JevWireRequest {
   const questions: Record<string, JevWireQuestion> = {};
   for (const [key, question] of Object.entries(request.questions)) {
+    if (question.type === "score") {
+      // Refused here, before the request body exists, so a rubric the adapter
+      // cannot read back as answers never reaches the network.
+      assertDistinctLevels(question.criteria);
+    }
     questions[key] = jevWireQuestion(question);
   }
   return { state: request.state, model, questions };
@@ -103,6 +113,24 @@ export function jevWireRequest(
 
 function invalid(detail: string): DecisionGateResponseInvalidError {
   return new DecisionGateResponseInvalidError(detail);
+}
+
+/**
+ * Refuse a score rubric that names a level twice. The wire keys per-level
+ * probabilities by rubric index, so a repeated label would make two indices
+ * read as the same level and a caller unable to say which one a reported
+ * probability belongs to.
+ *
+ * This is caller input, not a backend answer, so it fails as a request error
+ * rather than a response error. The message names the condition and nothing
+ * else: a question's key and its levels are caller-supplied strings.
+ */
+function assertDistinctLevels(levels: readonly string[]): void {
+  if (new Set(levels).size !== levels.length) {
+    throw new DecisionGateRequestInvalidError(
+      "a score question's rubric levels must be distinct",
+    );
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -172,6 +200,34 @@ function mapChoice(
     : { type: "choice", choice, probabilities, confidence };
 }
 
+/**
+ * A score's per-level probabilities, keyed by the rubric level's 0-based index
+ * as a decimal string - the wire's own keying, which `legend` echoes. Every
+ * level must be reported, zero-probability ones included: a missing key would
+ * leave a caller reading an undefined weight as zero. Absent is allowed, and
+ * an absent map is not the same answer as a map of zeros.
+ */
+function scoreProbabilities(
+  value: unknown,
+  levelCount: number,
+): Readonly<Record<string, number>> | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw invalid("score probabilities are not a map");
+  const reported = Object.keys(value);
+  if (reported.length !== levelCount) {
+    throw invalid("score probabilities do not cover every rubric level");
+  }
+  const probabilities: Record<string, number> = {};
+  for (let index = 0; index < levelCount; index += 1) {
+    const key = String(index);
+    probabilities[key] = probabilityField(
+      value[key],
+      `probabilities.${key}`,
+    );
+  }
+  return probabilities;
+}
+
 function mapScore(
   answer: Record<string, unknown>,
   levelCount: number,
@@ -183,15 +239,14 @@ function mapScore(
   if (score === undefined || score < 0 || score > max) {
     throw invalid(`score is not within 0..${max}`);
   }
+  const probabilities = scoreProbabilities(answer["probabilities"], levelCount);
   const confidence = confidenceField(answer["confidence"], "confidence");
-  // The wire's per-level `probabilities` are keyed by level index and `legend`
-  // by that same index; the contract's `score.probabilities` is keyed by name.
-  // Mapping index keys onto rubric labels is a decision the contract has not
-  // made, so this adapter reports the score and the confidence and leaves that
-  // optional field absent rather than guessing.
-  return confidence === undefined
-    ? { type: "score", score }
-    : { type: "score", score, confidence };
+  return {
+    type: "score",
+    score,
+    ...(probabilities === undefined ? {} : { probabilities }),
+    ...(confidence === undefined ? {} : { confidence }),
+  };
 }
 
 /**

@@ -56,7 +56,11 @@ export type DecisionQuestion =
   | {
     readonly type: "score";
     readonly instructions: string;
-    /** The rubric levels, lowest first; an answer scores positionally. */
+    /**
+     * The rubric levels, lowest first; an answer scores positionally. Levels
+     * must be distinct: two indices naming the same level would leave a
+     * per-level probability unable to say which level it belongs to.
+     */
     readonly criteria: readonly string[];
   };
 
@@ -90,7 +94,13 @@ export type DecisionAnswer =
     readonly type: "score";
     /** Position on the rubric, from 0 through `criteria.length - 1`, fractional allowed. */
     readonly score: number;
-    /** Probability per rubric level, in [0, 1] each. */
+    /**
+     * Probability per rubric level, in [0, 1] each. Keyed by the level's
+     * 0-based index in the question's `criteria`, as a decimal string (`"0"`
+     * through `String(criteria.length - 1)`), and reporting every level
+     * including those at zero probability. The same keying an adapter's wire
+     * uses, so an index key carries through unchanged.
+     */
     readonly probabilities?: Readonly<Record<string, number>>;
     /**
      * The model's self-reported confidence. Observability only: callers must

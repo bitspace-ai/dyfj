@@ -6,8 +6,8 @@
  * provider-neutral contract's (`contract/decision.ts`), and a second spelling
  * of them is how two definitions start to drift. The failures are not
  * restated either: an absent credential reuses the shared hosted-provider
- * error every other adapter throws, and a response the adapter cannot trust is
- * the one failure class this backend adds.
+ * error every other adapter throws, and this backend adds exactly two classes
+ * of its own - a request it refuses to send, and a response it cannot trust.
  */
 
 import { DomainError } from "../../contract/mod.ts";
@@ -39,6 +39,29 @@ export class DecisionGateResponseInvalidError extends DomainError {
   constructor(detail: string) {
     super(`${JEV_RESPONSE_INVALID}: ${detail}`);
     this.name = "DecisionGateResponseInvalidError";
+  }
+}
+
+/**
+ * The prefix every caller-input failure's message carries. It tells "the
+ * request this adapter was handed is unusable" from both "the backend answered
+ * something this adapter cannot trust" and "the request never got an answer".
+ */
+export const JEV_REQUEST_INVALID = "TypeSafe Jev request invalid";
+
+/**
+ * A request this adapter refuses to send: a question it cannot state on the
+ * wire, or one whose answer it could not read back.
+ *
+ * The message states the condition only. A question's key, its instructions
+ * and its rubric levels are all caller-supplied text, so none of them is
+ * quoted here; whoever built the request knows what they asked for, and the
+ * thrown error is not a place for their words to travel.
+ */
+export class DecisionGateRequestInvalidError extends DomainError {
+  constructor(detail: string) {
+    super(`${JEV_REQUEST_INVALID}: ${detail}`);
+    this.name = "DecisionGateRequestInvalidError";
   }
 }
 

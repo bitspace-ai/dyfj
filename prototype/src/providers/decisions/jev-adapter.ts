@@ -238,7 +238,9 @@ export function createTypeSafeJevGate(
 }
 
 export {
+  DecisionGateRequestInvalidError,
   DecisionGateResponseInvalidError,
+  JEV_REQUEST_INVALID,
   JEV_RESPONSE_INVALID,
   TYPESAFE_JEV_KEY_ENV_VAR,
   type TypeSafeJevGateConfig,

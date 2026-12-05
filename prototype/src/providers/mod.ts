@@ -130,9 +130,11 @@ export {
 } from "./shared/failure.ts";
 export {
   createTypeSafeJevGate,
+  DecisionGateRequestInvalidError,
   DecisionGateResponseInvalidError,
   JEV_ENDPOINT,
   JEV_MAX_RESPONSE_BYTES,
+  JEV_REQUEST_INVALID,
   JEV_RESPONSE_INVALID,
   TYPESAFE_JEV_KEY_ENV_VAR,
   TYPESAFE_JEV_PROVIDER,
