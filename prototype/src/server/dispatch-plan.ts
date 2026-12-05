@@ -414,3 +414,60 @@ export async function planDispatchStart(options: {
     },
   };
 }
+
+/** Operator-facing read snapshot of one dispatched child session. */
+export interface DispatchedChildSnapshot {
+  label: string;
+  sessionId: string;
+  state: DispatchChildState;
+  model: string;
+  route: "native" | "acp";
+  effort: string | null;
+  pendingApprovals: number;
+  released: boolean;
+}
+
+export interface ProjectableChildEntry {
+  readonly sessionId: string;
+  readonly label: string;
+  readonly model: string;
+  readonly effort: string | null;
+  readonly route: "native" | "acp";
+  readonly state: DispatchChildState;
+  readonly turnInFlight: boolean;
+  readonly released: boolean;
+  readonly abandoned: boolean;
+}
+
+/**
+ * Latest non-abandoned child entry per label for one coordinator session.
+ * Reports `awaiting_approval` and a positive `pendingApprovals` count only for
+ * an in-flight turn that currently has parked approval requests.
+ */
+export function projectDispatchedChildren(
+  entries: readonly ProjectableChildEntry[],
+  parked: { hasPending(sessionId: string): boolean; pending(sessionId: string): readonly unknown[] },
+): DispatchedChildSnapshot[] {
+  const latestByLabel = new Map<string, ProjectableChildEntry>();
+  for (const entry of entries) {
+    if (entry.abandoned) continue;
+    latestByLabel.set(entry.label, entry);
+  }
+  const out: DispatchedChildSnapshot[] = [];
+  for (const entry of latestByLabel.values()) {
+    const pendingApprovals = entry.turnInFlight ? parked.pending(entry.sessionId).length : 0;
+    const state: DispatchChildState =
+      entry.turnInFlight && pendingApprovals > 0 ? "awaiting_approval" : entry.state;
+    out.push({
+      label: entry.label,
+      sessionId: entry.sessionId,
+      state,
+      model: entry.model,
+      route: entry.route,
+      effort: entry.effort,
+      pendingApprovals,
+      released: entry.released,
+    });
+  }
+  return out;
+}

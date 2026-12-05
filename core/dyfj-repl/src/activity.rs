@@ -203,11 +203,11 @@ pub fn child_approval_parked(event: &Value) -> Option<String> {
         return None;
     }
     Some(format!(
-        "{label} (child) is waiting for approval: dyfj --session {child_id}"
+        "{label} (child) is waiting for approval: /workers {label} (or dyfj --session {child_id})"
     ))
 }
 
-fn is_child_label(label: &str) -> bool {
+pub(crate) fn is_child_label(label: &str) -> bool {
     let mut chars = label.chars();
     let Some(first) = chars.next() else {
         return false;

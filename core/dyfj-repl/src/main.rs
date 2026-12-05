@@ -31,6 +31,7 @@ mod style;
 mod submission;
 mod terminal;
 mod turn_view;
+mod workers;
 
 use anyhow::{Context, Result};
 use client::{Client, Incoming, StreamFrame, Verdict, for_turn, new_turn_id};

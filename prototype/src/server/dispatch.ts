@@ -55,7 +55,9 @@ import {
   buildChildTurnBody,
   classifyTurnFailure,
   classifyTurnReceipt,
+  type DispatchedChildSnapshot,
   planDispatchStart,
+  projectDispatchedChildren,
   revalidateChildPaths,
 } from "./dispatch-plan.ts";
 import type { HeadlessTurn, HeadlessTurns } from "./headless-turn.ts";
@@ -148,17 +150,10 @@ function isLiveChild(entry: ChildEntry): boolean {
 
 /** Whether two resolved launch plans pin the same child launch. */
 function sameStartPlan(a: DispatchStartPlan, b: DispatchStartPlan): boolean {
-  return (
-    a.label === b.label &&
-    a.model === b.model &&
-    a.effort === b.effort &&
-    a.route === b.route &&
-    a.family === b.family &&
-    a.workspace === b.workspace &&
-    a.approvePaid === b.approvePaid &&
-    a.roots.length === b.roots.length &&
-    a.roots.every((root, i) => root === b.roots[i])
-  );
+  return a.label === b.label && a.model === b.model && a.effort === b.effort &&
+    a.route === b.route && a.family === b.family && a.workspace === b.workspace &&
+    a.approvePaid === b.approvePaid && a.roots.length === b.roots.length &&
+    a.roots.every((root, i) => root === b.roots[i]);
 }
 
 export class DispatchService implements DispatchEnginePorts {
@@ -215,6 +210,11 @@ export class DispatchService implements DispatchEnginePorts {
       this.#clearIdleTimer(entry);
     }
     this.#waitersByCoordinator.clear();
+  }
+
+  /** Read-only snapshot of one coordinator session's dispatched children. */
+  listChildren(parentSessionId: string): DispatchedChildSnapshot[] {
+    return projectDispatchedChildren(this.#childrenByCoordinator.get(parentSessionId) ?? [], this.#parkedApprovals);
   }
 
   forSession(

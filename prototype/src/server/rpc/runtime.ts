@@ -185,6 +185,7 @@ export const METHOD_CATALOG = [
   { id: "turn/cancel", namespace: "turn", kind: "interactive" },
   { id: "approvals/pending", namespace: "approvals", kind: "read" },
   { id: "approvals/answer", namespace: "approvals", kind: "interactive" },
+  { id: "workers/list", namespace: "workers", kind: "read" },
 ] as const satisfies readonly WorkbenchMethodSummary[];
 
 const METHOD_IDS = METHOD_CATALOG.map((method) => method.id);

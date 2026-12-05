@@ -1574,7 +1574,7 @@ unreachable).
 The seam exposes read methods for `runtime/liveness`, `runtime/status`,
 `surface/snapshot`, `models/list`, `sessions/list`, `sessions/inspect`,
 `events/query`, `ideas/list`, `ideas/get`, `packets/list`, `packets/get`,
-`tools/list`, and `tools/inspect` (`models/list` adds `catalogUnavailable`, the
+`tools/list`, `tools/inspect`, and `workers/list` (`models/list` adds `catalogUnavailable`, the
 catalog loader's summarized failure, when it can list only the built-in local
 models; `dyfj models` and the Rust REPL print it); `runtime/stop`, which shuts the runtime down
 for `dyfj stop`; the narrow operator-approved `friction/post` method;
@@ -1596,7 +1596,9 @@ neither paid approval nor session grants, exchange text only through escaped
 on `failed`, `cancelled`, or 30 minutes `idle` with a best-effort drop of any
 warm external-agent handle, and notify coordinator REPLs that are running or
 have run a turn on that session with one prompt-free line when a child parks an
-approval); plus streaming `turn` and cancellation
+approval; operators can inspect the coordinator session's dispatched children
+and answer parked child approvals inline via `/workers [<label>]`, backed by
+`workers/list`, `approvals/pending`, and `approvals/answer`); plus streaming `turn` and cancellation
 `turn/cancel` methods
 (intermediate text deltas and runtime events arrive as `stream` notifications,
 each tagged with the request's `turnId` when it named one, so a client can drop
@@ -4319,3 +4321,7 @@ Document revisions only. Code and behavior changes are tracked in
   in "Build the core" and `core/README.md`.
 - 2026-12-02 - Document the CodeQL workflow triggers and language coverage.
 - 2026-12-03 - Link the optional Rex connector and its Workbench configuration.
+- 2026-12-04 - Document `workers/list` (a read-only runtime-socket method, not
+  an agent tool) and the Rust REPL `/workers [<label>]` view for inspecting
+  dispatched child workers and resolving their parked approvals inline via
+  `approvals/pending` and `approvals/answer`.
