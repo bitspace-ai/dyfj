@@ -11,6 +11,23 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **OTLP/HTTP JSON batch trace exporter for Dolt events (`BIT-1044`).** Added
+  a standalone batch exporter (`prototype/scripts/export-otlp.ts`) backed by a
+  pure Dolt-to-OTLP projection (`prototype/scripts/otlp-mapper.ts`) and
+  loopback/HTTPS endpoint guard (`prototype/scripts/otlp-transport.ts`).
+  Projects existing Dolt `events` rows (`session_start`, `provider_call`,
+  `tool_call`, paired `approval_parked`/`approval_resolved` wait spans,
+  `dispatch_started`, ACP `runner_selected`/`agent_permission`/`agent_response`,
+  and turn lifecycle markers) into OpenTelemetry GenAI semantic conventions
+  (`invoke_agent`, `chat`, `execute_tool`, `gen_ai.*`, `dyfj.*`), with OTel
+  `links[]` connecting dispatched child sessions and multi-turn chains and
+  `Resource` tags (`service.name`, `deployment.environment.name`, optional
+  `dyfj.node`). Reads Dolt strictly through `selectOnly`, defaults to
+  metadata-only (omitting `content`, `thinking`, `tool_arguments`,
+  `tool_result`, and `runner_workspace` at both SQL and mapper layers),
+  requires `https://` for non-loopback endpoints, and restricts
+  `--include-content` to canonical loopback endpoints or `--out` local files.
+
 - **Coordinator REPL worker view and inline parked-approval resolution
   (`BIT-1042`).** Added the `workers/list` runtime-socket read method (not
   registered as an agent tool; `prototype/src/server/rpc/workers.ts`) and the
