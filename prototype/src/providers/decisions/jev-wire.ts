@@ -3,14 +3,19 @@
  * `DecisionRequest`, and the strict reading of the response body back into
  * `DecisionAnswer`s.
  *
- * Pure mapping only: no I/O, no transport, no clock. Every value that leaves
- * here is built from this module's own literals plus numbers and strings
- * already validated against the caller's request, so a malformed or hostile
- * response cannot ride a decision into an event row or a turn.
+ * Pure mapping only: no I/O, no transport, no clock. A value that leaves here
+ * is built from this module's own literals plus a number or string already
+ * validated against the caller's request: answer values, probabilities, token
+ * counts and the response's model identifier each pass a check below before it
+ * travels. Numbers are range-checked and identifiers length- and
+ * character-checked, so a malformed or hostile response cannot ride a decision
+ * into an event row or a turn.
  *
  * The published wire shape: a request carries `state`, `model` and a
  * `questions` map; a response carries the answers under the same keys, each
  * tagged with its `type` (`noul`, `choice` or `score`), plus a `usage` object.
+ * The state packet's size is the caller's to bound (`[decisions].max_state_bytes`
+ * in the configuration); this module does not check it.
  *
  * The one place this adapter has to translate rather than rename is the
  * predicate: the contract calls it `predicate`, the wire calls it `noul`, and
@@ -68,8 +73,12 @@ export interface JevWireRequest {
  * Map one contract question to its wire form. A predicate's `criteria` is
  * optional on both sides; the choice and score shapes require it, which the
  * contract's own types enforce.
+ *
+ * Not exported: it maps a question without checking it, so it is reachable only
+ * through `jevWireRequest`, which refuses an unsendable question first. An
+ * exported mapper would be a way to build a body that skips every refusal.
  */
-export function jevWireQuestion(question: DecisionQuestion): JevWireQuestion {
+function jevWireQuestion(question: DecisionQuestion): JevWireQuestion {
   switch (question.type) {
     case "predicate":
       return question.criteria === undefined
@@ -94,18 +103,33 @@ export function jevWireQuestion(question: DecisionQuestion): JevWireQuestion {
   }
 }
 
-/** Build the request body for one evaluation. */
+/**
+ * Build the request body for one evaluation.
+ *
+ * Every refusal here is caller input, and each happens before the body exists
+ * so a request that cannot be sent is never paid for. The questions map is
+ * built with `Object.fromEntries` rather than by assigning into `{}`: a
+ * caller's question key is arbitrary text, and `questions["__proto__"] = …`
+ * would set the object's prototype instead of adding an entry, so the key
+ * would vanish from the wire body and the answer for it would then be
+ * reported missing as though the backend were at fault.
+ */
 export function jevWireRequest(
   request: DecisionRequest,
   model: string,
 ): JevWireRequest {
-  const questions: Record<string, JevWireQuestion> = {};
-  for (const [key, question] of Object.entries(request.questions)) {
+  const entries = Object.entries(request.questions);
+  if (entries.length === 0) {
+    throw new DecisionGateRequestInvalidError(
+      "a request must ask at least one question",
+    );
+  }
+  const questions = Object.fromEntries(entries.map(([key, question]) => {
     // Refused here, before the request body exists, so a question the adapter
     // could not state or read back never reaches the network.
     assertSendable(question);
-    questions[key] = jevWireQuestion(question);
-  }
+    return [key, jevWireQuestion(question)] as const;
+  }));
   return { state: request.state, model, questions };
 }
 
@@ -236,13 +260,13 @@ function mapChoice(
   if (reported.length !== criteriaKeys.length) {
     throw invalid("choice probabilities do not cover the criteria keys");
   }
-  const probabilities: Record<string, number> = {};
-  for (const key of criteriaKeys) {
-    probabilities[key] = probabilityField(
-      raw[key],
-      `probabilities.${key}`,
-    );
-  }
+  // Named by position, never by the criteria key: a key is caller-supplied
+  // text and a DomainError's message is treated as safe by construction
+  // wherever it crosses the wire.
+  const probabilities = Object.fromEntries(criteriaKeys.map((key, index) => [
+    key,
+    probabilityField(raw[key], `a choice probability at position ${index}`),
+  ]));
   const confidence = confidenceField(answer["confidence"], "confidence");
   return confidence === undefined
     ? { type: "choice", choice, probabilities }
@@ -301,8 +325,13 @@ function mapScore(
 /**
  * Read one answer for one requested question, refusing anything that is not
  * exactly the shape and range the question asked for.
+ *
+ * Not exported: it reads an answer against a question it does not validate, so
+ * a rubric the adapter would refuse to send could still be read back here and
+ * its refusal reported as a response failure - the misattribution the request
+ * errors exist to prevent. `readJevEvaluation` is the one entry point.
  */
-export function jevAnswerFor(
+function jevAnswerFor(
   question: DecisionQuestion,
   raw: unknown,
 ): DecisionAnswer {
@@ -326,17 +355,46 @@ export function jevAnswerFor(
   return mapScore(raw, question.criteria.length);
 }
 
-/** The `usage` the backend reported, defaulted rather than refused. */
-export function jevWireUsage(raw: unknown): {
+/**
+ * The most tokens one decision call may report. A decision response is a small
+ * map of numbers over a state packet bounded in bytes, so a count past this is
+ * not a measurement of anything this adapter sent: `tokens_input` and
+ * `tokens_output` are `INT UNSIGNED` in the canonical schema, and a count the
+ * store cannot hold would turn a recorded evaluation into a failed write.
+ * 2^32 - 1, the ceiling those columns carry.
+ */
+export const JEV_MAX_REPORTED_TOKENS = 4_294_967_295;
+
+/**
+ * A reported token count, or zero when the backend did not report a usable one.
+ * A count has to be a non-negative safe integer within
+ * `JEV_MAX_REPORTED_TOKENS`: a fraction counts nobody, and an unbounded number
+ * such as `1e300` would carry into `costUsd` and a spend row as a figure no
+ * arithmetic on it can be trusted for. A count outside that shape reads as
+ * absent, which is how this adapter already treats a missing or negative one -
+ * the answer itself is what the caller asked for, and a broken accounting
+ * field does not make the answer unusable.
+ */
+function reportedTokenCount(value: unknown): number {
+  return typeof value === "number" && Number.isSafeInteger(value) &&
+      value >= 0 && value <= JEV_MAX_REPORTED_TOKENS
+    ? value
+    : 0;
+}
+
+/**
+ * The `usage` the backend reported, defaulted rather than refused. Not
+ * exported: `readJevEvaluation` is the one entry point, so a caller cannot take
+ * a token count out of a response body it did not also validate.
+ */
+function jevWireUsage(raw: unknown): {
   inputTokens: number;
   outputTokens: number;
 } {
   if (!isRecord(raw)) return { inputTokens: 0, outputTokens: 0 };
-  const input = finiteNumber(raw["input_tokens"]);
-  const output = finiteNumber(raw["output_tokens"]);
   return {
-    inputTokens: input === undefined || input < 0 ? 0 : input,
-    outputTokens: output === undefined || output < 0 ? 0 : output,
+    inputTokens: reportedTokenCount(raw["input_tokens"]),
+    outputTokens: reportedTokenCount(raw["output_tokens"]),
   };
 }
 
@@ -355,11 +413,35 @@ export function jevUsageCost(
 }
 
 /**
- * The model the response says it ran, when it names one. A response that
- * names none leaves the caller's configured identifier in place.
+ * The longest model identifier this adapter will carry. The identifier reaches
+ * `DecisionEvaluation.model` and, once an evaluation is recorded, an event row,
+ * so it is held to something a model name can be: a configured identifier is
+ * already capped at 256 characters (`config/decisions-config.ts`), and this
+ * matches it rather than inventing a second limit.
+ */
+export const JEV_MAX_MODEL_IDENTIFIER_LENGTH = 256;
+
+/**
+ * What a model identifier may look like: a letter or digit first, then letters,
+ * digits and the separators model names actually use (`-`, `_`, `.`, `:`, `/`,
+ * `+`). Deliberately closed: no whitespace, no control characters, no markup,
+ * and no quotes or angle brackets, so a backend cannot put a line break, a
+ * terminal escape or a fragment of HTML into a field the operator reads.
+ */
+const MODEL_IDENTIFIER_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:/+-]*$/;
+
+/**
+ * The model the response says it ran, when it names one this adapter will
+ * carry. A response that names none, or names something that is not a model
+ * identifier - too long, or carrying characters a model name does not - leaves
+ * the caller's configured identifier in place. The configured identifier is
+ * the caller's own value, already validated at config load, so falling back
+ * cannot introduce anything the backend chose.
  */
 export function jevWireModel(raw: unknown, configured: string): string {
-  return typeof raw === "string" && raw.trim() !== "" ? raw : configured;
+  if (typeof raw !== "string") return configured;
+  if (raw.length > JEV_MAX_MODEL_IDENTIFIER_LENGTH) return configured;
+  return MODEL_IDENTIFIER_SHAPE.test(raw) ? raw : configured;
 }
 
 /** One parsed response: the per-key answers and what the call billed. */
@@ -383,13 +465,22 @@ export function readJevEvaluation(
   if (!isRecord(body)) throw invalid("body is not a JSON object");
   const rawAnswers = body["answers"];
   if (!isRecord(rawAnswers)) throw invalid("body has no answers object");
-  const answers: Record<string, DecisionAnswer> = {};
-  for (const [key, question] of Object.entries(request.questions)) {
-    if (!Object.hasOwn(rawAnswers, key)) {
-      throw invalid("an answer is missing for a requested question");
-    }
-    answers[key] = jevAnswerFor(question, rawAnswers[key]);
-  }
+  // Built with `Object.fromEntries` for the same reason the request body is: a
+  // question key is arbitrary caller text, and bracket assignment into `{}`
+  // would set the prototype for `"__proto__"` and drop the entry.
+  const answers = Object.fromEntries(
+    Object.entries(request.questions).map(([key, question]) => {
+      // A question this adapter would not send cannot be answered either, and
+      // reading one back would report the caller's own bad rubric as a
+      // response failure. Read from any entry point, the answer for such a
+      // question is a request error.
+      assertSendable(question);
+      if (!Object.hasOwn(rawAnswers, key)) {
+        throw invalid("an answer is missing for a requested question");
+      }
+      return [key, jevAnswerFor(question, rawAnswers[key])] as const;
+    }),
+  );
   const reported = jevWireUsage(body["usage"]);
   return {
     model: jevWireModel(body["model"], configuredModel),

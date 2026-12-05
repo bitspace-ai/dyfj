@@ -2,9 +2,11 @@
  * The TypeSafe Jev `DecisionGate`: the one L2 backend behind the
  * provider-neutral decision contract (`contract/decision.ts`).
  *
- * A gate answers typed questions about a bounded state packet with calibrated
- * numbers. It does not generate text, route turns or act: it returns one
- * evaluation, and the caller decides what the numbers mean.
+ * A gate answers typed questions about a state packet with calibrated numbers.
+ * It does not generate text, route turns or act: it returns one evaluation, and
+ * the caller decides what the numbers mean. Bounding and redacting the state
+ * packet is the caller's job, as the contract states; this adapter sends what it
+ * is given.
  *
  * Egress is pinned here, not in configuration. The endpoint is a constant and
  * the caller supplies no base URL, so no table, catalog row or operator key can
@@ -19,17 +21,30 @@
  * a caller signal outlives one evaluation, so a listener left behind would
  * accumulate on it call after call.
  *
+ * A caller abort settles as the shared `ProviderRequestAbortedError` wherever it
+ * lands - before the call, while the headers are pending, after them, or during
+ * the body read - and a deadline that fires settles as the shared
+ * `ProviderUnreachableError` with reason `timeout`. One cause, one class: a
+ * caller tells a cancelled turn from a stalled backend by `instanceof` alone,
+ * which is how every other adapter already reports the same two conditions.
+ * `ProviderUnreachableError` is a `DomainError`; `ProviderRequestAbortedError`
+ * is not, because cancellation carries the caller's own reason as its cause
+ * rather than inventing a Workbench-authored message for something the caller
+ * did deliberately.
+ *
  * A request the wire cannot carry is refused before it is built, as a caller
  * input error: a choice with no alternatives, a score with no levels or with a
- * level named twice. Those are the caller's to fix, and they are cheaper to
- * refuse than to send.
+ * level named twice, and a request that asks no question at all. Those are the
+ * caller's to fix, and they are cheaper to refuse than to send.
  *
  * Failures are the shared provider failures the operator already understands -
  * unreachable, authentication, rate limited, redirected, or an unclassified
- * status reported by its code and body size - plus the shape failure this
- * backend alone produces: a response the adapter cannot trust. All of them are
- * `DomainError`s, so a shadow caller can record a class and continue instead of
- * relaying a foreign message.
+ * status reported by its status code and the size of the body it read - plus
+ * the shape failure this backend alone produces: a response the adapter cannot
+ * trust, and the request failure it refuses to send. Those are `DomainError`s,
+ * so a shadow caller can record a class and continue instead of relaying a
+ * foreign message. A caller's own cancellation is the one exception, the
+ * `ProviderRequestAbortedError` above.
  */
 
 import {
@@ -42,7 +57,10 @@ import {
   type ProviderTarget,
   ProviderUnreachableError,
 } from "../errors.ts";
-import { isAbortFromSignal } from "../shared/abort.ts";
+import {
+  isAbortFromSignal,
+  ProviderRequestAbortedError,
+} from "../shared/abort.ts";
 import { readBoundedErrorBody } from "../shared/error-body.ts";
 import {
   providerFetchFailure,
@@ -80,6 +98,22 @@ function deadlineElapsed(timeoutMs: number): ProviderUnreachableError {
   return new ProviderUnreachableError(TARGET, "timeout", {
     timeoutMs,
     mode: "buffered",
+  });
+}
+
+/**
+ * The caller's own cancellation, as the one class the shared adapters report it
+ * with, so a shadow caller can tell "the turn was cancelled" from "the backend
+ * failed" by `instanceof` alone. Every path a caller abort can take through
+ * this adapter ends here: before the call starts, while the headers are
+ * pending, after them, and during the body read. The caller's reason is
+ * carried as the cause rather than thrown, because a bare reason is whatever
+ * object the caller passed - an `Error`, a `DOMException`, a string - and a
+ * caller reading a class would otherwise see four shapes for one condition.
+ */
+function callerAborted(reason: unknown, elapsedMs: number): never {
+  throw new ProviderRequestAbortedError(Math.max(0, Math.round(elapsedMs)), {
+    cause: reason,
   });
 }
 
@@ -196,14 +230,26 @@ export function createTypeSafeJevGate(
       request: DecisionRequest,
       signal?: AbortSignal,
     ): Promise<DecisionEvaluation> {
-      const envKey = io.env.get(TYPESAFE_JEV_KEY_ENV_VAR);
-      if (envKey === undefined || envKey.trim() === "") {
+      // Trimmed where it is read, so the check and the header agree on the same
+      // bytes. A resolver or `.env` file that leaves a trailing newline passes
+      // a trimmed check and would otherwise be sent as-is, an invalid header
+      // value the platform rejects as an opaque `TypeError` no classification
+      // can read as a credential problem.
+      const envKey = io.env.get(TYPESAFE_JEV_KEY_ENV_VAR)?.trim();
+      if (envKey === undefined || envKey === "") {
         throw new HostedProviderCredentialMissingError(
           TARGET.slug,
           TYPESAFE_JEV_KEY_ENV_VAR,
         );
       }
-      if (signal?.aborted) throw signal.reason;
+      // Cancelled before the deadline existed, so there is nothing a fired
+      // deadline could be confused with: the elapsed time is zero because this
+      // call did nothing.
+      if (signal?.aborted) callerAborted(signal.reason, 0);
+      // Built before the request is sent, so a question this adapter refuses
+      // costs no call. Its refusal is the typed request error, and it leaves
+      // no deadline behind it because none has started yet.
+      const body = JSON.stringify(jevWireRequest(request, config.model));
       const started = now();
       const deadline = startDeadline(signal, config.timeoutMs);
       try {
@@ -218,24 +264,36 @@ export function createTypeSafeJevGate(
               authorization: `Bearer ${envKey}`,
               "content-type": "application/json",
             },
-            body: JSON.stringify(jevWireRequest(request, config.model)),
+            body,
           })
           .catch((error: unknown) => {
             if (deadline.elapsed()) throw deadlineElapsed(config.timeoutMs);
             return providerFetchFailure(TARGET, error, signal, now, started);
           });
         if (!response.ok) {
-          throw providerResponseError(
-            TARGET,
-            response.status,
-            await readBoundedErrorBody(response),
-          );
+          // The body is read before the status is classified, because a
+          // non-2xx body is as able to stall as a 2xx one and
+          // `readBoundedErrorBody` reports a cut read as truncation rather than
+          // rethrowing the abort. So the deadline and the caller's signal are
+          // checked here, after the read: without that, a 500 whose body
+          // stalled until the deadline fired would classify as an unclassified
+          // status instead of the timeout it was.
+          const errorBody = await readBoundedErrorBody(response);
+          if (deadline.elapsed()) throw deadlineElapsed(config.timeoutMs);
+          if (signal?.aborted) callerAborted(signal.reason, now() - started);
+          throw providerResponseError(TARGET, response.status, errorBody);
         }
         const text = await readBoundedBody(response, JEV_MAX_RESPONSE_BYTES)
           .catch((error: unknown) => {
             if (deadline.elapsed()) throw deadlineElapsed(config.timeoutMs);
             if (error instanceof DecisionGateResponseInvalidError) throw error;
-            if (isAbortFromSignal(error, signal)) throw error;
+            // The caller's abort is reported as the same typed cancellation
+            // whether it lands before the headers, during the body read, or
+            // after them, so a shadow caller's `instanceof` check sees one
+            // class for one cause.
+            if (isAbortFromSignal(error, signal)) {
+              callerAborted(error, now() - started);
+            }
             throw new DecisionGateResponseInvalidError("body read failed");
           });
         const evaluation = readJevEvaluation(
@@ -267,3 +325,7 @@ export {
   type TypeSafeJevGateConfig,
   type TypeSafeJevGateIO,
 } from "./types.ts";
+export {
+  JEV_MAX_MODEL_IDENTIFIER_LENGTH,
+  JEV_MAX_REPORTED_TOKENS,
+} from "./jev-wire.ts";

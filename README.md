@@ -864,21 +864,32 @@ adapter, not a new layer.
 Egress is pinned in code, not configuration. The endpoint is a constant,
 `POST https://api.typesafe.ai/v1/systemone`, and the factory takes no base URL,
 so no table, catalog row or operator key can send a credential or a state packet
-anywhere else. The key is read from `TYPESAFE_API_KEY` through the `Env` port;
-when it is absent the gate fails with a typed error naming the variable and
-sends nothing. Each request carries `redirect: "error"`, so a redirect is
-refused rather than followed.
+anywhere else. The key is read from `TYPESAFE_API_KEY` through the `Env` port
+and trimmed before use, so a stray newline from a resolver or `.env` file cannot
+turn the header into an invalid value the platform rejects opaquely; when it is
+absent or blank the gate fails with a typed error naming the variable and sends
+nothing. Each request carries `redirect: "error"`, so a redirect is refused
+rather than followed.
 
 One deadline, `timeout_ms`, bounds the whole call, not just the wait for
 response headers: this is a shadow call on a small budget, and a backend that
 sends headers and then stalls its body would otherwise park the caller. That
-deadline is joined to the caller's signal, and the join is undone when the call
-settles: a caller signal is one object for a whole turn or session, so a
-listener left behind would accumulate on it once per evaluation and hold each
-settled call's controller alive. A caller abort still settles an in-flight call
-as the caller's cancellation, and the deadline still applies when the caller
-supplies no signal. The response body is read to a 256 KiB cap and refused past
-it, never truncated, because a cut JSON document cannot be parsed.
+holds for a non-2xx body too: the error body is read first and the deadline and
+the caller's signal are checked after it, because the shared error-body reader
+reports a cut read as truncation rather than rethrowing the abort. The deadline
+is joined to the caller's signal, and the join is undone when the call settles:
+a caller signal is one object for a whole turn or session, so a listener left
+behind would accumulate on it once per evaluation and hold each settled call's
+controller alive.
+
+A caller abort settles as the shared `ProviderRequestAbortedError` wherever it
+lands - before the call, while the headers are pending, after them, or during
+the body read - and a deadline that fires settles as the shared
+`ProviderUnreachableError` with reason `timeout`. One cause, one class:
+`ProviderRequestAbortedError` is an `Error` carrying the caller's own reason as
+its cause, not a `DomainError`, and every other failure below is a
+`DomainError`. The response body is read to a 256 KiB cap and refused one byte
+past it, never truncated, because a cut JSON document cannot be parsed.
 
 Request mapping is direct: a `predicate` question becomes a wire `noul`
 question, a `choice` a wire `choice`, a `score` a wire `score`, and the `state`
@@ -891,9 +902,15 @@ no alternative (the answer names one of those keys and reports a probability
 for each, so an empty map leaves nothing to answer), a `score` whose rubric
 names no level (a score is a position through `criteria.length - 1`, so an
 empty rubric leaves no position to report), and a `score` rubric that repeats a
-level. One bad question refuses the whole request. Each message names the
-condition and quotes no caller-supplied text, and a one-alternative `choice` or
-a one-level rubric is valid input that is sent.
+level. A request that asks no question at all is refused the same way: the
+questions map is the whole content of a paid call. One bad question refuses the
+whole request, so nothing is paid for it. Each message names the condition and
+quotes no caller-supplied text, and a one-alternative `choice` or a one-level
+rubric is valid input that is sent.
+
+The questions and answers maps are built from own keys, so a question keyed
+`"__proto__"` - an own property of a `JSON.parse` result - travels as an entry
+rather than replacing the map's prototype and disappearing from the wire body.
 
 Response validation is strict, and every failure is a typed error whose message
 names the condition and carries no part of the body:
@@ -914,29 +931,46 @@ names the condition and carries no part of the body:
   is refused. An absent map stays absent, which is not the same answer as a map
   of zeros.
 
+A refusal names the offending value by position, never by a caller-supplied
+criteria key: `a choice probability at position 0`, not
+`probabilities.<the caller's key>`. A key is arbitrary caller text, and this
+adapter's messages are treated as safe by construction wherever they cross the
+wire.
+
 The wire keys a score answer's per-level `probabilities` by rubric index and
 echoes the same index-to-label mapping in `legend`, and the contract keys
 `score.probabilities` the same way, so that map carries through unchanged
 without a name mapping. An answer that carries none leaves the field absent.
 The score and the reported `confidence` are carried, and `confidence` stays
 observability only, as the contract requires. A score question's rubric levels
-must be distinct: two indices naming the same level would leave a per-level
-probability unable to say which level it belongs to.
+must be distinct: two indices naming the same level would leave a caller that
+maps indices back to labels with a collision, and the adapter does not spend a
+call to find that out.
+
+The response's `model` identifier is carried only when it is at most 256
+characters - the same bound the configuration places on a configured identifier
+- and matches a model name's shape: a letter or digit first, then letters,
+digits and `-`, `_`, `.`, `:`, `/`, `+`. Anything else, including whitespace,
+a control character or markup, leaves the configured identifier in place. The
+identifier reaches an evaluation and, once one is recorded, an event row, so a
+hostile response must not be able to put its own text there.
 
 Usage preserves the backend's reported output tokens even though output is
 billed at $0.00, and computes `costUsd` from input tokens at $0.042 per
-million. An absent or negative reported count reads as zero rather than failing
-the evaluation, and a response that names no model leaves the configured
-identifier in place.
+million. A reported count must be a non-negative safe integer within
+`JEV_MAX_REPORTED_TOKENS` (the schema's `INT UNSIGNED` ceiling); an absent,
+fractional, negative, unrepresentable or over-ceiling count reads as zero rather
+than failing the evaluation or reaching `costUsd` as a figure no arithmetic on
+it can be trusted for. A response that names no usable model leaves the
+configured identifier in place.
 
 Failures are classified as the model adapters classify them: authentication,
-rate limited, redirected, unreachable (this call's deadline included), an
-unclassified non-2xx reported by status with its body withheld, and the shape
-failure only this backend produces. A request the adapter will not send - an
-empty choice criteria map, an empty score rubric, a score rubric repeating a
-level - fails before the request exists, as its own typed request error, with a
-message that names the condition and quotes no caller-supplied text. All of these are `DomainError`s, so a shadow caller can
-record a class and continue instead of relaying a foreign message.
+rate limited, redirected, unreachable (this call's deadline included), and an
+unclassified non-2xx reported by its status code and the size of the body it
+read. Alongside those are the shape failure only this backend produces and the
+request the adapter refuses to send. All of these are `DomainError`s, so a
+shadow caller can record a class and continue instead of relaying a foreign
+message; a caller's own cancellation is the exception above.
 
 Nothing constructs a gate yet. The `[decisions]` table stays configuration
 only, no engine hook calls a gate, and no `decision_evaluated` event is written;
@@ -4353,3 +4387,11 @@ Document revisions only. Code and behavior changes are tracked in
   an agent tool) and the Rust REPL `/workers [<label>]` view for inspecting
   dispatched child workers and resolving their parked approvals inline via
   `approvals/pending` and `approvals/answer`.
+- 2026-12-05 - Correct the decision-gate section: a caller abort settles as the
+  shared `ProviderRequestAbortedError` on every path and a fired deadline as
+  `ProviderUnreachableError`, so the "all failures are `DomainError`s" claim is
+  narrowed to what it holds for; the non-2xx body read is bounded by the same
+  deadline; and the state packet's bound is the caller's, not the adapter's.
+  Document the response-identifier shape and length bound, the reported
+  token-count range, the trimmed credential, and the request conditions the
+  adapter refuses before a body exists.

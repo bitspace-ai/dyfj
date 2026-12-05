@@ -34,6 +34,8 @@ import {
   DecisionGateRequestInvalidError,
   DecisionGateResponseInvalidError,
   JEV_ENDPOINT,
+  JEV_MAX_MODEL_IDENTIFIER_LENGTH,
+  JEV_MAX_REPORTED_TOKENS,
   JEV_MAX_RESPONSE_BYTES,
   JEV_REQUEST_INVALID,
   JEV_RESPONSE_INVALID,
@@ -168,6 +170,18 @@ function expectPinnedRequest(recorded: RecordedRequest): void {
 function isInvalidResponse(error: unknown): boolean {
   return error instanceof DomainError &&
     error.message.startsWith(JEV_RESPONSE_INVALID);
+}
+
+/** The canary body padded to an exact byte length, as a single JSON document. */
+function canaryPaddedTo(bytes: number): string {
+  const head = JSON.stringify({
+    ...JSON.parse(CANARY_BODY) as Record<string, unknown>,
+    pad: "",
+  });
+  return JSON.stringify({
+    ...JSON.parse(CANARY_BODY) as Record<string, unknown>,
+    pad: "x".repeat(bytes - Buffer.byteLength(head)),
+  });
 }
 
 /**
@@ -344,6 +358,84 @@ describe("TypeSafe Jev gate: response mapping", () => {
     assert.equal(evaluation.model, "jev-1.14.0");
   });
 
+  it("keeps a model identifier that is a plausible model name", async () => {
+    for (
+      const model of [
+        "jev-1.14.0",
+        "meta-llama/Llama-3.1-8B",
+        "system-one:v2",
+        "vendor_model+int8",
+      ]
+    ) {
+      const { gate } = singleAnswer(
+        JSON.stringify({
+          model,
+          answers: { q: { type: "noul", noul: 0.2 } },
+          usage: { input_tokens: 10, output_tokens: 0 },
+        }),
+      );
+      const evaluation = await gate.evaluate(
+        singleQuestion({ type: "predicate", instructions: "Is it urgent?" }),
+      );
+      assert.equal(evaluation.model, model);
+    }
+  });
+
+  it("falls back to the configured model when the response names an unusable one", async () => {
+    // The identifier reaches an evaluation and, once one is recorded, an event
+    // row. Anything a model name cannot be falls back to the caller's own
+    // configured identifier rather than travelling.
+    for (
+      const model of [
+        "",
+        "   ",
+        "jev 1.14.0",
+        "jev-1.14.0\u0007",
+        "jev\n-1.14.0",
+        "<script>alert(1)</script>",
+        "\u001b[31mjev\u001b[0m",
+        "x".repeat(JEV_MAX_MODEL_IDENTIFIER_LENGTH + 1),
+      ]
+    ) {
+      const { gate } = singleAnswer(
+        JSON.stringify({
+          model,
+          answers: { q: { type: "noul", noul: 0.2 } },
+          usage: { input_tokens: 10, output_tokens: 0 },
+        }),
+      );
+      const evaluation = await gate.evaluate(
+        singleQuestion({ type: "predicate", instructions: "Is it urgent?" }),
+      );
+      assert.equal(
+        evaluation.model,
+        "jev-latest",
+        `model ${JSON.stringify(model.slice(0, 20))} must fall back`,
+      );
+    }
+  });
+
+  it("accepts a model identifier exactly at the length bound, and not one char past", async () => {
+    const atBound = "j".repeat(JEV_MAX_MODEL_IDENTIFIER_LENGTH);
+    const pastBound = "j".repeat(JEV_MAX_MODEL_IDENTIFIER_LENGTH + 1);
+    for (const [model, expected] of [
+      [atBound, atBound],
+      [pastBound, "jev-latest"],
+    ] as const) {
+      const { gate } = singleAnswer(
+        JSON.stringify({
+          model,
+          answers: { q: { type: "noul", noul: 0.2 } },
+          usage: { input_tokens: 10, output_tokens: 0 },
+        }),
+      );
+      const evaluation = await gate.evaluate(
+        singleQuestion({ type: "predicate", instructions: "Is it urgent?" }),
+      );
+      assert.equal(evaluation.model, expected);
+    }
+  });
+
   it("falls back to the configured model when the response names none", async () => {
     const { gate } = singleAnswer(
       JSON.stringify({
@@ -366,6 +458,43 @@ describe("TypeSafe Jev gate: response mapping", () => {
       Math.abs(evaluation.usage.costUsd - 0.0105) < 1e-12,
       `costUsd ${evaluation.usage.costUsd} != 0.0105`,
     );
+  });
+
+  it("reads an unusable reported token count as zero rather than carrying it", async () => {
+    // A count the store cannot hold, or one that is not a count at all, is
+    // defaulted rather than fed into `costUsd` and a spend row. The ceiling is
+    // the schema's `INT UNSIGNED`, and anything past it - or fractional, or
+    // negative, or not finite - reads as absent, which this adapter already
+    // does for a missing count.
+    const cases: readonly [unknown, unknown, number, number][] = [
+      [1e300, 1e300, 0, 0],
+      [Number.MAX_SAFE_INTEGER, 0, 0, 0],
+      [JEV_MAX_REPORTED_TOKENS + 1, 0, 0, 0],
+      [1.5, 2.5, 0, 0],
+      [-1, -1, 0, 0],
+      ["10", null, 0, 0],
+      [JEV_MAX_REPORTED_TOKENS, 0, JEV_MAX_REPORTED_TOKENS, 0],
+      [397, 66, 397, 66],
+    ];
+    for (const [input, output, inputTokens, outputTokens] of cases) {
+      const { gate } = singleAnswer(
+        JSON.stringify({
+          answers: { q: { type: "noul", noul: 0.2 } },
+          usage: { input_tokens: input, output_tokens: output },
+        }),
+      );
+      const evaluation = await gate.evaluate(
+        singleQuestion({ type: "predicate", instructions: "Is it urgent?" }),
+      );
+      assert.equal(evaluation.usage.inputTokens, inputTokens);
+      assert.equal(evaluation.usage.outputTokens, outputTokens);
+      assert.equal(
+        evaluation.usage.costUsd,
+        (inputTokens / 1_000_000) * 0.042,
+        `cost for input ${String(input)} must stay finite and in range`,
+      );
+      assert.ok(Number.isFinite(evaluation.usage.costUsd));
+    }
   });
 
   it("treats absent output tokens as zero and reports elapsed time", async () => {
@@ -414,6 +543,22 @@ describe("TypeSafe Jev gate: credential", () => {
 // --- rejections -------------------------------------------------------------
 
 describe("TypeSafe Jev gate: rejections", () => {
+  it("sends the trimmed key, so a stray newline cannot become an invalid header", async () => {
+    // A resolver or `.env` file that leaves a trailing newline passes a trimmed
+    // check; sending the untrimmed value would produce `Bearer key\n`, which
+    // the platform rejects as an opaque `TypeError` no classification can read
+    // as a credential problem.
+    const { gate, transport } = gateOver([{ respond: { body: OK_BODY } }], {
+      env: { TYPESAFE_API_KEY: "  ts-test-key\n" },
+    });
+    await gate.evaluate(request);
+    assert.equal(
+      transport.requests[0]!.headers["authorization"],
+      "Bearer ts-test-key",
+    );
+    transport.assertDone();
+  });
+
   it("classifies a refused credential as a provider authentication failure", async () => {
     const { gate } = gateOver([{ respond: { status: 401, body: "denied" } }]);
     await assert.rejects(
@@ -528,6 +673,33 @@ describe("TypeSafe Jev gate: rejections", () => {
     await assert.rejects(
       () => gate.evaluate(singleQuestion(question)),
       isInvalidResponse,
+    );
+  });
+
+  it("refuses a bad choice probability without quoting the caller's criteria key", async () => {
+    // A criteria key is caller-supplied text, and a DomainError's message is
+    // treated as safe by construction wherever it crosses the wire. The refusal
+    // names the position, not the key.
+    const key = "acct-4421-jane@corp";
+    const { gate } = singleAnswer(
+      singleAnswerBody({
+        type: "choice",
+        choice: key,
+        probabilities: { [key]: 1.4, technical: 0.1 },
+      }, { input_tokens: 10, output_tokens: 0 }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "choice",
+        instructions: "Which team?",
+        criteria: { [key]: "money", technical: "defects" },
+      })),
+      (error: unknown) => {
+        assert.ok(error instanceof DecisionGateResponseInvalidError);
+        assert.ok(!error.message.includes(key));
+        assert.match(error.message, /a choice probability at position 0/);
+        return true;
+      },
     );
   });
 
@@ -667,16 +839,16 @@ describe("TypeSafe Jev gate: rejections", () => {
     );
   });
 
-  it("rejects a response body past the 256 KiB bound", async () => {
-    // An otherwise-valid canary response padded past the cap. The body would
-    // parse and validate if it were read, so the only thing that can refuse it
-    // is the cap: remove the bound and this call succeeds, which is what makes
-    // this a regression test for the bound rather than for JSON parsing.
-    const padded = JSON.stringify({
-      ...JSON.parse(CANARY_BODY) as Record<string, unknown>,
-      pad: "x".repeat(JEV_MAX_RESPONSE_BYTES),
-    });
-    const { gate, transport } = gateOver([{ respond: { body: padded } }]);
+  it("rejects a response body one byte past the 256 KiB bound", async () => {
+    // An otherwise-valid canary response padded to exactly one byte over the
+    // cap. The body parses and validates if it is read, so the cap is the only
+    // thing that can refuse it: remove the bound and this call succeeds, which
+    // is what makes it a regression test for the bound rather than for JSON
+    // parsing. One byte past, not far past, so a check that tolerated a slack
+    // of a few KB would fail here.
+    const body = canaryPaddedTo(JEV_MAX_RESPONSE_BYTES + 1);
+    assert.equal(Buffer.byteLength(body), JEV_MAX_RESPONSE_BYTES + 1);
+    const { gate, transport } = gateOver([{ respond: { body } }]);
     await assert.rejects(
       () => gate.evaluate(request),
       (error: unknown) => {
@@ -697,19 +869,11 @@ describe("TypeSafe Jev gate: rejections", () => {
     transport.assertDone();
   });
 
-  it("accepts a response body just inside the bound", async () => {
-    // The sibling of the test above: the same padded shape, one byte under the
-    // cap, is read and evaluated. Together they pin the boundary rather than
-    // "large bodies fail".
-    const head = JSON.stringify({
-      ...JSON.parse(CANARY_BODY) as Record<string, unknown>,
-      pad: "",
-    });
-    const padLength = JEV_MAX_RESPONSE_BYTES - Buffer.byteLength(head);
-    const body = JSON.stringify({
-      ...JSON.parse(CANARY_BODY) as Record<string, unknown>,
-      pad: "x".repeat(padLength),
-    });
+  it("accepts a response body exactly at the bound", async () => {
+    // The sibling of the test above: the same padded shape, exactly at the
+    // cap, is read and evaluated. Together they pin the boundary at one byte,
+    // rather than "large bodies fail".
+    const body = canaryPaddedTo(JEV_MAX_RESPONSE_BYTES);
     assert.equal(Buffer.byteLength(body), JEV_MAX_RESPONSE_BYTES);
     const { gate } = gateOver([{ respond: { body } }]);
     const evaluation = await gate.evaluate(request);
@@ -781,24 +945,93 @@ describe("TypeSafe Jev gate: rejections", () => {
   it("refuses an empty rubric or criteria map on a mixed request, before sending", async () => {
     // The refusal happens while the body is built, so one bad question
     // refuses the whole request - the well-formed questions beside it are not
-    // sent on their own.
+    // sent on their own. Both bad shapes are covered, because a regression
+    // that let either one through would pay for the call.
+    for (const bad of [
+      {
+        type: "score",
+        instructions: "How frustrated is the customer?",
+        criteria: [],
+      },
+      {
+        type: "choice",
+        instructions: "Which team owns this?",
+        criteria: {},
+      },
+    ] satisfies readonly DecisionQuestion[]) {
+      const { gate, transport } = gateOver([{ respond: { body: OK_BODY } }]);
+      await assert.rejects(
+        () => gate.evaluate({
+          hookPoint: "pre_turn",
+          state: SYNTHETIC_STATE,
+          questions: { is_urgent: QUESTIONS.is_urgent!, bad },
+        }),
+        (error: unknown) => error instanceof DecisionGateRequestInvalidError,
+      );
+      assert.equal(
+        transport.requests.length,
+        0,
+        `an empty ${bad.type} rubric must refuse the whole request`,
+      );
+    }
+  });
+
+  it("refuses a request that asks no questions, before sending", async () => {
+    // A paid call that asks nothing buys nothing: the questions map is the
+    // content of the request, and an empty one is the caller's mistake.
     const { gate, transport } = gateOver([{ respond: { body: OK_BODY } }]);
     await assert.rejects(
       () => gate.evaluate({
         hookPoint: "pre_turn",
         state: SYNTHETIC_STATE,
-        questions: {
-          is_urgent: QUESTIONS.is_urgent!,
-          frustration: {
-            type: "score",
-            instructions: "How frustrated is the customer?",
-            criteria: [],
-          },
-        },
+        questions: {},
       }),
-      (error: unknown) => error instanceof DecisionGateRequestInvalidError,
+      (error: unknown) => {
+        assert.ok(error instanceof DecisionGateRequestInvalidError);
+        assert.ok(!(error instanceof DecisionGateResponseInvalidError));
+        assert.equal(
+          error.message,
+          `${JEV_REQUEST_INVALID}: a request must ask at least one question`,
+        );
+        return true;
+      },
     );
     assert.equal(transport.requests.length, 0);
+  });
+
+  it("carries a question keyed __proto__ as an own key, and reads its answer back", async () => {
+    // `"__proto__"` is an own key of a `JSON.parse` result, and bracket
+    // assignment into `{}` would set the prototype instead of adding an entry -
+    // the key would vanish from the wire body and the answer for it would then
+    // be reported missing as though the backend were at fault.
+    const { gate, transport } = gateOver([{
+      respond: {
+        body: JSON.stringify({
+          answers: JSON.parse('{"__proto__":{"type":"noul","noul":0.7}}'),
+          usage: { input_tokens: 10, output_tokens: 0 },
+        }),
+      },
+    }]);
+    const questions = JSON.parse(
+      '{"__proto__":{"type":"predicate","instructions":"Is it urgent?"}}',
+    ) as Record<string, DecisionQuestion>;
+    const evaluation = await gate.evaluate({
+      hookPoint: "pre_turn",
+      state: SYNTHETIC_STATE,
+      questions,
+    });
+    const sent = JSON.parse(transport.requests[0]!.body);
+    assert.deepEqual(Object.keys(sent.questions), ["__proto__"]);
+    assert.deepEqual(
+      Object.getOwnPropertyDescriptor(evaluation.answers, "__proto__")?.value,
+      { type: "predicate", probability: 0.7 },
+    );
+    assert.equal(
+      Object.getPrototypeOf(evaluation.answers),
+      Object.prototype,
+      "an answer map must not have had its prototype replaced",
+    );
+    transport.assertDone();
   });
 
   it("still accepts a one-level rubric and a one-alternative choice", async () => {
@@ -863,27 +1096,140 @@ describe("TypeSafe Jev gate: timeout and cancellation", () => {
     );
   });
 
-  it("rejects an already-aborted call without sending a request", async () => {
+  it("rejects an already-aborted call as the typed cancellation, sending nothing", async () => {
     const { gate, transport } = gateOver([{ respond: { body: OK_BODY } }]);
     const controller = new AbortController();
-    controller.abort(new Error("caller cancelled"));
+    const reason = new Error("caller cancelled");
+    controller.abort(reason);
     await assert.rejects(
       () => gate.evaluate(request, controller.signal),
-      (error: unknown) => error instanceof Error,
+      (error: unknown) => {
+        // The same class every other adapter reports cancellation with, not the
+        // caller's raw reason: the raw reason is an arbitrary object, and a
+        // caller reading a class would otherwise see two shapes for one cause.
+        assert.ok(error instanceof ProviderRequestAbortedError);
+        assert.equal(error.cause, reason);
+        assert.equal(error.elapsedMs, 0);
+        return true;
+      },
     );
     assert.equal(transport.requests.length, 0);
   });
 
-  it("rejects when the caller aborts mid-flight", async () => {
+  it("rejects when the caller aborts mid-flight, as the typed cancellation", async () => {
     const { gate } = gateOver([{ respond: { withholdHeaders: true } }], {
       timeoutMs: 5_000,
     });
     const controller = new AbortController();
+    const reason = new Error("caller cancelled");
     const pending = gate.evaluate(request, controller.signal);
-    const rejection = assert.rejects(pending);
+    const rejection = assert.rejects(pending, (error: unknown) => {
+      assert.ok(error instanceof ProviderRequestAbortedError);
+      assert.equal(error.cause, reason);
+      return true;
+    });
     await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort(reason);
+    await rejection;
+  });
+
+  it("rejects a caller abort during the body read as the typed cancellation", async () => {
+    // Headers arrive, then the body stalls: the abort lands inside the success
+    // path's read, not on the wait for headers, and must still be the same
+    // class.
+    const { gate } = gateOver([{
+      respond: { body: "{\"answers\":", holdOpen: true },
+    }], { timeoutMs: 5_000 });
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled");
+    const rejection = assert.rejects(
+      gate.evaluate(request, controller.signal),
+      (error: unknown) => {
+        assert.ok(error instanceof ProviderRequestAbortedError);
+        assert.equal(error.cause, reason);
+        return true;
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort(reason);
+    await rejection;
+  });
+
+  it("keeps the deadline ahead of a caller abort that arrives after it", async () => {
+    // The deadline fired first, so the failure is the timeout, not the
+    // cancellation: `elapsed` is what decides, and the caller's abort is only
+    // ever reported when it got there first.
+    const { gate } = gateOver([{ respond: { withholdHeaders: true } }], {
+      timeoutMs: 10,
+    });
+    const controller = new AbortController();
+    const rejection = assert.rejects(
+      gate.evaluate(request, controller.signal),
+      (error: unknown) => {
+        assert.ok(error instanceof ProviderUnreachableError);
+        assert.equal(error.reason, "timeout");
+        return true;
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
     controller.abort(new Error("caller cancelled"));
     await rejection;
+  });
+
+  it("fails as an unreachable timeout when the body stalls after headers on a 2xx", async () => {
+    // The case the whole-call deadline exists for. Every other deadline test
+    // withholds the headers; if the body read stopped being bound to the
+    // deadline, only this one would fail.
+    const { gate } = gateOver([{
+      respond: { body: "{\"answers\":", holdOpen: true },
+    }], { timeoutMs: 20 });
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => {
+        assert.ok(error instanceof ProviderUnreachableError);
+        assert.equal(error.reason, "timeout");
+        return true;
+      },
+    );
+  });
+
+  it("rejects a caller abort during a non-2xx body read as the typed cancellation", async () => {
+    // The same check as the timeout above, for the caller's side: the error-body
+    // reader swallows the abort, so the signal is consulted after the read and
+    // the cancellation is not reported as an unclassified 500.
+    const { gate } = gateOver([{
+      respond: { status: 500, body: "partial", holdOpen: true },
+    }], { timeoutMs: 5_000 });
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled");
+    const rejection = assert.rejects(
+      gate.evaluate(request, controller.signal),
+      (error: unknown) => {
+        assert.ok(error instanceof ProviderRequestAbortedError);
+        assert.equal(error.cause, reason);
+        return true;
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort(reason);
+    await rejection;
+  });
+
+  it("fails as an unreachable timeout when a non-2xx body stalls after headers", async () => {
+    // `readBoundedErrorBody` reports a cut read as truncation rather than
+    // rethrowing the abort, so without a check after the read this would
+    // classify as an unclassified 500 instead of the timeout it was.
+    const { gate } = gateOver([{
+      respond: { status: 500, body: "partial", holdOpen: true },
+    }], { timeoutMs: 20 });
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => {
+        assert.ok(error instanceof ProviderUnreachableError);
+        assert.equal(error.reason, "timeout");
+        return true;
+      },
+    );
   });
 
   it("removes the listener it put on the caller's signal after a success", async () => {
