@@ -1,6 +1,8 @@
 // Tests for the deterministic mappings onto the decision contract
 // (`contract/policy-decision.ts`). One test per row of each mapping table the
-// contract states, plus the ordering, digest and scoping rules.
+// contract states, plus the ordering, digest and scoping rules. Every assertion
+// here is a run-time check of what a function returns; what the contract's types
+// require is pinned by the typecheck in `contract/policy-decision.test.ts`.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

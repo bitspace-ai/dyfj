@@ -5,6 +5,11 @@
  * data and constants only: no I/O, no `node:` imports, no functions beyond the
  * declared pattern.
  *
+ * These are shapes, not checks. The union on `outcome` below holds which fields
+ * may appear on which outcome and which are required; everything else a comment
+ * here calls required, ordered or fixed text is an obligation on whatever builds
+ * the value, and no part of this file verifies one.
+ *
  * This file is policy, and stays separate from `contract/decision.ts`, which
  * describes the model-judgment seam. Neither re-exports the other. The
  * deterministic mappings onto these types live in `tools/policy-decision.ts`
@@ -18,8 +23,10 @@ export const POLICY_DECISION_VERSION = 1 as const;
 export type DecisionPoint = "tool_call" | "agent_permission";
 
 /**
- * The normalized effect classes rules and classifiers reason about. Ordered
- * here from least to most risky; that order is documentation, not logic.
+ * The normalized effect classes rules and classifiers reason about. Listed
+ * least risky to most; that order is the sort order the record's effect list
+ * uses (`operationEffects` in `tools/policy-decision.ts`), not a risk ranking
+ * any decision reads.
  */
 export type OperationEffect =
   | "read.local"
@@ -61,8 +68,9 @@ export interface OperationActor {
 
 export interface OperationTarget {
   /**
-   * Exactly the string the event's `resource` column gets:
-   * "command:<commandId>" for a tool call, "acp:<kind>" for an ACP permission.
+   * The string the event's `resource` column gets, and the builder is what keeps
+   * it equal: "command:<commandId>" for a tool call, "acp:<kind>" for an ACP
+   * permission.
    */
   readonly resource: string;
   /** Tool calls only. */
@@ -70,13 +78,16 @@ export interface OperationTarget {
   /** `mcp.<server>.<tool>` commands only. */
   readonly server?: string;
   readonly tool?: string;
-  /** ACP permission requests only: the `terminalAcpToolKind` value. */
+  /** ACP permission requests only: the `terminalAcpToolKind` value, or its `"(not supplied)"` label. */
   readonly acpKind?: string;
 }
 
 /** Identifier-shaped values only. A scoping value that does not match makes the call not grantable. */
 export const SCOPE_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,127}$/;
-/** Most scoping arguments one command may declare. */
+/**
+ * Most scoping arguments one command may declare. A requirement on a command's
+ * declaration, enforced where a declaration is validated; nothing here reads it.
+ */
 export const MAX_SCOPE_ARGUMENTS = 4;
 
 export interface OperationRequest {
@@ -87,13 +98,30 @@ export interface OperationRequest {
   /** The tool call id, or the ACP permission ref ("acp-permission-3"). */
   readonly callId: string;
   readonly actor: OperationActor;
-  /** Sorted by OPERATION_EFFECTS order, no duplicates, never empty ("unknown" when nothing is known). */
+  /**
+   * What the operation may reach, normalized. The builder must supply it sorted
+   * by `OPERATION_EFFECTS` order with duplicates removed and never empty
+   * (`["unknown"]` when nothing is known); `operationEffects` is the function
+   * that does this for a command's declared envelope, and nothing in this file
+   * checks the result.
+   */
   readonly effects: readonly OperationEffect[];
   readonly effectsSource: EffectsSource;
   readonly target: OperationTarget;
-  /** sha256 hex of canonicalJson(arguments); for ACP, of canonicalJson(rawInput). "" when canonicalJson returns undefined. */
+  /**
+   * sha256 hex of `canonicalJson` of the arguments (for an ACP request, of its
+   * `rawInput`); `""` when `canonicalJson` refuses the value. `argumentsDigest`
+   * produces it; the value is an obligation on the builder.
+   */
   readonly argsDigest: string;
-  /** Values of the declared scoping arguments that are present and match SCOPE_VALUE_PATTERN. {} otherwise. */
+  /**
+   * The declared scoping arguments that are present and match
+   * `SCOPE_VALUE_PATTERN`, `{}` otherwise. `scopeValues` produces it.
+   *
+   * Partial audit evidence, not the arguments: only the names the command
+   * declared appear, and a declared value that failed the pattern or was
+   * inherited rather than supplied looks the same as one that was absent.
+   */
   readonly scope: Readonly<Record<string, string>>;
 }
 
@@ -107,15 +135,24 @@ export interface GrantScope {
    * exact_call: every argument (sessionGrantKey with no grantArguments).
    * arguments:  only the named arguments (grantArguments), values in `values`.
    * mode:       the operator opt-in for a gate mode ([approvals] session_grantable).
+   *
+   * Which fields a kind requires beyond `commandId`, `values` and `expires` is
+   * not expressed by this type: an `exact_call` grant is expected to carry the
+   * `argsDigest` it was made over, and that expectation is the producer's to
+   * keep. Grant completeness is settled where grants are consumed, not here.
    */
   readonly kind: "exact_call" | "arguments" | "mode";
   readonly commandId: string;
+  /**
+   * The values a grant covers, in the same shape as `OperationRequest.scope`
+   * (the producer builds it that way; the type only says it is string-valued).
+   */
   readonly values: Readonly<Record<string, string>>;
-  /** exact_call only. */
+  /** `exact_call` only, by the producer's obligation. */
   readonly argsDigest?: string;
   /** The existing grantScope() value: "contained:<digest>", "sandboxed:<backend>" or "operator-opt-in". */
   readonly containment?: string;
-  /** v1 has one expiry. */
+  /** v1 has one expiry, and this type allows no other value. */
   readonly expires: "session_end";
 }
 
@@ -127,9 +164,19 @@ export interface GrantScope {
  * - `allow` carries no `grantOffer`: nobody is asked, so nothing is offered.
  * - `ask` is the only outcome that may carry `grantOffer`.
  * - `deny` always carries `reason`.
+ *
+ * The union is what holds those three: `reason` is a required `string` on
+ * `deny`, and `grantOffer` is typed `never` on the other two, so the exclusion
+ * holds for a value that reaches the type through a variable as well as for a
+ * literal. What the union cannot hold is the content: "fixed text, never an
+ * argument value" is a requirement on whatever builds the value.
  */
 export type DecisionResult =
-  | (DecisionResultCommon & { readonly outcome: "allow" })
+  | (DecisionResultCommon & {
+    readonly outcome: "allow";
+    /** Never on `allow`: nobody is asked, so nothing is offered. */
+    readonly grantOffer?: never;
+  })
   | (DecisionResultCommon & {
     readonly outcome: "ask";
     /** Present when the prompt may offer a session grant. */
@@ -139,6 +186,8 @@ export type DecisionResult =
     readonly outcome: "deny";
     /** Required on deny: fixed text, never an argument value. */
     readonly reason: string;
+    /** Never on `deny`: a denial offers nothing. */
+    readonly grantOffer?: never;
   });
 
 /** The fields every outcome carries. */
@@ -148,8 +197,10 @@ interface DecisionResultCommon {
   /** The authz_basis string, unchanged from today's values. */
   readonly basis: string;
   /**
-   * Fixed text; never an argument value. Required on `deny`, where it is the
-   * only thing a record says about why the call did not run.
+   * A fixed string; never an argument value. Required on `deny`, where it is
+   * the only thing a record says about why the call did not run. That the text
+   * is fixed is the producer's obligation: the type checks only that a `deny`
+   * carries a string.
    */
   readonly reason?: string;
 }
@@ -180,10 +231,11 @@ export interface DecisionRecord {
   /**
    * The basis this decision ended on. For a tool call (`point: "tool_call"`) it
    * equals that call's `tool_call.authz_basis`, so the recorded event history
-   * and the receipt key on the same string. An ACP permission request has no
-   * `tool_call` event to equal: its basis is the agent-permission value this
-   * record carries, and how it is constructed is settled where that path is
-   * recorded.
+   * and the receipt key on the same string; keeping that equality is the
+   * builder's obligation, and nothing here checks it. An ACP permission request
+   * has no `tool_call` event to equal: its basis is the agent-permission value
+   * this record carries, and how it is constructed is settled where that path
+   * is recorded.
    */
   readonly finalBasis: string;
   readonly durationMs: number;

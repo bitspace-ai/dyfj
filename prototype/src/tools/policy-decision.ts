@@ -6,8 +6,16 @@
  *
  * Pure functions over their arguments. They record nothing, decide nothing and
  * read no configuration; the code that builds a request and a result from them
- * comes later. Arguments are never read here except for the declared scoping
- * values, whose pattern is checked before they leave this module.
+ * comes later.
+ *
+ * Two of them take a call's arguments, with different reach.
+ * `argumentsDigest` reads the whole argument value, to hash it: nothing is
+ * copied out, and a value `canonicalJson` refuses yields `""` rather than a
+ * digest of something else. `scopeValues` reads only the names it is given, and
+ * keeps only the values that match `SCOPE_VALUE_PATTERN`. Neither decides
+ * anything: an effect list, a basis string and a set of scoping values say what
+ * a call would be decided on, and the caller that builds an `OperationRequest`
+ * is what turns them into a record.
  */
 
 import { createHash } from "node:crypto";
@@ -153,6 +161,13 @@ export function argumentsDigest(value: unknown): string {
  * Each kept value becomes an own data property of the returned record, even
  * when the declared name is `__proto__`: assigning that name would set the
  * record's prototype and drop the value instead of adding an entry.
+ *
+ * What comes back is partial audit evidence, not a picture of the call: the
+ * names the command declared and nothing else, so a call carrying other
+ * arguments projects the same record as one carrying none, and a declared value
+ * that failed the pattern is indistinguishable from one that was absent. Read a
+ * record's `scope` as "these declared values were supplied", never as "these
+ * were the arguments".
  */
 export function scopeValues(
   arguments_: Record<string, unknown>,
@@ -188,6 +203,12 @@ export const ACP_TOOL_KINDS: ReadonlySet<string> = new Set([
  * The declared ACP tool kind, or `"(not supplied)"` for an absent, empty or
  * unrecognised one. A kind outside the protocol's vocabulary is treated as no
  * label at all rather than passed through.
+ *
+ * Moved here from `server/rpc/approval.ts`, which still imports and re-exports
+ * it, so its one caller is unchanged: that module's `approverOver`, which
+ * passes `prompt.toolCall.kind` through it to label the "ACP kind" line of an
+ * external-agent permission prompt. The contract's own use, as the source of
+ * `OperationTarget.acpKind`, is the caller still to come.
  */
 export function terminalAcpToolKind(value: string | undefined): string {
   return value !== undefined && ACP_TOOL_KINDS.has(value)

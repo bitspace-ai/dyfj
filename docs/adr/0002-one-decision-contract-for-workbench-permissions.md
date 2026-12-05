@@ -3,9 +3,12 @@
 - Status: accepted (2026-11-29)
 - Implementation: partial. This record fixes the contract and its record
   shape. `prototype/src/contract/policy-decision.ts` now declares the types and
-  `prototype/src/tools/policy-decision.ts` the deterministic mappings onto them;
-  nothing calls either yet, so no decision is recorded and no runtime behavior
-  described here has landed. The rest lands in later changes.
+  `prototype/src/tools/policy-decision.ts` the deterministic mappings onto them.
+  Nothing builds a request, a result or a record from either yet, so no decision
+  is recorded and no runtime behavior described here has landed; the one
+  exception is `terminalAcpToolKind`, which moved into the mappings module and
+  keeps the caller it already had in `server/rpc/approval.ts`, for that module's
+  own prompt text rather than for a record. The rest lands in later changes.
 - Tracker: BIT-1001
 
 ## Context
