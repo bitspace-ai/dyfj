@@ -11,6 +11,27 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **The permission decision contract's types and deterministic mappings.** The
+  contract every permission decision is meant to follow now exists as code, in
+  two pieces, and nothing calls them yet.
+  `prototype/src/contract/policy-decision.ts` declares the JSON-serializable
+  shapes: `OperationRequest` (what was asked — the actor and its route,
+  normalized `OperationEffect`s, the target resource, an argument digest and
+  the declared scoping values), `DecisionResult` (what decided it — the
+  outcome, whether a rule, a session grant or the fall-through default decided,
+  the basis string and any grant on offer), `DecisionResolution` (whether
+  anyone was asked and what they answered) and the `DecisionRecord` that
+  carries all three plus the final outcome and basis.
+  `prototype/src/tools/policy-decision.ts` holds the pure functions that map
+  today's values onto it: a command's declared effects, an external agent's ACP
+  tool kind, and an existing `authz_basis` string; plus the sha256 digest of a
+  canonical-JSON argument object and the identifier-checked scoping values (an
+  absent, non-string or non-identifier-shaped value is left out, so the call is
+  simply not covered by a grant). `terminalAcpToolKind` and the ACP tool-kind
+  set moved there from `server/rpc/approval.ts` and are still re-exported from
+  it, so no caller changes. No policy decision is made or recorded by this
+  change.
+
 - Add an optional local Rex MCP connector for scoped session inspection and
   bounded pane capture through Workbench at the loopback `/mcp` endpoint.
   The connector accepts Rex's full UUID identifiers and reports common
