@@ -138,6 +138,7 @@ import {
   type SessionEventHub,
 } from "./rpc/turn.ts";
 import { buildApprovalsHandlers } from "./rpc/approvals.ts";
+import { buildWorkersHandlers } from "./rpc/workers.ts";
 import { UDS_LOOPBACK_AUTH } from "./rpc/turn-core.ts";
 import {
   buildHeadlessTurns,
@@ -358,6 +359,7 @@ function buildHandlers(
   acpSessions: AcpSessionHandleMap,
   parkedApprovals: ParkedApprovals,
   sessionEvents: SessionEventHub,
+  dispatchService?: DispatchService,
 ): { handlers: RpcHandlers; headlessTurns: HeadlessTurns } {
   const store = () => requireStore(options);
   const loadCatalog = options.loadModels === undefined
@@ -455,6 +457,10 @@ function buildHandlers(
     }),
     ...buildTurnHandlers({ ...turnDeps, sessionEvents }),
     ...buildApprovalsHandlers({ parked: parkedApprovals }),
+    ...buildWorkersHandlers({
+      listChildren: (sessionId) => dispatchService?.listChildren(sessionId) ?? [],
+      fetchSessionEvents,
+    }),
   };
   return { handlers, headlessTurns: buildHeadlessTurns(turnDeps) };
 }
@@ -698,6 +704,7 @@ export async function serveWorkbenchUnix(
     acpSessions,
     parkedApprovals,
     sessionEvents,
+    dispatchService,
   );
   headlessTurnsRef = headlessTurns;
   const transport = await serveUnixJsonRpc(socketPath, {

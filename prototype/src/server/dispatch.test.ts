@@ -1833,4 +1833,199 @@ describe("server dispatch end-to-end (BIT-907)", () => {
       await harness.close();
     }
   });
+
+  it("workers/list distinguishes a parked native worker from a running sibling and answering resumes only the selected worker (BIT-1042)", async () => {
+    const coordWs = makeDir(ROOT, "coord-workers-view");
+    const alphaWs = makeDir(ALLOWED_ROOT, "alpha-ws");
+    const betaWs = makeDir(ALLOWED_ROOT, "beta-ws");
+    const betaGate = Promise.withResolvers<void>();
+
+    const provider = createRoutedProvider({
+      coordinator: [
+        {
+          toolCalls: [
+            {
+              id: "c-start-alpha",
+              name: "dispatch/start",
+              arguments: {
+                label: "alpha",
+                task: "alpha write task",
+                workspace: alphaWs,
+                model: LOCAL_MODEL.slug,
+              },
+            },
+            {
+              id: "c-start-beta",
+              name: "dispatch/start",
+              arguments: {
+                label: "beta",
+                task: "beta running task",
+                workspace: betaWs,
+                model: LOCAL_MODEL.slug,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              id: "c-wait-alpha",
+              name: "dispatch/wait",
+              arguments: { children: ["alpha"], mode: "any", timeoutSeconds: 10 },
+            },
+          ],
+        },
+        { content: "alpha parked while beta runs" },
+      ],
+      childByMatch: [
+        {
+          match: "alpha write task",
+          steps: [
+            {
+              toolCalls: [
+                {
+                  id: "alpha-list",
+                  name: "list_files",
+                  arguments: {},
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  id: "alpha-write",
+                  name: "write_file",
+                  arguments: {
+                    path: "alpha.txt",
+                    content: "secret-alpha-write-payload",
+                  },
+                },
+              ],
+            },
+            { content: "alpha finished after approval" },
+          ],
+        },
+        {
+          match: "beta running task",
+          steps: [
+            {
+              toolCalls: [
+                {
+                  id: "beta-list",
+                  name: "list_files",
+                  arguments: {},
+                },
+              ],
+            },
+            { content: "beta finished", gate: betaGate.promise },
+          ],
+        },
+      ],
+    });
+
+    const harness = await startHarness({ http: provider.http });
+    const client = await harness.connectClient({
+      approval: () => ({ decision: "approve" }),
+    });
+    const reconnectedClient = await harness.connectClient();
+
+    try {
+      const turn = await client.peer.request("turn", {
+        prompt: "launch alpha and beta",
+        workspace: coordWs,
+        routingOptions: { modelId: LOCAL_MODEL.slug },
+      }) as { sessionId: string; text: string };
+      assert.strictEqual(turn.text, "alpha parked while beta runs");
+
+      // Re-query from a fresh client connection (as after reconnect or missed notice).
+      type WorkerRow = {
+        label: string;
+        sessionId: string;
+        state: string;
+        model: string;
+        route: string;
+        pendingApprovals: number;
+        recentActivity: string[];
+      };
+      const listed = await reconnectedClient.peer.request("workers/list", {
+        sessionId: turn.sessionId,
+      }) as { workers: WorkerRow[] };
+      assert.strictEqual(listed.workers.length, 2);
+      const alpha = listed.workers.find((w) => w.label === "alpha")!;
+      const beta = listed.workers.find((w) => w.label === "beta")!;
+      assert.ok(alpha && beta, "both workers must be listed");
+      assert.strictEqual(alpha.state, "awaiting_approval");
+      assert.strictEqual(alpha.pendingApprovals, 1);
+      assert.strictEqual(alpha.route, "native");
+      assert.ok(alpha.recentActivity.some((line) => line.includes("list_files")));
+      assert.strictEqual(beta.state, "running");
+      assert.strictEqual(beta.pendingApprovals, 0);
+      assert.ok(
+        !JSON.stringify(listed).includes("secret-alpha-write-payload"),
+        "workers/list must never carry pending prompt text",
+      );
+
+      // Strict lineage isolation: an unrelated session sees no workers.
+      const other = await reconnectedClient.peer.request("workers/list", {
+        sessionId: "01OTHER0000000000000000000",
+      }) as { workers: WorkerRow[] };
+      assert.deepStrictEqual(other.workers, []);
+
+      // Inspect alpha's prompt on the existing parked-approval path and approve ONLY alpha.
+      const pending = await reconnectedClient.peer.request("approvals/pending", {
+        sessionId: alpha.sessionId,
+      }) as { approvals: Array<{ approvalId: string; request: Record<string, unknown> }> };
+      assert.strictEqual(pending.approvals.length, 1);
+      assert.strictEqual(pending.approvals[0]!.request.commandId, "write_file");
+      assert.strictEqual(
+        (pending.approvals[0]!.request.arguments as Record<string, unknown>).content,
+        "secret-alpha-write-payload",
+      );
+
+      await reconnectedClient.peer.request("approvals/answer", {
+        sessionId: alpha.sessionId,
+        approvalId: pending.approvals[0]!.approvalId,
+        response: { decision: "approve" },
+      });
+
+      // Wait until alpha settles to idle while beta stays running.
+      for (let i = 0; i < 40; i += 1) {
+        const after = await reconnectedClient.peer.request("workers/list", {
+          sessionId: turn.sessionId,
+        }) as { workers: WorkerRow[] };
+        const a = after.workers.find((w) => w.label === "alpha")!;
+        const b = after.workers.find((w) => w.label === "beta")!;
+        if (a.state === "idle") {
+          assert.strictEqual(a.pendingApprovals, 0);
+          assert.strictEqual(b.state, "running");
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const mid = await reconnectedClient.peer.request("workers/list", {
+        sessionId: turn.sessionId,
+      }) as { workers: WorkerRow[] };
+      assert.strictEqual(mid.workers.find((w) => w.label === "alpha")!.state, "idle");
+      assert.strictEqual(mid.workers.find((w) => w.label === "beta")!.state, "running");
+
+      // Now release beta and verify it settles to idle too.
+      betaGate.resolve();
+      for (let i = 0; i < 40; i += 1) {
+        const after = await reconnectedClient.peer.request("workers/list", {
+          sessionId: turn.sessionId,
+        }) as { workers: WorkerRow[] };
+        if (after.workers.find((w) => w.label === "beta")!.state === "idle") break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const done = await reconnectedClient.peer.request("workers/list", {
+        sessionId: turn.sessionId,
+      }) as { workers: WorkerRow[] };
+      assert.strictEqual(done.workers.find((w) => w.label === "beta")!.state, "idle");
+    } finally {
+      betaGate.resolve();
+      await reconnectedClient.close();
+      await client.close();
+      await harness.close();
+    }
+  });
 });
