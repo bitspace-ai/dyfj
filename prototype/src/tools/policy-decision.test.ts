@@ -201,6 +201,44 @@ describe("scopeValues", () => {
   it("is empty when nothing is declared", () => {
     assert.deepEqual(scopeValues({ issueId: "BIT-928" }, undefined), {});
   });
+
+  it("leaves out a value inherited from the prototype", () => {
+    const inherited = Object.create({ issueId: "BIT-928" }) as Record<
+      string,
+      unknown
+    >;
+    assert.deepEqual(scopeValues(inherited, ["issueId"]), {});
+  });
+
+  it("leaves out an inherited member of Object.prototype", () => {
+    // `toString` is identifier-shaped on paper, but it is not an argument the
+    // call supplied.
+    assert.deepEqual(scopeValues({}, ["toString"]), {});
+  });
+
+  it("keeps an own key named __proto__ as data", () => {
+    // A declared name of `__proto__` is the case where an assignment would set
+    // the returned record's prototype instead of adding an entry, so the value
+    // would be dropped (or, for a non-string value, the record corrupted).
+    const arguments_ = JSON.parse('{"__proto__":"BIT-928"}') as Record<
+      string,
+      unknown
+    >;
+    const scope = scopeValues(arguments_, ["__proto__"]);
+    assert.deepEqual(Object.keys(scope), ["__proto__"]);
+    assert.equal(Object.getOwnPropertyDescriptor(scope, "__proto__")?.value, "BIT-928");
+    assert.equal(Object.getPrototypeOf(scope), Object.prototype);
+  });
+
+  it("keeps every valid own key it is given", () => {
+    assert.deepEqual(
+      scopeValues(
+        { issueId: "BIT-928", child: "01JDQ4M3Z6", body: "not scoped" },
+        ["issueId", "child", "body", "__proto__"],
+      ),
+      { issueId: "BIT-928", child: "01JDQ4M3Z6" },
+    );
+  });
 });
 
 describe("ACP tool kinds", () => {

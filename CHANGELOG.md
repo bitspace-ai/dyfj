@@ -19,18 +19,20 @@ README are tracked separately in its Revision history section.
   normalized `OperationEffect`s, the target resource, an argument digest and
   the declared scoping values), `DecisionResult` (what decided it — the
   outcome, whether a rule, a session grant or the fall-through default decided,
-  the basis string and any grant on offer), `DecisionResolution` (whether
-  anyone was asked and what they answered) and the `DecisionRecord` that
-  carries all three plus the final outcome and basis.
+  the basis string and any grant on offer; a discriminated union on `outcome`,
+  so `deny` requires a fixed `reason` and only `ask` may carry `grantOffer`),
+  `DecisionResolution` (whether anyone was asked and what they answered) and the
+  `DecisionRecord` that carries all three plus the final outcome and basis.
   `prototype/src/tools/policy-decision.ts` holds the pure functions that map
   today's values onto it: a command's declared effects, an external agent's ACP
   tool kind, and an existing `authz_basis` string; plus the sha256 digest of a
   canonical-JSON argument object and the identifier-checked scoping values (an
-  absent, non-string or non-identifier-shaped value is left out, so the call is
-  simply not covered by a grant). `terminalAcpToolKind` and the ACP tool-kind
-  set moved there from `server/rpc/approval.ts` and are still re-exported from
-  it, so no caller changes. No policy decision is made or recorded by this
-  change.
+  inherited, absent, non-string or non-identifier-shaped value is left out, so
+  the call is simply not covered by a grant, and a declared name of
+  `__proto__` stays an own entry of the returned record). `terminalAcpToolKind`
+  and the ACP tool-kind set moved there from `server/rpc/approval.ts` and are
+  still re-exported from it, so no caller changes. No policy decision is made
+  or recorded by this change.
 - **Coordinator REPL worker view and inline parked-approval resolution
   (`BIT-1042`).** Added the `workers/list` runtime-socket read method (not
   registered as an agent tool; `prototype/src/server/rpc/workers.ts`) and the

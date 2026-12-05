@@ -119,16 +119,39 @@ export interface GrantScope {
   readonly expires: "session_end";
 }
 
-export interface DecisionResult {
+/**
+ * What decided one outcome, and what follows from it. A discriminated union on
+ * `outcome`, so a reader that has checked the outcome also knows whether a
+ * fixed reason is there and whether a grant may be on offer:
+ *
+ * - `allow` carries no `grantOffer`: nobody is asked, so nothing is offered.
+ * - `ask` is the only outcome that may carry `grantOffer`.
+ * - `deny` always carries `reason`.
+ */
+export type DecisionResult =
+  | (DecisionResultCommon & { readonly outcome: "allow" })
+  | (DecisionResultCommon & {
+    readonly outcome: "ask";
+    /** Present when the prompt may offer a session grant. */
+    readonly grantOffer?: GrantScope;
+  })
+  | (DecisionResultCommon & {
+    readonly outcome: "deny";
+    /** Required on deny: fixed text, never an argument value. */
+    readonly reason: string;
+  });
+
+/** The fields every outcome carries. */
+interface DecisionResultCommon {
   readonly requestId: string;
-  readonly outcome: DecisionOutcome;
   readonly authority: DecisionAuthority;
   /** The authz_basis string, unchanged from today's values. */
   readonly basis: string;
-  /** Required when outcome is "deny". Fixed text; never an argument value. */
+  /**
+   * Fixed text; never an argument value. Required on `deny`, where it is the
+   * only thing a record says about why the call did not run.
+   */
   readonly reason?: string;
-  /** Present only when outcome is "ask" and the prompt may offer a session grant. */
-  readonly grantOffer?: GrantScope;
 }
 
 export type DecisionResolution =
@@ -154,7 +177,14 @@ export interface DecisionRecord {
   readonly resolution: DecisionResolution;
   /** What happened: allow when the call ran (or the ACP option selected was an allow), deny otherwise. */
   readonly finalOutcome: "allow" | "deny";
-  /** Equals tool_call.authz_basis for the same call. */
+  /**
+   * The basis this decision ended on. For a tool call (`point: "tool_call"`) it
+   * equals that call's `tool_call.authz_basis`, so the recorded event history
+   * and the receipt key on the same string. An ACP permission request has no
+   * `tool_call` event to equal: its basis is the agent-permission value this
+   * record carries, and how it is constructed is settled where that path is
+   * recorded.
+   */
   readonly finalBasis: string;
   readonly durationMs: number;
 }

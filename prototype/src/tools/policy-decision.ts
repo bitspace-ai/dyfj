@@ -144,23 +144,30 @@ export function argumentsDigest(value: unknown): string {
 /**
  * The declared scoping values present in `arguments` that are identifier-shaped.
  *
- * A value that is absent, is not a string, or does not match
- * `SCOPE_VALUE_PATTERN` is left out, so the call is simply not covered by a
- * grant scoped to it. Nothing else from `arguments` is copied.
+ * Only an own property of `arguments` counts, so a value inherited from its
+ * prototype is not a value the call supplied. A value that is absent, is not a
+ * string, or does not match `SCOPE_VALUE_PATTERN` is left out, so the call is
+ * simply not covered by a grant scoped to it. Nothing else from `arguments` is
+ * copied.
+ *
+ * Each kept value becomes an own data property of the returned record, even
+ * when the declared name is `__proto__`: assigning that name would set the
+ * record's prototype and drop the value instead of adding an entry.
  */
 export function scopeValues(
   arguments_: Record<string, unknown>,
   names: readonly string[] | undefined,
 ): Record<string, string> {
-  const scope: Record<string, string> = {};
-  if (names === undefined) return scope;
+  if (names === undefined) return {};
+  const kept: Array<[string, string]> = [];
   for (const name of names) {
+    if (!Object.hasOwn(arguments_, name)) continue;
     const value = arguments_[name];
     if (typeof value === "string" && SCOPE_VALUE_PATTERN.test(value)) {
-      scope[name] = value;
+      kept.push([name, value]);
     }
   }
-  return scope;
+  return Object.fromEntries(kept);
 }
 
 /** The ACP tool kinds an agent may declare, as the protocol names them. */
