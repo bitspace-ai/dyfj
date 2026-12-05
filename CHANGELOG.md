@@ -11,6 +11,24 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Coordinator REPL worker view and inline parked-approval resolution
+  (`BIT-1042`).** Added the `workers/list` runtime-socket read method (not
+  registered as an agent tool; `prototype/src/server/rpc/workers.ts`) and the
+  Rust REPL `/workers [<label>]` command (`core/dyfj-repl/src/workers.rs`).
+  Running `/workers` lists the dispatched child sessions owned by the current
+  coordinator session without mutating dispatch state, distinguishing
+  `running`, `awaiting_approval` (with pending count for in-flight turns), and
+  settled (`idle`, `failed`, `cancelled`) states alongside up to three bounded,
+  sanitized recent activity lines per worker (tool names with allowlisted
+  locator keys only, response outcomes, and error classes; omitting
+  parked-approval events, tool results, and body/command arguments). Running
+  `/workers <label>` fetches that worker's parked approvals through
+  `approvals/pending`, renders the approval prompt in the same coordinator
+  REPL, and submits `approvals/answer` strictly bound to that worker's
+  `sessionId` and `approvalId`. The REPL's `childApprovalParked` notice line
+  now points to `/workers <label>` alongside `dyfj --session <id>` and renders
+  no `prompt` field.
+
 - Add an optional local Rex MCP connector for scoped session inspection and
   bounded pane capture through Workbench at the loopback `/mcp` endpoint.
   The connector accepts Rex's full UUID identifiers and reports common

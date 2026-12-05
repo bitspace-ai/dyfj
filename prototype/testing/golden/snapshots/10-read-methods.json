@@ -27,7 +27,8 @@
             "turn",
             "turn/cancel",
             "approvals/pending",
-            "approvals/answer"
+            "approvals/answer",
+            "workers/list"
           ],
           "methodCatalog": [
             {
@@ -134,6 +135,11 @@
               "id": "approvals/answer",
               "namespace": "approvals",
               "kind": "interactive"
+            },
+            {
+              "id": "workers/list",
+              "namespace": "workers",
+              "kind": "read"
             }
           ],
           "defaultCompanionModel": null,
@@ -216,7 +222,8 @@
             "turn",
             "turn/cancel",
             "approvals/pending",
-            "approvals/answer"
+            "approvals/answer",
+            "workers/list"
           ],
           "methodCatalog": [
             {
@@ -323,6 +330,11 @@
               "id": "approvals/answer",
               "namespace": "approvals",
               "kind": "interactive"
+            },
+            {
+              "id": "workers/list",
+              "namespace": "workers",
+              "kind": "read"
             }
           ],
           "defaultCompanionModel": null,

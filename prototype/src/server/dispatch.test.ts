@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   realpathSync,
   rmSync,
@@ -1829,6 +1830,287 @@ describe("server dispatch end-to-end (BIT-907)", () => {
       assert.ok(!sys.includes(DISPATCH_COORDINATOR_CONTEXT_LINE));
       assert.ok(!sys.includes(DISPATCH_CHILD_CONTEXT_LINE));
     } finally {
+      await client.close();
+      await harness.close();
+    }
+  });
+
+  it("workers/list isolates coordinator lineages, distinguishes parked vs running siblings, and answering resumes only the selected worker (BIT-1042)", async () => {
+    const coordAWs = makeDir(ROOT, "coord-workers-a");
+    const coordBWs = makeDir(ROOT, "coord-workers-b");
+    const alphaWs = makeDir(ALLOWED_ROOT, "alpha-ws");
+    const betaWs = makeDir(ALLOWED_ROOT, "beta-ws");
+    const gammaWs = makeDir(ALLOWED_ROOT, "gamma-ws");
+    const otherWs = makeDir(ALLOWED_ROOT, "other-ws");
+    const betaGate = Promise.withResolvers<void>();
+
+    const provider = createRoutedProvider({
+      coordinator: [
+        // Coordinator A starts alpha (parks), beta (stays running), and gamma (parks).
+        {
+          toolCalls: [
+            {
+              id: "c-start-alpha",
+              name: "dispatch/start",
+              arguments: {
+                label: "alpha",
+                task: "alpha write task",
+                workspace: alphaWs,
+                model: LOCAL_MODEL.slug,
+              },
+            },
+            {
+              id: "c-start-beta",
+              name: "dispatch/start",
+              arguments: {
+                label: "beta",
+                task: "beta running task",
+                workspace: betaWs,
+                model: LOCAL_MODEL.slug,
+              },
+            },
+            {
+              id: "c-start-gamma",
+              name: "dispatch/start",
+              arguments: {
+                label: "gamma",
+                task: "gamma write task",
+                workspace: gammaWs,
+                model: LOCAL_MODEL.slug,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              id: "c-wait-parked",
+              name: "dispatch/wait",
+              arguments: { children: ["alpha", "gamma"], mode: "all", timeoutSeconds: 10 },
+            },
+          ],
+        },
+        { content: "alpha and gamma parked while beta runs" },
+        // Coordinator B starts its own child to prove real cross-coordinator isolation.
+        {
+          toolCalls: [
+            {
+              id: "cb-start-other",
+              name: "dispatch/start",
+              arguments: {
+                label: "other-worker",
+                task: "other coordinator task",
+                workspace: otherWs,
+                model: LOCAL_MODEL.slug,
+              },
+            },
+          ],
+        },
+        { content: "coord B started" },
+      ],
+      childByMatch: [
+        {
+          match: "alpha write task",
+          steps: [
+            {
+              toolCalls: [
+                { id: "alpha-list", name: "list_files", arguments: {} },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  id: "alpha-write",
+                  name: "write_file",
+                  arguments: {
+                    content: "secret-alpha-write-payload",
+                    path: "alpha.txt",
+                  },
+                },
+              ],
+            },
+            { content: "alpha finished after approval" },
+          ],
+        },
+        {
+          match: "beta running task",
+          steps: [
+            {
+              toolCalls: [
+                { id: "beta-list", name: "list_files", arguments: {} },
+              ],
+            },
+            { content: "beta finished", gate: betaGate.promise },
+          ],
+        },
+        {
+          match: "gamma write task",
+          steps: [
+            {
+              toolCalls: [
+                {
+                  id: "gamma-write",
+                  name: "write_file",
+                  arguments: {
+                    content: "secret-gamma-write-payload",
+                    path: "gamma.txt",
+                  },
+                },
+              ],
+            },
+            { content: "gamma finished after approval" },
+          ],
+        },
+        {
+          match: "other coordinator task",
+          steps: [{ content: "other finished" }],
+        },
+      ],
+    });
+
+    const harness = await startHarness({ http: provider.http });
+    const client = await harness.connectClient({
+      approval: () => ({ decision: "approve" }),
+    });
+    const reconnectedClient = await harness.connectClient();
+
+    try {
+      const turnA = await client.peer.request("turn", {
+        prompt: "launch alpha, beta, and gamma",
+        workspace: coordAWs,
+        routingOptions: { modelId: LOCAL_MODEL.slug },
+      }) as { sessionId: string; text: string };
+      assert.strictEqual(turnA.text, "alpha and gamma parked while beta runs");
+
+      const turnB = await client.peer.request("turn", {
+        prompt: "launch other coordinator child",
+        workspace: coordBWs,
+        routingOptions: { modelId: LOCAL_MODEL.slug },
+      }) as { sessionId: string; text: string };
+      assert.strictEqual(turnB.text, "coord B started");
+
+      // Re-query from a fresh client connection (as after reconnect or missed notice).
+      type WorkerRow = {
+        label: string;
+        sessionId: string;
+        state: string;
+        model: string;
+        route: string;
+        pendingApprovals: number;
+        recentActivity: string[];
+      };
+      const listedA = await reconnectedClient.peer.request("workers/list", {
+        sessionId: turnA.sessionId,
+      }) as { workers: WorkerRow[] };
+      const listedB = await reconnectedClient.peer.request("workers/list", {
+        sessionId: turnB.sessionId,
+      }) as { workers: WorkerRow[] };
+
+      // Real cross-coordinator lineage isolation through DispatchService.
+      assert.deepStrictEqual(
+        listedA.workers.map((w) => w.label).sort(),
+        ["alpha", "beta", "gamma"],
+      );
+      assert.deepStrictEqual(
+        listedB.workers.map((w) => w.label),
+        ["other-worker"],
+      );
+
+      const alpha = listedA.workers.find((w) => w.label === "alpha")!;
+      const beta = listedA.workers.find((w) => w.label === "beta")!;
+      const gamma = listedA.workers.find((w) => w.label === "gamma")!;
+      assert.strictEqual(alpha.state, "awaiting_approval");
+      assert.strictEqual(alpha.pendingApprovals, 1);
+      assert.strictEqual(alpha.route, "native");
+      assert.ok(alpha.recentActivity.some((line) => line.includes("list_files")));
+      assert.strictEqual(beta.state, "running");
+      assert.strictEqual(beta.pendingApprovals, 0);
+      assert.strictEqual(gamma.state, "awaiting_approval");
+      assert.strictEqual(gamma.pendingApprovals, 1);
+      assert.ok(
+        !JSON.stringify(listedA).includes("secret-alpha-write-payload"),
+        "workers/list must omit write_file payload before approval",
+      );
+      assert.ok(
+        !JSON.stringify(listedA).includes("secret-gamma-write-payload"),
+        "workers/list must omit gamma write_file payload before approval",
+      );
+
+      // Inspect alpha's prompt via approvals/pending and approve ONLY alpha.
+      const pendingAlpha = await reconnectedClient.peer.request("approvals/pending", {
+        sessionId: alpha.sessionId,
+      }) as { approvals: Array<{ approvalId: string; request: Record<string, unknown> }> };
+      assert.strictEqual(pendingAlpha.approvals.length, 1);
+      assert.strictEqual(pendingAlpha.approvals[0]!.request.commandId, "write_file");
+      assert.strictEqual(
+        (pendingAlpha.approvals[0]!.request.arguments as Record<string, unknown>).content,
+        "secret-alpha-write-payload",
+      );
+
+      await reconnectedClient.peer.request("approvals/answer", {
+        sessionId: alpha.sessionId,
+        approvalId: pendingAlpha.approvals[0]!.approvalId,
+        response: { decision: "approve" },
+      });
+
+      // Wait until alpha settles to idle while beta stays running and gamma stays parked.
+      for (let i = 0; i < 40; i += 1) {
+        const after = await reconnectedClient.peer.request("workers/list", {
+          sessionId: turnA.sessionId,
+        }) as { workers: WorkerRow[] };
+        if (after.workers.find((w) => w.label === "alpha")!.state === "idle") break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const mid = await reconnectedClient.peer.request("workers/list", {
+        sessionId: turnA.sessionId,
+      }) as { workers: WorkerRow[] };
+      const alphaAfter = mid.workers.find((w) => w.label === "alpha")!;
+      const betaAfter = mid.workers.find((w) => w.label === "beta")!;
+      const gammaAfter = mid.workers.find((w) => w.label === "gamma")!;
+      assert.strictEqual(alphaAfter.state, "idle");
+      assert.strictEqual(alphaAfter.pendingApprovals, 0);
+      assert.ok(existsSync(join(alphaWs, "alpha.txt")), "alpha write ran after approval");
+      assert.ok(
+        !JSON.stringify(mid).includes("secret-alpha-write-payload"),
+        "workers/list must still omit write_file content after call is recorded",
+      );
+      assert.strictEqual(betaAfter.state, "running");
+      assert.strictEqual(gammaAfter.state, "awaiting_approval");
+      assert.strictEqual(gammaAfter.pendingApprovals, 1);
+      assert.ok(!existsSync(join(gammaWs, "gamma.txt")), "gamma must stay parked when only alpha was answered");
+
+      // Now answer gamma and release beta, verifying both settle cleanly.
+      const pendingGamma = await reconnectedClient.peer.request("approvals/pending", {
+        sessionId: gamma.sessionId,
+      }) as { approvals: Array<{ approvalId: string }> };
+      assert.strictEqual(pendingGamma.approvals.length, 1);
+      await reconnectedClient.peer.request("approvals/answer", {
+        sessionId: gamma.sessionId,
+        approvalId: pendingGamma.approvals[0]!.approvalId,
+        response: { decision: "approve" },
+      });
+      betaGate.resolve();
+      for (let i = 0; i < 40; i += 1) {
+        const after = await reconnectedClient.peer.request("workers/list", {
+          sessionId: turnA.sessionId,
+        }) as { workers: WorkerRow[] };
+        if (
+          after.workers.find((w) => w.label === "beta")!.state === "idle" &&
+          after.workers.find((w) => w.label === "gamma")!.state === "idle"
+        ) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      const done = await reconnectedClient.peer.request("workers/list", {
+        sessionId: turnA.sessionId,
+      }) as { workers: WorkerRow[] };
+      assert.strictEqual(done.workers.find((w) => w.label === "beta")!.state, "idle");
+      assert.strictEqual(done.workers.find((w) => w.label === "gamma")!.state, "idle");
+      assert.ok(existsSync(join(gammaWs, "gamma.txt")), "gamma write ran after its own approval");
+    } finally {
+      betaGate.resolve();
+      await reconnectedClient.close();
       await client.close();
       await harness.close();
     }

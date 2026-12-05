@@ -217,6 +217,7 @@ test("runtime/status exposes method catalog metadata", async () => {
     "turn/cancel",
     "approvals/pending",
     "approvals/answer",
+    "workers/list",
   ]);
   assert.deepStrictEqual(runtime.methodCatalog, [
     { id: "runtime/liveness", namespace: "runtime", kind: "read" },
@@ -240,6 +241,7 @@ test("runtime/status exposes method catalog metadata", async () => {
     { id: "turn/cancel", namespace: "turn", kind: "interactive" },
     { id: "approvals/pending", namespace: "approvals", kind: "read" },
     { id: "approvals/answer", namespace: "approvals", kind: "interactive" },
+    { id: "workers/list", namespace: "workers", kind: "read" },
   ]);
 });
 
