@@ -834,9 +834,10 @@ list of three entries fails the load even if two of them repeat. A hook repeated
 within the bound collapses to one, and the returned hooks use the contract's
 fixed order (`pre_turn`, then `post_tool`) whatever order the file lists.
 
-The section is configuration only in this surface: parsing it builds no gate,
-makes no call and records no event. A gate backend, the `decision_evaluated`
-event and the engine hooks land in later changes.
+The section is still configuration only: parsing it builds no gate, makes no
+call and records no event. The adapter below exists and is tested against
+scripted transport; the `decision_evaluated` event and the engine hooks land in
+later changes.
 
 The backend's credential is a declared secret pointer, `TYPESAFE_API_KEY`
 (`CONFIG_SCHEMA` in `prototype/src/config/schema.ts`). A `[secrets.pointers]`
@@ -846,13 +847,158 @@ entry in the runtime's shared network policy (`prototype/src/config/runtime-poli
 `RUNTIME_NET_GRANT_TABLE`) - the same allowlist that already carries the other
 provider hosts. The grant is additive and policy-wide: it adds one host to the
 set the runtime may reach, and it creates no per-provider or per-feature
-endpoint boundary. Nothing in this surface sends anything, because no adapter
-exists yet.
+endpoint boundary. The adapter below is what sends to that host, and to no
+other.
 
-Pinning the gate's egress to that endpoint alone, and transmitting the bounded,
-already redacted state packet to it, are later adapter work. Whether the backend
-retains what it receives is a matter of that service's own data-retention terms,
-which are not configured here either.
+Whether the backend retains what it receives is a matter of that service's own
+data-retention terms, which are not configured here either.
+
+#### TypeSafe Jev adapter
+
+`prototype/src/providers/decisions/` holds the one backend behind that contract.
+`createTypeSafeJevGate(config, io)` returns a `DecisionGate` that sends the
+state packet and the typed questions to TypeSafe's System One endpoint and maps
+the answers back. It sits under L2 `providers/` because it is a provider
+adapter, not a new layer.
+
+Egress is pinned in code, not configuration. The endpoint is a constant,
+`POST https://api.typesafe.ai/v1/systemone`, and the factory takes no base URL,
+so no table, catalog row or operator key can send a credential or a state packet
+anywhere else. The key is read from `TYPESAFE_API_KEY` through the `Env` port
+and trimmed - leading and trailing whitespace removed - before use, so a stray
+newline or indent from a resolver or `.env` file cannot turn the header into an
+invalid value the platform rejects opaquely; when what remains is empty the gate
+fails with a typed error naming the variable and sends nothing. Each request
+carries `redirect: "error"`, so a redirect is refused rather than followed.
+
+One deadline, `timeout_ms`, bounds the whole call, not just the wait for
+response headers: this is a shadow call on a small budget, and a backend that
+sends headers and then stalls its body would otherwise park the caller. That
+holds for a non-2xx body too: the error body is read first and the deadline and
+the caller's signal are checked after it, because the shared error-body reader
+reports a cut read as truncation rather than rethrowing the abort. The deadline
+is joined to the caller's signal, and the join is undone when the call settles:
+a caller signal is one object for a whole turn or session, so a listener left
+behind would accumulate on it once per evaluation and hold each settled call's
+controller alive.
+
+A caller abort settles as the shared `ProviderRequestAbortedError` wherever it
+lands - before the call, while the headers are pending, after them, or during
+the body read - and a deadline that fires settles as the shared
+`ProviderUnreachableError` with reason `timeout`. One cause, one class:
+`ProviderRequestAbortedError` is an `Error` carrying the caller's own reason as
+its cause, not a `DomainError`, and every other failure below is a
+`DomainError`.
+
+The two response paths read their bodies differently, and the difference is the
+point. A 2xx body is a JSON document that has to parse, so it is read to a
+256 KiB cap and refused one byte past it rather than truncated: a cut document
+cannot be parsed, and a truncated one read as a short one would be worse. A
+non-2xx body is diagnostic text the shared classifier matches and never relays,
+so it goes through the shared truncating reader, which keeps its own bound and
+reports a cut read as truncation. A body read that fails on the way - a reset
+mid-stream, a broken stream - is classified by the same shared helper the model
+adapters use, not as this backend's shape failure.
+
+Request mapping is direct: a `predicate` question becomes a wire `noul`
+question, a `choice` a wire `choice`, a `score` a wire `score`, and the `state`
+packet goes as the wire `state`. A predicate's `criteria` stays optional.
+
+A question the wire cannot carry is refused before the request body exists, as
+the typed request error rather than the response one, because the fault is the
+caller's input and not the backend's answer: a `choice` whose `criteria` names
+no alternative (the answer names one of those keys and reports a probability
+for each, so an empty map leaves nothing to answer), a `score` whose rubric
+names no level (a score is a position through `criteria.length - 1`, so an
+empty rubric leaves no position to report), and a `score` rubric that repeats a
+level. A request that asks no question at all is refused the same way: the
+questions map is the whole content of a paid call. One bad question refuses the
+whole request, so nothing is paid for it. Each message names the condition and
+quotes no caller-supplied text, and a one-alternative `choice` or a one-level
+rubric is valid input that is sent.
+
+The questions and answers maps are built from own keys, so a question keyed
+`"__proto__"` - an own property of a `JSON.parse` result - travels as an entry
+rather than replacing the map's prototype and disappearing from the wire body.
+
+Response validation is strict, and every failure is a typed error whose message
+names the condition and carries no part of the body:
+
+- every requested key must be answered, with the wire type its question asked
+  for;
+- a `noul` answer's `noul` must be a finite number in `[0, 1]`, and maps to a
+  contract `predicate` answer's `probability`;
+- a `choice` answer's `choice` must be one of the requested criteria keys, and
+  its `probabilities` must cover exactly those keys, each in `[0, 1]`;
+- a `score` must be a finite number from `0` through `criteria.length - 1`,
+  0-indexed over the rubric, fractional values included: a five-level rubric
+  accepts `1.43` and `2.67` and refuses `-0.1` and `4.1`;
+- a `score` answer's optional `probabilities` map, when present, must be keyed
+  by the rubric level's decimal 0-based index (`"0"` through
+  `String(criteria.length - 1)`) and must report every level, zero-probability
+  ones included; a missing level, a non-index key or a value outside `[0, 1]`
+  is refused. An absent map stays absent, which is not the same answer as a map
+  of zeros.
+
+A refusal names the offending value by position, never by a caller-supplied
+criteria key: `a choice probability at position 0`, not
+`probabilities.<the caller's key>`. A key is arbitrary caller text, and this
+adapter's messages are treated as safe by construction wherever they cross the
+wire.
+
+The wire keys a score answer's per-level `probabilities` by rubric index and
+echoes the same index-to-label mapping in `legend`, and the contract keys
+`score.probabilities` the same way, so that map carries through unchanged
+without a name mapping. An answer that carries none leaves the field absent.
+The score and the reported `confidence` are carried, and `confidence` stays
+observability only, as the contract requires. A score question's rubric levels
+must be distinct: two indices naming the same level would leave a caller that
+maps indices back to labels with a collision, and the adapter does not spend a
+call to find that out.
+
+The response's `model` identifier is carried only when it is at most 256
+characters and shaped like a model name: a letter or digit first, then letters,
+digits and `-`, `_`, `.`, `:`, `/`, `+`. The 256 characters are the bound the
+configuration already places on a configured identifier. Anything else,
+including whitespace, a control character or markup, leaves the configured
+identifier in place; the identifier is not matched against the request or the
+catalog, only checked for shape and length. It reaches an evaluation and, once
+one is recorded, an event row, so a hostile response must not be able to put its
+own text there.
+
+Usage preserves the backend's reported output tokens even though output is
+billed at $0.00, and computes `costUsd` from input tokens at $0.042 per
+million. A reported count must be a non-negative safe integer within
+`JEV_MAX_REPORTED_TOKENS`, which is `2^32 - 1`: the ceiling the canonical
+schema's `INT UNSIGNED` token columns carry, so a count accepted here fits the
+column a recorded evaluation would write it to. An absent, fractional,
+negative, unrepresentable or over-ceiling count reads as zero rather than
+failing the evaluation or reaching `costUsd` as a figure no arithmetic on it can
+be trusted for. A response that names no usable model leaves the configured
+identifier in place.
+
+Failures are classified as the model adapters classify them: authentication,
+rate limited, redirected, unreachable (this call's deadline included), and an
+unclassified non-2xx reported by its status code and the size of the body it
+read. Alongside those are the shape failure only this backend produces and the
+request the adapter refuses to send. All of these are `DomainError`s, so a
+shadow caller can record a class and continue instead of relaying a foreign
+message; a caller's own cancellation is the exception above.
+
+Nothing constructs a gate yet. The `[decisions]` table stays configuration
+only, no engine hook calls a gate, and no `decision_evaluated` event is written;
+that wiring and its shadow-mode recording are later changes.
+
+The adapter's tests run against the scripted `HttpTransport` fake, `MapEnv` and
+`ManualClock`, and never reach the network. The response fixtures carry one
+observed response - a live call with synthetic text made by the maintainer,
+against the same synthetic state and questions the test sends - and every field
+name in them is one that response carried: a per-key `answers` map typed
+`noul` / `choice` / `score`, `confidence` on the choice and score answers, by
+level index a `legend` and per-level `probabilities` on the score answer, and
+`usage.input_tokens` / `usage.output_tokens`. The backend reported itself as
+`jev-1.14.0`; the configured identifier stays `jev-latest`, which is what a
+response naming no model leaves in place.
 
 ### Egress, spawn and environment limits
 
@@ -4229,6 +4375,17 @@ Document revisions only. Code and behavior changes are tracked in
   entry in the shared runtime network policy. State that this surface is
   configuration and types only: no adapter, endpoint pinning, state
   transmission, event or engine hook exists yet.
+- 2026-12-04 - Document the TypeSafe Jev `DecisionGate` adapter: the pinned
+  `POST https://api.typesafe.ai/v1/systemone` endpoint (no caller-supplied base
+  URL), the `TYPESAFE_API_KEY` lookups through the `Env` port, `redirect:
+  "error"`, the single whole-call deadline, the 256 KiB response cap, the
+  request and strict response mapping for the `noul` / `choice` / `score`
+  question types including fractional rubric scores, the input-only $0.042 per
+  million cost with reported output tokens preserved, and the failure classes
+  it shares with the model adapters. State that no gate is constructed, no hook
+  calls one and no event is written yet. Record that the adapter's response
+  fixtures now carry one observed response, from a live call with synthetic
+  text, and name the field shapes it confirmed.
 - 2026-12-01 - Update the pinned `@agentclientprotocol/codex-acp` adapter
   version in the `codex-chatgpt` route documentation from `2.5.0` to `2.12.1`
   (lockfile resolving `@openai/codex` to `0.172.0`), while preserving the
@@ -4243,3 +4400,11 @@ Document revisions only. Code and behavior changes are tracked in
   an agent tool) and the Rust REPL `/workers [<label>]` view for inspecting
   dispatched child workers and resolving their parked approvals inline via
   `approvals/pending` and `approvals/answer`.
+- 2026-12-05 - Correct the decision-gate section: a caller abort settles as the
+  shared `ProviderRequestAbortedError` on every path and a fired deadline as
+  `ProviderUnreachableError`, so the "all failures are `DomainError`s" claim is
+  narrowed to what it holds for; the non-2xx body read is bounded by the same
+  deadline; and the state packet's bound is the caller's, not the adapter's.
+  Document the response-identifier shape and length bound, the reported
+  token-count range, the trimmed credential, and the request conditions the
+  adapter refuses before a body exists.
