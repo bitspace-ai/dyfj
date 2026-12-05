@@ -101,11 +101,9 @@ export function jevWireRequest(
 ): JevWireRequest {
   const questions: Record<string, JevWireQuestion> = {};
   for (const [key, question] of Object.entries(request.questions)) {
-    if (question.type === "score") {
-      // Refused here, before the request body exists, so a rubric the adapter
-      // cannot read back as answers never reaches the network.
-      assertDistinctLevels(question.criteria);
-    }
+    // Refused here, before the request body exists, so a question the adapter
+    // could not state or read back never reaches the network.
+    assertSendable(question);
     questions[key] = jevWireQuestion(question);
   }
   return { state: request.state, model, questions };
@@ -116,14 +114,65 @@ function invalid(detail: string): DecisionGateResponseInvalidError {
 }
 
 /**
+ * Refuse a question the wire cannot carry. Every condition here is caller
+ * input, not a backend answer, so each fails as the request error rather than
+ * the response one, and each message names the condition only: a question's
+ * key, its instructions and its criteria keys and levels are all
+ * caller-supplied strings, and the thrown error is not a place for them to
+ * travel.
+ */
+function assertSendable(question: DecisionQuestion): void {
+  switch (question.type) {
+    case "predicate":
+      return;
+    case "choice":
+      assertNonEmptyCriteria(question.criteria);
+      return;
+    case "score":
+      assertNonEmptyLevels(question.criteria);
+      assertDistinctLevels(question.criteria);
+      return;
+  }
+}
+
+/**
+ * Refuse a choice whose criteria map names no alternative. The answer reports
+ * `choice` as one of those keys and a probability for each, so an empty map
+ * leaves the question unanswerable while still costing a request: the wire
+ * accepts it and the backend would be asked to choose from nothing. The choice
+ * shape requires the field, so there is no shorter way to say "no named
+ * alternatives" that this adapter has to honour.
+ */
+function assertNonEmptyCriteria(
+  criteria: Readonly<Record<string, string>>,
+): void {
+  if (Object.keys(criteria).length === 0) {
+    throw new DecisionGateRequestInvalidError(
+      "a choice question's criteria must name at least one alternative",
+    );
+  }
+}
+
+/**
+ * Refuse a score whose rubric has no levels. A score is a position from 0
+ * through `criteria.length - 1`, so an empty rubric leaves no position to
+ * report: a backend answering one could only answer out of range, and the
+ * adapter would report its own impossible range as though the answer were at
+ * fault.
+ */
+function assertNonEmptyLevels(levels: readonly string[]): void {
+  if (levels.length === 0) {
+    throw new DecisionGateRequestInvalidError(
+      "a score question's rubric must name at least one level",
+    );
+  }
+}
+
+/**
  * Refuse a score rubric that names a level twice. The wire keys per-level
  * probabilities by rubric index, so a repeated label would make two indices
  * read as the same level and a caller unable to say which one a reported
  * probability belongs to.
- *
- * This is caller input, not a backend answer, so it fails as a request error
- * rather than a response error. The message names the condition and nothing
- * else: a question's key and its levels are caller-supplied strings.
  */
 function assertDistinctLevels(levels: readonly string[]): void {
   if (new Set(levels).size !== levels.length) {

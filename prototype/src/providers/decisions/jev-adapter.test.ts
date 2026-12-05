@@ -9,6 +9,7 @@
 // the whole body is reproducible from this file.
 
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { describe, it } from "node:test";
 import { ManualClock } from "../../../testing/fakes/manual-clock.ts";
 import { MapEnv } from "../../../testing/fakes/map-env.ts";
@@ -27,11 +28,13 @@ import {
   ProviderRedirectedError,
   ProviderUnreachableError,
 } from "../errors.ts";
+import { ProviderRequestAbortedError } from "../shared/abort.ts";
 import {
   createTypeSafeJevGate,
   DecisionGateRequestInvalidError,
   DecisionGateResponseInvalidError,
   JEV_ENDPOINT,
+  JEV_MAX_RESPONSE_BYTES,
   JEV_REQUEST_INVALID,
   JEV_RESPONSE_INVALID,
   TYPESAFE_JEV_PROVIDER,
@@ -165,6 +168,15 @@ function expectPinnedRequest(recorded: RecordedRequest): void {
 function isInvalidResponse(error: unknown): boolean {
   return error instanceof DomainError &&
     error.message.startsWith(JEV_RESPONSE_INVALID);
+}
+
+/**
+ * How many listeners a signal currently holds, read through Node's own
+ * `getEventListeners` rather than a test double, so the assertion is about the
+ * real object the caller passes in.
+ */
+function abortListenerCount(signal: AbortSignal): number {
+  return getEventListeners(signal, "abort").length;
 }
 
 // --- request mapping --------------------------------------------------------
@@ -656,10 +668,180 @@ describe("TypeSafe Jev gate: rejections", () => {
   });
 
   it("rejects a response body past the 256 KiB bound", async () => {
-    const { gate } = gateOver([{
-      respond: { body: `{"answers":{},"pad":"${"x".repeat(300 * 1024)}"}` },
+    // An otherwise-valid canary response padded past the cap. The body would
+    // parse and validate if it were read, so the only thing that can refuse it
+    // is the cap: remove the bound and this call succeeds, which is what makes
+    // this a regression test for the bound rather than for JSON parsing.
+    const padded = JSON.stringify({
+      ...JSON.parse(CANARY_BODY) as Record<string, unknown>,
+      pad: "x".repeat(JEV_MAX_RESPONSE_BYTES),
+    });
+    const { gate, transport } = gateOver([{ respond: { body: padded } }]);
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => {
+        assert.ok(error instanceof DecisionGateResponseInvalidError);
+        // The refusal names the cap it applied, so an unrelated shape failure
+        // cannot stand in for it.
+        assert.equal(error.message, `${JEV_RESPONSE_INVALID}: body exceeds ${
+          JEV_MAX_RESPONSE_BYTES
+        } bytes`);
+        return true;
+      },
+    );
+    assert.equal(
+      transport.requests.length,
+      1,
+      "the cap is enforced while reading the body, not before the request",
+    );
+    transport.assertDone();
+  });
+
+  it("accepts a response body just inside the bound", async () => {
+    // The sibling of the test above: the same padded shape, one byte under the
+    // cap, is read and evaluated. Together they pin the boundary rather than
+    // "large bodies fail".
+    const head = JSON.stringify({
+      ...JSON.parse(CANARY_BODY) as Record<string, unknown>,
+      pad: "",
+    });
+    const padLength = JEV_MAX_RESPONSE_BYTES - Buffer.byteLength(head);
+    const body = JSON.stringify({
+      ...JSON.parse(CANARY_BODY) as Record<string, unknown>,
+      pad: "x".repeat(padLength),
+    });
+    assert.equal(Buffer.byteLength(body), JEV_MAX_RESPONSE_BYTES);
+    const { gate } = gateOver([{ respond: { body } }]);
+    const evaluation = await gate.evaluate(request);
+    assert.equal(evaluation.answers.is_urgent?.type, "predicate");
+  });
+
+  it("refuses an empty choice criteria map before sending", async () => {
+    const { gate, transport } = singleAnswer(
+      singleAnswerBody({ type: "choice", choice: "a", probabilities: { a: 1 } }, {
+        input_tokens: 10,
+        output_tokens: 0,
+      }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "choice",
+        instructions: "Which team?",
+        criteria: {},
+      })),
+      (error: unknown) => {
+        assert.ok(error instanceof DecisionGateRequestInvalidError);
+        assert.ok(!(error instanceof DecisionGateResponseInvalidError));
+        assert.equal(
+          error.message,
+          `${JEV_REQUEST_INVALID}: ` +
+            "a choice question's criteria must name at least one alternative",
+        );
+        return true;
+      },
+    );
+    assert.equal(
+      transport.requests.length,
+      0,
+      "an empty criteria map must be refused before the request is sent",
+    );
+  });
+
+  it("refuses an empty score rubric before sending", async () => {
+    const { gate, transport } = singleAnswer(
+      singleAnswerBody({ type: "score", score: 0 }, {
+        input_tokens: 10,
+        output_tokens: 0,
+      }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "score",
+        instructions: "How bad?",
+        criteria: [],
+      })),
+      (error: unknown) => {
+        assert.ok(error instanceof DecisionGateRequestInvalidError);
+        assert.ok(!(error instanceof DecisionGateResponseInvalidError));
+        assert.equal(
+          error.message,
+          `${JEV_REQUEST_INVALID}: ` +
+            "a score question's rubric must name at least one level",
+        );
+        return true;
+      },
+    );
+    assert.equal(
+      transport.requests.length,
+      0,
+      "an empty rubric must be refused before the request is sent",
+    );
+  });
+
+  it("refuses an empty rubric or criteria map on a mixed request, before sending", async () => {
+    // The refusal happens while the body is built, so one bad question
+    // refuses the whole request - the well-formed questions beside it are not
+    // sent on their own.
+    const { gate, transport } = gateOver([{ respond: { body: OK_BODY } }]);
+    await assert.rejects(
+      () => gate.evaluate({
+        hookPoint: "pre_turn",
+        state: SYNTHETIC_STATE,
+        questions: {
+          is_urgent: QUESTIONS.is_urgent!,
+          frustration: {
+            type: "score",
+            instructions: "How frustrated is the customer?",
+            criteria: [],
+          },
+        },
+      }),
+      (error: unknown) => error instanceof DecisionGateRequestInvalidError,
+    );
+    assert.equal(transport.requests.length, 0);
+  });
+
+  it("still accepts a one-level rubric and a one-alternative choice", async () => {
+    // The floor is one, not two: the smallest rubric and the smallest criteria
+    // map are valid input and must still be sent.
+    const { gate, transport } = gateOver([{
+      respond: {
+        body: JSON.stringify({
+          answers: {
+            verdict: { type: "noul", noul: 0.8 },
+            level: { type: "score", score: 0 },
+            pick: { type: "choice", choice: "a", probabilities: { a: 1 } },
+          },
+          usage: { input_tokens: 10, output_tokens: 0 },
+        }),
+      },
     }]);
-    await assert.rejects(() => gate.evaluate(request), isInvalidResponse);
+    const evaluation = await gate.evaluate({
+      hookPoint: "pre_turn",
+      state: SYNTHETIC_STATE,
+      questions: {
+        verdict: { type: "predicate", instructions: "Is it urgent?" },
+        level: {
+          type: "score",
+          instructions: "How bad?",
+          criteria: ["only"],
+        },
+        pick: {
+          type: "choice",
+          instructions: "Which?",
+          criteria: { a: "the only one" },
+        },
+      },
+    });
+    assert.deepEqual(evaluation.answers, {
+      verdict: { type: "predicate", probability: 0.8 },
+      level: { type: "score", score: 0 },
+      pick: { type: "choice", choice: "a", probabilities: { a: 1 } },
+    });
+    const body = JSON.parse(transport.requests[0]!.body);
+    assert.deepEqual(body.questions.level.criteria, ["only"]);
+    assert.deepEqual(body.questions.pick.criteria, { a: "the only one" });
+    transport.assertDone();
   });
 });
 
@@ -702,5 +884,102 @@ describe("TypeSafe Jev gate: timeout and cancellation", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     controller.abort(new Error("caller cancelled"));
     await rejection;
+  });
+
+  it("removes the listener it put on the caller's signal after a success", async () => {
+    const { gate } = gateOver([{ respond: { body: OK_BODY } }]);
+    const controller = new AbortController();
+    // Before the call, so this listener is the one already registered: the
+    // gate's own must be gone again by the time the call settles.
+    controller.signal.addEventListener("abort", () => {});
+    const before = abortListenerCount(controller.signal);
+    await gate.evaluate(request, controller.signal);
+    assert.equal(
+      abortListenerCount(controller.signal),
+      before,
+      "a completed call must not leave a listener on the caller's signal",
+    );
+  });
+
+  it("removes the listener it put on the caller's signal after a response failure", async () => {
+    const { gate } = gateOver([{ respond: { body: "<html>nope</html>" } }]);
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", () => {});
+    const before = abortListenerCount(controller.signal);
+    await assert.rejects(
+      () => gate.evaluate(request, controller.signal),
+      isInvalidResponse,
+    );
+    assert.equal(
+      abortListenerCount(controller.signal),
+      before,
+      "a failed call must not leave a listener on the caller's signal",
+    );
+  });
+
+  it("removes the listener it put on the caller's signal after a transport failure", async () => {
+    const { gate } = gateOver([{
+      respond: { status: 401, body: "denied" },
+    }]);
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", () => {});
+    const before = abortListenerCount(controller.signal);
+    await assert.rejects(
+      () => gate.evaluate(request, controller.signal),
+      (error: unknown) => error instanceof ProviderAuthenticationError,
+    );
+    assert.equal(abortListenerCount(controller.signal), before);
+  });
+
+  it("does not accumulate a listener per evaluation on a reused caller signal", async () => {
+    const { gate } = gateOver([
+      { respond: { body: OK_BODY } },
+      { respond: { body: OK_BODY } },
+      { respond: { body: "<html>nope</html>" } },
+    ]);
+    // One signal for a whole turn, as a caller holds it: repeated shadow calls
+    // must not grow the listener list.
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", () => {});
+    const before = abortListenerCount(controller.signal);
+    await gate.evaluate(request, controller.signal);
+    await gate.evaluate(request, controller.signal);
+    await assert.rejects(() => gate.evaluate(request, controller.signal));
+    assert.equal(abortListenerCount(controller.signal), before);
+  });
+
+  it("still cancels when the caller aborts after a completed call", async () => {
+    // The listener is removed, not the join: an abort that arrives while a
+    // call is in flight still settles it, as the caller's abort rather than as
+    // this call's deadline.
+    const { gate } = gateOver([
+      { respond: { body: OK_BODY } },
+      { respond: { withholdHeaders: true } },
+    ]);
+    const controller = new AbortController();
+    const reason = new Error("caller cancelled");
+    await gate.evaluate(request, controller.signal);
+    const pending = gate.evaluate(request, controller.signal);
+    const rejection = assert.rejects(pending, (error: unknown) => {
+      assert.ok(error instanceof ProviderRequestAbortedError);
+      // The caller's own abort reason, carried through unchanged.
+      assert.equal(error.cause, reason);
+      return true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort(reason);
+    await rejection;
+  });
+
+  it("keeps the deadline when the caller supplies no signal", async () => {
+    const { gate } = gateOver([{ respond: { withholdHeaders: true } }], {
+      timeoutMs: 20,
+    });
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) =>
+        error instanceof ProviderUnreachableError &&
+        error.reason === "timeout",
+    );
   });
 });

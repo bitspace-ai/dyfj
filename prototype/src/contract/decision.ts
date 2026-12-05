@@ -38,7 +38,11 @@ export function isDecisionHookPoint(
  * named alternatives, or a position on a rubric.
  *
  * `criteria` is the model's rubric. A predicate may omit it; the choice and
- * score shapes require it, because their answers are named or ordered by it.
+ * score shapes require it, because their answers are named or ordered by it,
+ * and require it to name at least one alternative or level - an empty rubric
+ * asks the model to choose from nothing or score on no scale. Adapters refuse
+ * a question that violates that: the request is the caller's input, and the
+ * backend should never be asked it.
  */
 export type DecisionQuestion =
   | {

@@ -871,13 +871,29 @@ refused rather than followed.
 
 One deadline, `timeout_ms`, bounds the whole call, not just the wait for
 response headers: this is a shadow call on a small budget, and a backend that
-sends headers and then stalls its body would otherwise park the caller. The
-response body is read to a 256 KiB cap and refused past it, never truncated,
-because a cut JSON document cannot be parsed.
+sends headers and then stalls its body would otherwise park the caller. That
+deadline is joined to the caller's signal, and the join is undone when the call
+settles: a caller signal is one object for a whole turn or session, so a
+listener left behind would accumulate on it once per evaluation and hold each
+settled call's controller alive. A caller abort still settles an in-flight call
+as the caller's cancellation, and the deadline still applies when the caller
+supplies no signal. The response body is read to a 256 KiB cap and refused past
+it, never truncated, because a cut JSON document cannot be parsed.
 
 Request mapping is direct: a `predicate` question becomes a wire `noul`
 question, a `choice` a wire `choice`, a `score` a wire `score`, and the `state`
 packet goes as the wire `state`. A predicate's `criteria` stays optional.
+
+A question the wire cannot carry is refused before the request body exists, as
+the typed request error rather than the response one, because the fault is the
+caller's input and not the backend's answer: a `choice` whose `criteria` names
+no alternative (the answer names one of those keys and reports a probability
+for each, so an empty map leaves nothing to answer), a `score` whose rubric
+names no level (a score is a position through `criteria.length - 1`, so an
+empty rubric leaves no position to report), and a `score` rubric that repeats a
+level. One bad question refuses the whole request. Each message names the
+condition and quotes no caller-supplied text, and a one-alternative `choice` or
+a one-level rubric is valid input that is sent.
 
 Response validation is strict, and every failure is a typed error whose message
 names the condition and carries no part of the body:
@@ -916,10 +932,10 @@ identifier in place.
 Failures are classified as the model adapters classify them: authentication,
 rate limited, redirected, unreachable (this call's deadline included), an
 unclassified non-2xx reported by status with its body withheld, and the shape
-failure only this backend produces. A request the adapter will not send - a
-score rubric repeating a level - fails before the request exists, as its own
-typed request error, with a message that names the condition and quotes no
-caller-supplied text. All of these are `DomainError`s, so a shadow caller can
+failure only this backend produces. A request the adapter will not send - an
+empty choice criteria map, an empty score rubric, a score rubric repeating a
+level - fails before the request exists, as its own typed request error, with a
+message that names the condition and quotes no caller-supplied text. All of these are `DomainError`s, so a shadow caller can
 record a class and continue instead of relaying a foreign message.
 
 Nothing constructs a gate yet. The `[decisions]` table stays configuration

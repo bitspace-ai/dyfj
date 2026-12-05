@@ -84,10 +84,17 @@ README are tracked separately in its Revision history section.
   carries through to the contract unchanged; an absent map stays absent. A
   score question's rubric levels must be distinct, and a request that repeats
   one is refused before the request exists as a typed request error whose
-  message quotes no caller-supplied text. Usage preserves the reported output
+  message quotes no caller-supplied text; so is a request whose choice criteria
+  name no alternative or whose score rubric names no level, for the same reason
+  - those questions are unanswerable, and the caller's input error is cheaper
+  to refuse than to send. Usage preserves the reported output
   tokens while billing input only, at $0.042 per million. Failures reuse the
   shared provider classification (authentication, rate limited, redirected,
-  unreachable, an unclassified status by code alone). The `[decisions]` table
+  unreachable, an unclassified status by code alone). The listener a call
+  registers on the caller's abort signal is removed when the call settles,
+  whether it answered or threw, so a signal reused across evaluations does not
+  accumulate listeners; caller cancellation and the `timeout_ms` deadline both
+  still apply. The `[decisions]` table
   remains configuration only: no gate is constructed, no engine hook calls one
   and no event is written yet. The adapter's fixtures carry one observed
   response from a live call with synthetic text - model `jev-1.14.0`, a per-key

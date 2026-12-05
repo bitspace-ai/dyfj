@@ -14,7 +14,15 @@
  *
  * One deadline covers the whole call, not just the wait for headers. A decision
  * is a shadow call on a small budget, and a backend that sends headers and then
- * stalls its body would otherwise park the caller for good.
+ * stalls its body would otherwise park the caller for good. That deadline is
+ * joined to the caller's signal, and the join is undone when the call settles:
+ * a caller signal outlives one evaluation, so a listener left behind would
+ * accumulate on it call after call.
+ *
+ * A request the wire cannot carry is refused before it is built, as a caller
+ * input error: a choice with no alternatives, a score with no levels or with a
+ * level named twice. Those are the caller's to fix, and they are cheaper to
+ * refuse than to send.
  *
  * Failures are the shared provider failures the operator already understands -
  * unreachable, authentication, rate limited, redirected, or an unclassified
@@ -80,9 +88,19 @@ interface Deadline {
   readonly signal: AbortSignal;
   /** Whether this call's own deadline fired rather than the caller aborting. */
   elapsed(): boolean;
+  /** Release the timer, and the listener this call put on the caller's signal. */
   dispose(): void;
 }
 
+/**
+ * Join the caller's signal to this call's deadline. Every call that returns
+ * here gets both back through `dispose`, whatever the outcome: a caller signal
+ * outlives the call - it is one signal for a whole turn or session - so a
+ * listener left behind would accumulate once per evaluation on the caller's
+ * object, and each dead call's closure would hold its controller and request
+ * alive. The listener is removed rather than left to `once`, which only fires
+ * on an abort that may never come.
+ */
 function startDeadline(
   callerSignal: AbortSignal | undefined,
   timeoutMs: number,
@@ -93,22 +111,25 @@ function startDeadline(
     elapsed = true;
     controller.abort(new Error("decision gate deadline elapsed"));
   }, timeoutMs);
+  let removeCallerListener: (() => void) | undefined;
   if (callerSignal === undefined) {
     // No caller signal to join: the timer alone bounds this call.
   } else if (callerSignal.aborted) {
     controller.abort(callerSignal.reason);
   } else {
-    callerSignal.addEventListener(
-      "abort",
-      () => controller.abort(callerSignal.reason),
-      { once: true },
-    );
+    const forward = (): void => controller.abort(callerSignal.reason);
+    callerSignal.addEventListener("abort", forward, { once: true });
+    removeCallerListener = () => {
+      callerSignal.removeEventListener("abort", forward);
+    };
   }
   return {
     signal: controller.signal,
     elapsed: () => elapsed,
     dispose() {
       clearTimeout(timer);
+      removeCallerListener?.();
+      removeCallerListener = undefined;
     },
   };
 }
