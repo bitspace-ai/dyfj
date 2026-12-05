@@ -60,6 +60,42 @@ README are tracked separately in its Revision history section.
   or mode. This slice constructs no gate, initiates no decision call, writes
   no decision event and adds no agent-routing behavior.
 
+- **TypeSafe Jev decision-gate adapter (`BIT-1011`).**
+  `prototype/src/providers/decisions/` holds the one `DecisionGate` backend
+  behind the provider-neutral contract: `createTypeSafeJevGate(config, io)`
+  posts a bounded state packet and typed questions to TypeSafe's System One
+  endpoint and maps the answers back. Egress is pinned in code — the endpoint is
+  the constant `https://api.typesafe.ai/v1/systemone` and the factory takes no
+  base URL, so no table or catalog row can point the credential elsewhere. The
+  key is read from `TYPESAFE_API_KEY` through the `Env` port, and its absence
+  fails with a typed error before any request. Each call carries
+  `redirect: "error"`, is bounded end to end by the configured `timeout_ms`
+  rather than by a header-only deadline, and reads at most 256 KiB of response
+  body, refusing a larger one instead of truncating it. Questions map
+  `predicate` to wire `noul` and `choice` / `score` to their wire forms; answers
+  are validated strictly — every requested key answered with its question's wire
+  type, a `noul` probability in `[0, 1]`, a `choice` naming one of the
+  requested criteria keys with a full probability map, and a `score` within
+  `0..criteria.length - 1` with fractional values accepted — and every
+  validation failure is a typed `DomainError` that names the condition and
+  carries no part of the body. A score answer's per-level `probabilities`,
+  when the response carries one, is keyed by the rubric level's decimal 0-based
+  index and must report every level including zero-probability ones, and it
+  carries through to the contract unchanged; an absent map stays absent. A
+  score question's rubric levels must be distinct, and a request that repeats
+  one is refused before the request exists as a typed request error whose
+  message quotes no caller-supplied text. Usage preserves the reported output
+  tokens while billing input only, at $0.042 per million. Failures reuse the
+  shared provider classification (authentication, rate limited, redirected,
+  unreachable, an unclassified status by code alone). The `[decisions]` table
+  remains configuration only: no gate is constructed, no engine hook calls one
+  and no event is written yet. The adapter's fixtures carry one observed
+  response from a live call with synthetic text - model `jev-1.14.0`, a per-key
+  `answers` map typed `noul` / `choice` / `score`, `confidence` on the choice
+  and score answers, a level-indexed `legend` and `probabilities` on the score
+  answer, and `usage.input_tokens` / `usage.output_tokens` - which is what pins
+  the field names and the fractional-score and usage handling.
+
 - **One decision contract is recorded for Workbench permissions.** README
   Section 1 ("Authority and policy") and
   `docs/adr/0002-one-decision-contract-for-workbench-permissions.md` now state

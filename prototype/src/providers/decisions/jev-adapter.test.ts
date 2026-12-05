@@ -1,0 +1,706 @@
+// The TypeSafe Jev `DecisionGate` adapter over the scripted `HttpTransport`.
+// Nothing here reaches the network: every exchange is scripted, the credential
+// comes from `MapEnv`, and time comes from `ManualClock`.
+//
+// The response fixtures are pinned to one observed response: a live call with
+// synthetic text against TypeSafe's System One endpoint, made by the operator,
+// returning model `jev-1.14.0`. Every field name below is one that response
+// carried. The synthetic state and questions are the ones the canary sent, so
+// the whole body is reproducible from this file.
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { ManualClock } from "../../../testing/fakes/manual-clock.ts";
+import { MapEnv } from "../../../testing/fakes/map-env.ts";
+import {
+  type RecordedRequest,
+  ScriptedHttpTransport,
+} from "../../../testing/fakes/scripted-http-transport.ts";
+import {
+  type DecisionQuestion,
+  type DecisionRequest,
+  DomainError,
+} from "../../contract/mod.ts";
+import {
+  HostedProviderCredentialMissingError,
+  ProviderAuthenticationError,
+  ProviderRedirectedError,
+  ProviderUnreachableError,
+} from "../errors.ts";
+import {
+  createTypeSafeJevGate,
+  DecisionGateRequestInvalidError,
+  DecisionGateResponseInvalidError,
+  JEV_ENDPOINT,
+  JEV_REQUEST_INVALID,
+  JEV_RESPONSE_INVALID,
+  TYPESAFE_JEV_PROVIDER,
+} from "./jev-adapter.ts";
+
+// --- fixtures ---------------------------------------------------------------
+
+/** Synthetic state: no Workbench session, prompt or tool output is involved. */
+const SYNTHETIC_STATE =
+  "A support ticket reads: my payouts have been failing since Tuesday.";
+
+const QUESTIONS: Readonly<Record<string, DecisionQuestion>> = {
+  is_urgent: {
+    type: "predicate",
+    instructions: "Does this message express urgency?",
+  },
+  department: {
+    type: "choice",
+    instructions: "Which team owns this?",
+    criteria: {
+      billing: "Money in or out, invoices, payouts",
+      technical: "Product defects and integration errors",
+    },
+  },
+  frustration: {
+    type: "score",
+    instructions: "How frustrated is the customer?",
+    criteria: ["calm", "annoyed", "upset", "angry", "furious"],
+  },
+};
+
+const request: DecisionRequest = Object.freeze({
+  hookPoint: "pre_turn",
+  state: SYNTHETIC_STATE,
+  questions: QUESTIONS,
+});
+
+const FRUSTRATION_LEVELS = ["calm", "annoyed", "upset", "angry", "furious"];
+
+/**
+ * The observed canary response, verbatim. One answer of each wire type, the
+ * model version the backend reported, and input and output token counts.
+ *
+ * The score answer carries both `legend` (level index to rubric label) and
+ * per-level `probabilities` keyed by the same index. The contract's optional
+ * `score.probabilities` is keyed that way too, so the map carries through as
+ * the wire sent it - every level present, the zero-probability ones included -
+ * and `legend` is the label lookup the contract does not need.
+ */
+const CANARY_BODY =
+  '{"model":"jev-1.14.0","answers":{"is_urgent":{"type":"noul","noul":0.6},' +
+  '"department":{"type":"choice","choice":"billing","confidence":1,' +
+  '"probabilities":{"billing":1,"technical":0}},"frustration":{"type":"score",' +
+  '"score":0.82,"confidence":0.64,"legend":{"0":"calm","1":"annoyed",' +
+  '"2":"upset","3":"angry","4":"furious"},"probabilities":{"0":0.31,' +
+  '"1":0.57,"2":0.12,"3":0,"4":0}}},"usage":{"input_tokens":397,' +
+  '"output_tokens":66}}';
+
+const OK_BODY = JSON.stringify({
+  model: "jev-1.14.0",
+  answers: {
+    is_urgent: { type: "noul", noul: 0.95 },
+    department: {
+      type: "choice",
+      choice: "billing",
+      probabilities: { billing: 0.88, technical: 0.12 },
+      confidence: 0.76,
+    },
+    frustration: {
+      type: "score",
+      score: 2.67,
+      legend: {
+        "0": "calm",
+        "1": "annoyed",
+        "2": "upset",
+        "3": "angry",
+        "4": "furious",
+      },
+      confidence: 0.61,
+    },
+  },
+  usage: { input_tokens: 250_000, output_tokens: 42 },
+});
+
+function gateOver(
+  script: ConstructorParameters<typeof ScriptedHttpTransport>[0],
+  options: {
+    env?: Record<string, string>;
+    readings?: readonly number[];
+    timeoutMs?: number;
+  } = {},
+) {
+  const transport = new ScriptedHttpTransport(script);
+  const env = new MapEnv(options.env ?? { TYPESAFE_API_KEY: "ts-test-key" });
+  const clock = new ManualClock({ readings: options.readings });
+  const gate = createTypeSafeJevGate(
+    { model: "jev-latest", timeoutMs: options.timeoutMs ?? 3_000 },
+    { fetch: transport.fetch, env, clock },
+  );
+  return { gate, transport, env, clock };
+}
+
+/** One-question request, so a fixture needs only the answer under test. */
+function singleQuestion(
+  question: DecisionQuestion,
+  hookPoint: "pre_turn" | "post_tool" = "pre_turn",
+): DecisionRequest {
+  return {
+    hookPoint,
+    state: "synthetic",
+    questions: { q: question },
+  };
+}
+
+function singleAnswer(scriptBody: string) {
+  return gateOver([{ respond: { body: scriptBody } }]);
+}
+
+function singleAnswerBody(answer: unknown, usage: unknown): string {
+  return JSON.stringify({ answers: { q: answer }, usage });
+}
+
+function expectPinnedRequest(recorded: RecordedRequest): void {
+  assert.equal(recorded.url, JEV_ENDPOINT);
+  assert.equal(recorded.method, "POST");
+  assert.equal(recorded.headers["authorization"], "Bearer ts-test-key");
+  assert.equal(recorded.headers["content-type"], "application/json");
+  assert.equal(recorded.redirect, "error");
+}
+
+function isInvalidResponse(error: unknown): boolean {
+  return error instanceof DomainError &&
+    error.message.startsWith(JEV_RESPONSE_INVALID);
+}
+
+// --- request mapping --------------------------------------------------------
+
+describe("TypeSafe Jev gate: request mapping", () => {
+  it("posts to the pinned endpoint with the pinned headers", async () => {
+    const { gate, transport } = gateOver([{ respond: { body: OK_BODY } }]);
+    await gate.evaluate(request);
+    expectPinnedRequest(transport.requests[0]!);
+    transport.assertDone();
+  });
+
+  it("maps the three question shapes and the state packet into the wire body", async () => {
+    const { gate, transport } = gateOver([{ respond: { body: OK_BODY } }]);
+    await gate.evaluate(request);
+    const body = JSON.parse(transport.requests[0]!.body);
+    assert.equal(body.state, SYNTHETIC_STATE);
+    assert.equal(body.model, "jev-latest");
+    assert.deepEqual(body.questions.is_urgent, {
+      type: "noul",
+      instructions: "Does this message express urgency?",
+    });
+    assert.deepEqual(body.questions.department, {
+      type: "choice",
+      instructions: "Which team owns this?",
+      criteria: {
+        billing: "Money in or out, invoices, payouts",
+        technical: "Product defects and integration errors",
+      },
+    });
+    assert.deepEqual(body.questions.frustration, {
+      type: "score",
+      instructions: "How frustrated is the customer?",
+      criteria: FRUSTRATION_LEVELS,
+    });
+    transport.assertDone();
+  });
+
+  it("sends a predicate's criteria when the question carries them", async () => {
+    const question: DecisionQuestion = {
+      type: "predicate",
+      instructions: "Does this express urgency?",
+      criteria: { urgency: "Needs action today" },
+    };
+    const { gate, transport } = singleAnswer(
+      singleAnswerBody({ type: "noul", noul: 0.4 }, {
+        input_tokens: 10,
+        output_tokens: 0,
+      }),
+    );
+    await gate.evaluate(singleQuestion(question));
+    const body = JSON.parse(transport.requests[0]!.body);
+    assert.deepEqual(body.questions.q.criteria, {
+      urgency: "Needs action today",
+    });
+    transport.assertDone();
+  });
+
+  it("names itself with the provider and the configured model", () => {
+    const { gate } = gateOver([]);
+    assert.equal(gate.provider, TYPESAFE_JEV_PROVIDER);
+    assert.equal(gate.provider, "typesafe-jev");
+    assert.equal(gate.model, "jev-latest");
+  });
+});
+
+// --- response mapping -------------------------------------------------------
+
+describe("TypeSafe Jev gate: response mapping", () => {
+  it("reads the observed canary response into one evaluation", async () => {
+    const { gate, transport } = gateOver([{ respond: { body: CANARY_BODY } }]);
+    const evaluation = await gate.evaluate(request);
+    assert.deepEqual(evaluation, {
+      provider: TYPESAFE_JEV_PROVIDER,
+      model: "jev-1.14.0",
+      hookPoint: "pre_turn",
+      answers: {
+        is_urgent: { type: "predicate", probability: 0.6 },
+        department: {
+          type: "choice",
+          choice: "billing",
+          probabilities: { billing: 1, technical: 0 },
+          confidence: 1,
+        },
+        // Fractional on a five-level rubric, carrying the wire's per-level
+        // probabilities keyed by rubric index.
+        frustration: {
+          type: "score",
+          score: 0.82,
+          probabilities: { "0": 0.31, "1": 0.57, "2": 0.12, "3": 0, "4": 0 },
+          confidence: 0.64,
+        },
+      },
+      usage: {
+        inputTokens: 397,
+        outputTokens: 66,
+        costUsd: (397 / 1_000_000) * 0.042,
+      },
+      durationMs: evaluation.durationMs,
+    });
+    assert.equal(typeof evaluation.durationMs, "number");
+    transport.assertDone();
+  });
+
+  it("maps noul to a predicate probability and choice to its key and distribution", async () => {
+    const { gate } = gateOver([{ respond: { body: OK_BODY } }]);
+    const evaluation = await gate.evaluate(request);
+    assert.deepEqual(evaluation.answers.is_urgent, {
+      type: "predicate",
+      probability: 0.95,
+    });
+    assert.deepEqual(evaluation.answers.department, {
+      type: "choice",
+      choice: "billing",
+      probabilities: { billing: 0.88, technical: 0.12 },
+      confidence: 0.76,
+    });
+    assert.equal(evaluation.hookPoint, "pre_turn");
+    assert.equal(evaluation.provider, "typesafe-jev");
+  });
+
+  it("carries a score's per-level probabilities through, keyed by rubric index", async () => {
+    const { gate } = gateOver([{ respond: { body: CANARY_BODY } }]);
+    const evaluation = await gate.evaluate(request);
+    assert.deepEqual(evaluation.answers.frustration, {
+      type: "score",
+      score: 0.82,
+      probabilities: { "0": 0.31, "1": 0.57, "2": 0.12, "3": 0, "4": 0 },
+      confidence: 0.64,
+    });
+  });
+
+  it("accepts a fractional score with no per-level probabilities", async () => {
+    const { gate } = gateOver([{ respond: { body: OK_BODY } }]);
+    const evaluation = await gate.evaluate(request);
+    assert.deepEqual(evaluation.answers.frustration, {
+      type: "score",
+      score: 2.67,
+      confidence: 0.61,
+    });
+  });
+
+  it("accepts both rubric endpoints and a probability-weighted value", async () => {
+    for (const score of [0, 1.43, 4]) {
+      const { gate } = singleAnswer(
+        singleAnswerBody({ type: "score", score }, {
+          input_tokens: 10,
+          output_tokens: 0,
+        }),
+      );
+      const evaluation = await gate.evaluate(
+        singleQuestion({
+          type: "score",
+          instructions: "How bad?",
+          criteria: FRUSTRATION_LEVELS,
+        }),
+      );
+      assert.deepEqual(evaluation.answers.q, { type: "score", score });
+    }
+  });
+
+  it("reports the model the backend ran", async () => {
+    const { gate } = gateOver([{ respond: { body: OK_BODY } }]);
+    const evaluation = await gate.evaluate(request);
+    assert.equal(evaluation.model, "jev-1.14.0");
+  });
+
+  it("falls back to the configured model when the response names none", async () => {
+    const { gate } = singleAnswer(
+      JSON.stringify({
+        answers: { q: { type: "noul", noul: 0.2 } },
+        usage: { input_tokens: 10, output_tokens: 0 },
+      }),
+    );
+    const evaluation = await gate.evaluate(
+      singleQuestion({ type: "predicate", instructions: "Is it urgent?" }),
+    );
+    assert.equal(evaluation.model, "jev-latest");
+  });
+
+  it("preserves reported output tokens and bills input only, at $0.042 per million", async () => {
+    const { gate } = gateOver([{ respond: { body: OK_BODY } }]);
+    const evaluation = await gate.evaluate(request);
+    assert.equal(evaluation.usage.inputTokens, 250_000);
+    assert.equal(evaluation.usage.outputTokens, 42);
+    assert.ok(
+      Math.abs(evaluation.usage.costUsd - 0.0105) < 1e-12,
+      `costUsd ${evaluation.usage.costUsd} != 0.0105`,
+    );
+  });
+
+  it("treats absent output tokens as zero and reports elapsed time", async () => {
+    const withClock = gateOver(
+      [{
+        respond: {
+          body: JSON.stringify({
+            answers: { q: { type: "noul", noul: 0.2 } },
+            usage: { input_tokens: 1_000_000 },
+          }),
+        },
+      }],
+      { readings: [1_000, 1_750] },
+    );
+    const evaluation = await withClock.gate.evaluate(
+      singleQuestion({ type: "predicate", instructions: "Is it urgent?" }),
+    );
+    assert.equal(evaluation.usage.outputTokens, 0);
+    assert.equal(evaluation.usage.costUsd, 0.042);
+    assert.equal(evaluation.durationMs, 750);
+  });
+});
+
+// --- credential -------------------------------------------------------------
+
+describe("TypeSafe Jev gate: credential", () => {
+  it("fails with a typed error naming TYPESAFE_API_KEY, and sends nothing", async () => {
+    const { gate, transport } = gateOver([], { env: {} });
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => {
+        assert.ok(error instanceof HostedProviderCredentialMissingError);
+        assert.equal(error.envVar, "TYPESAFE_API_KEY");
+        assert.match(error.message, /TYPESAFE_API_KEY/);
+        return true;
+      },
+    );
+    assert.equal(
+      transport.requests.length,
+      0,
+      "an unauthenticated request must not be sent",
+    );
+  });
+});
+
+// --- rejections -------------------------------------------------------------
+
+describe("TypeSafe Jev gate: rejections", () => {
+  it("classifies a refused credential as a provider authentication failure", async () => {
+    const { gate } = gateOver([{ respond: { status: 401, body: "denied" } }]);
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => error instanceof ProviderAuthenticationError,
+    );
+  });
+
+  it("reports an unclassified non-2xx by status, withholding the body", async () => {
+    const { gate } = gateOver([{
+      respond: { status: 500, body: '{"error":"internal detail"}' },
+    }]);
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => {
+        assert.ok(error instanceof DomainError);
+        assert.match(error.message, /HTTP 500/);
+        assert.ok(!error.message.includes("internal detail"));
+        return true;
+      },
+    );
+  });
+
+  it("refuses a redirect response", async () => {
+    const { gate } = gateOver([{ respond: { status: 307, body: "" } }]);
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => error instanceof ProviderRedirectedError,
+    );
+  });
+
+  it("rejects a body that is not JSON", async () => {
+    const { gate } = gateOver([{ respond: { body: "<html>nope</html>" } }]);
+    await assert.rejects(() => gate.evaluate(request), isInvalidResponse);
+  });
+
+  it("rejects a response with no answers object", async () => {
+    const { gate } = gateOver([{
+      respond: { body: JSON.stringify({ usage: { input_tokens: 5 } }) },
+    }]);
+    await assert.rejects(() => gate.evaluate(request), isInvalidResponse);
+  });
+
+  it("rejects a response missing a requested question", async () => {
+    const { gate } = gateOver([{
+      respond: {
+        body: JSON.stringify({
+          answers: {
+            is_urgent: { type: "noul", noul: 0.9 },
+            department: {
+              type: "choice",
+              choice: "billing",
+              probabilities: { billing: 0.9, technical: 0.1 },
+            },
+          },
+          usage: { input_tokens: 10, output_tokens: 0 },
+        }),
+      },
+    }]);
+    await assert.rejects(() => gate.evaluate(request), isInvalidResponse);
+  });
+
+  it("rejects an answer whose shape does not match the question", async () => {
+    const { gate } = gateOver([{
+      respond: {
+        body: JSON.stringify({
+          answers: {
+            is_urgent: { type: "noul", noul: 0.9 },
+            department: {
+              type: "choice",
+              choice: "billing",
+              probabilities: { billing: 0.9, technical: 0.1 },
+            },
+            frustration: { type: "noul", noul: 0.3 },
+          },
+          usage: { input_tokens: 10, output_tokens: 0 },
+        }),
+      },
+    }]);
+    await assert.rejects(() => gate.evaluate(request), isInvalidResponse);
+  });
+
+  it("rejects a probability outside 0..1", async () => {
+    const { gate } = singleAnswer(
+      singleAnswerBody({ type: "noul", noul: 1.4 }, {
+        input_tokens: 10,
+        output_tokens: 0,
+      }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "predicate",
+        instructions: "Is it urgent?",
+      })),
+      isInvalidResponse,
+    );
+  });
+
+  it("rejects a choice that is not one of the requested keys", async () => {
+    const question: DecisionQuestion = {
+      type: "choice",
+      instructions: "Which team?",
+      criteria: { billing: "money", technical: "defects" },
+    };
+    const { gate } = singleAnswer(
+      singleAnswerBody({
+        type: "choice",
+        choice: "sales",
+        probabilities: { billing: 0.9, technical: 0.1 },
+      }, { input_tokens: 10, output_tokens: 0 }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion(question)),
+      isInvalidResponse,
+    );
+  });
+
+  it("rejects a choice whose probabilities do not cover the criteria keys", async () => {
+    const question: DecisionQuestion = {
+      type: "choice",
+      instructions: "Which team?",
+      criteria: { billing: "money", technical: "defects" },
+    };
+    const { gate } = singleAnswer(
+      singleAnswerBody({
+        type: "choice",
+        choice: "billing",
+        probabilities: { billing: 1 },
+      }, { input_tokens: 10, output_tokens: 0 }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion(question)),
+      isInvalidResponse,
+    );
+  });
+
+  it("rejects a score below 0 or above criteria.length-1", async () => {
+    for (const score of [-0.1, 4.1]) {
+      const question: DecisionQuestion = {
+        type: "score",
+        instructions: "How bad?",
+        criteria: FRUSTRATION_LEVELS,
+      };
+      const { gate } = singleAnswer(
+        singleAnswerBody({ type: "score", score }, {
+          input_tokens: 10,
+          output_tokens: 0,
+        }),
+      );
+      await assert.rejects(
+        () => gate.evaluate(singleQuestion(question)),
+        isInvalidResponse,
+        `score ${score} should be rejected`,
+      );
+    }
+  });
+
+  it("rejects a score answer that does not carry every rubric level", async () => {
+    const { gate } = singleAnswer(
+      singleAnswerBody({
+        type: "score",
+        score: 1.5,
+        probabilities: { "0": 0.4, "1": 0.6 },
+      }, { input_tokens: 10, output_tokens: 0 }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "score",
+        instructions: "How bad?",
+        criteria: FRUSTRATION_LEVELS,
+      })),
+      isInvalidResponse,
+    );
+  });
+
+  it("rejects a score answer whose probabilities are not keyed by rubric index", async () => {
+    const { gate } = singleAnswer(
+      singleAnswerBody({
+        type: "score",
+        score: 1.5,
+        probabilities: {
+          calm: 0.4,
+          annoyed: 0.6,
+          upset: 0,
+          angry: 0,
+          furious: 0,
+        },
+      }, { input_tokens: 10, output_tokens: 0 }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "score",
+        instructions: "How bad?",
+        criteria: FRUSTRATION_LEVELS,
+      })),
+      isInvalidResponse,
+    );
+  });
+
+  it("rejects a score probability outside 0..1", async () => {
+    const { gate } = singleAnswer(
+      singleAnswerBody({
+        type: "score",
+        score: 1.5,
+        probabilities: { "0": 1.4, "1": 0.6, "2": 0, "3": 0, "4": 0 },
+      }, { input_tokens: 10, output_tokens: 0 }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "score",
+        instructions: "How bad?",
+        criteria: FRUSTRATION_LEVELS,
+      })),
+      isInvalidResponse,
+    );
+  });
+
+  it("rejects a score question whose rubric repeats a level, before sending", async () => {
+    const { gate, transport } = singleAnswer(
+      singleAnswerBody({ type: "score", score: 0.5 }, {
+        input_tokens: 10,
+        output_tokens: 0,
+      }),
+    );
+    await assert.rejects(
+      () => gate.evaluate(singleQuestion({
+        type: "score",
+        instructions: "How bad?",
+        criteria: ["calm", "upset", "calm"],
+      })),
+      (error: unknown) => {
+        // Caller input, not a backend answer: the request error class, never
+        // the response one.
+        assert.ok(error instanceof DecisionGateRequestInvalidError);
+        assert.ok(!(error instanceof DecisionGateResponseInvalidError));
+        // The message names the condition and quotes nothing the caller sent -
+        // not the question key, not the instructions, not a level. It is the
+        // fixed text, so there is nothing else in it to leak.
+        assert.equal(
+          error.message,
+          `${JEV_REQUEST_INVALID}: ` +
+            "a score question's rubric levels must be distinct",
+        );
+        return true;
+      },
+    );
+    assert.equal(
+      transport.requests.length,
+      0,
+      "a duplicate rubric level must be refused before the request is sent",
+    );
+  });
+
+  it("rejects a response body past the 256 KiB bound", async () => {
+    const { gate } = gateOver([{
+      respond: { body: `{"answers":{},"pad":"${"x".repeat(300 * 1024)}"}` },
+    }]);
+    await assert.rejects(() => gate.evaluate(request), isInvalidResponse);
+  });
+});
+
+// --- timeout and cancellation ----------------------------------------------
+
+describe("TypeSafe Jev gate: timeout and cancellation", () => {
+  it("fails as an unreachable provider when the deadline elapses first", async () => {
+    const { gate } = gateOver([{ respond: { withholdHeaders: true } }], {
+      timeoutMs: 20,
+    });
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => {
+        assert.ok(error instanceof ProviderUnreachableError);
+        assert.equal(error.reason, "timeout");
+        assert.match(error.message, /20ms/);
+        return true;
+      },
+    );
+  });
+
+  it("rejects an already-aborted call without sending a request", async () => {
+    const { gate, transport } = gateOver([{ respond: { body: OK_BODY } }]);
+    const controller = new AbortController();
+    controller.abort(new Error("caller cancelled"));
+    await assert.rejects(
+      () => gate.evaluate(request, controller.signal),
+      (error: unknown) => error instanceof Error,
+    );
+    assert.equal(transport.requests.length, 0);
+  });
+
+  it("rejects when the caller aborts mid-flight", async () => {
+    const { gate } = gateOver([{ respond: { withholdHeaders: true } }], {
+      timeoutMs: 5_000,
+    });
+    const controller = new AbortController();
+    const pending = gate.evaluate(request, controller.signal);
+    const rejection = assert.rejects(pending);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort(new Error("caller cancelled"));
+    await rejection;
+  });
+});
