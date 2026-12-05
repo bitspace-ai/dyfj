@@ -57,10 +57,7 @@ import {
   type ProviderTarget,
   ProviderUnreachableError,
 } from "../errors.ts";
-import {
-  isAbortFromSignal,
-  ProviderRequestAbortedError,
-} from "../shared/abort.ts";
+import { ProviderRequestAbortedError } from "../shared/abort.ts";
 import { readBoundedErrorBody } from "../shared/error-body.ts";
 import {
   providerFetchFailure,
@@ -285,16 +282,22 @@ export function createTypeSafeJevGate(
         }
         const text = await readBoundedBody(response, JEV_MAX_RESPONSE_BYTES)
           .catch((error: unknown) => {
+            // The deadline and the cap's own refusal are decided here, before
+            // anything is read as a transport failure.
             if (deadline.elapsed()) throw deadlineElapsed(config.timeoutMs);
             if (error instanceof DecisionGateResponseInvalidError) throw error;
-            // The caller's abort is reported as the same typed cancellation
-            // whether it lands before the headers, during the body read, or
-            // after them, so a shadow caller's `instanceof` check sees one
-            // class for one cause.
-            if (isAbortFromSignal(error, signal)) {
-              callerAborted(error, now() - started);
-            }
-            throw new DecisionGateResponseInvalidError("body read failed");
+            // The caller's abort is the same typed cancellation wherever it
+            // lands - before the headers, after them, or during this read - so
+            // a shadow caller's `instanceof` check sees one class for one
+            // cause. Asked of the signal rather than matched against the read's
+            // error, because a stream surfaces an abort as its own reason and
+            // the reason is not always an object the reader produced.
+            if (signal?.aborted) callerAborted(signal.reason, now() - started);
+            // Everything else a body read can fail with - a reset mid-read, a
+            // broken stream - is classified by the same shared helper the other
+            // adapters use, so a transport failure is reported as one here
+            // rather than as this backend's shape failure.
+            return providerFetchFailure(TARGET, error, signal, now, started);
           });
         const evaluation = readJevEvaluation(
           parseJson(text),

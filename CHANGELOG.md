@@ -69,12 +69,17 @@ README are tracked separately in its Revision history section.
   is pinned in code — the endpoint is the constant
   `https://api.typesafe.ai/v1/systemone` and the factory takes no base URL, so
   no table or catalog row can point the credential elsewhere. The
-  key is read from `TYPESAFE_API_KEY` through the `Env` port and trimmed before
-  use, so a stray newline from a resolver or `.env` file cannot become an
-  invalid header value, and its absence fails with a typed error before any
-  request. Each call carries `redirect: "error"`, is bounded end to end by the
-  configured `timeout_ms` rather than by a header-only deadline, and refuses a
-  response body past a 256 KiB cap instead of truncating it. Questions map
+  key is read from `TYPESAFE_API_KEY` through the `Env` port and trimmed of
+  leading and trailing whitespace before use, so a stray newline from a resolver
+  or `.env` file cannot become an invalid header value, and an empty result
+  fails with a typed error before any request. Each call carries
+  `redirect: "error"` and is bounded end to end by the configured `timeout_ms`
+  rather than by a header-only deadline. A 2xx body is a JSON document, so it is
+  refused past a 256 KiB cap rather than truncated; a non-2xx body is
+  diagnostic text the shared classifier matches and never relays, so it goes
+  through the shared truncating reader. A body read that fails part-way is
+  classified by the shared provider-failure helper, not as this backend's shape
+  failure. Questions map
   `predicate` to wire `noul` and `choice` / `score` to their wire forms; answers
   are validated strictly — every requested key answered with its question's wire
   type, a `noul` probability in `[0, 1]`, a `choice` naming one of the
@@ -87,12 +92,15 @@ README are tracked separately in its Revision history section.
   index and must report every level including zero-probability ones, and it
   carries through to the contract unchanged; an absent map stays absent. The
   response's model identifier is carried only when it is at most 256 characters
-  and shaped like a model name, and otherwise the configured identifier stands
-  in, so a hostile response cannot put control characters or markup into an
-  evaluation. Reported token counts must be non-negative safe integers within
-  the schema's `INT UNSIGNED` ceiling (`JEV_MAX_REPORTED_TOKENS`); anything else
-  reads as zero rather than reaching `costUsd` and a spend row as an
-  untrustworthy figure.
+  - the bound the configuration places on a configured identifier - and shaped
+  like a model name, checked for shape and length only and not matched against
+  the request or the catalog; otherwise the configured identifier stands in, so
+  a hostile response cannot put control characters or markup into an evaluation.
+  Reported token counts must be non-negative safe integers within
+  `JEV_MAX_REPORTED_TOKENS`, which is `2^32 - 1`, the ceiling the canonical
+  schema's `INT UNSIGNED` token columns carry, so an accepted count fits the
+  column a recorded evaluation would write it to; anything else reads as zero
+  rather than reaching `costUsd` and a spend row as an untrustworthy figure.
 
   A question the adapter will not send is refused before the request body
   exists, as the typed request error rather than the response one, with a

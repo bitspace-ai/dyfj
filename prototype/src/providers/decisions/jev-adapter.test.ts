@@ -26,6 +26,7 @@ import {
   HostedProviderCredentialMissingError,
   ProviderAuthenticationError,
   ProviderRedirectedError,
+  ProviderRequestFailedError,
   ProviderUnreachableError,
 } from "../errors.ts";
 import { ProviderRequestAbortedError } from "../shared/abort.ts";
@@ -1155,10 +1156,13 @@ describe("TypeSafe Jev gate: timeout and cancellation", () => {
     await rejection;
   });
 
-  it("keeps the deadline ahead of a caller abort that arrives after it", async () => {
-    // The deadline fired first, so the failure is the timeout, not the
-    // cancellation: `elapsed` is what decides, and the caller's abort is only
-    // ever reported when it got there first.
+  it("reports the timeout when the deadline fired before the caller aborted", async () => {
+    // The deadline fired first and the call had already settled as the timeout
+    // by the time the caller aborted, so this pins the timeout report on that
+    // ordering. It does not reach the branch where both flags are true inside
+    // one classification: the rejection happens before the late abort lands.
+    // The pinned pair of flags is covered in "reports the timeout when the
+    // deadline and the caller abort are both set at once" below.
     const { gate } = gateOver([{ respond: { withholdHeaders: true } }], {
       timeoutMs: 10,
     });
@@ -1174,6 +1178,85 @@ describe("TypeSafe Jev gate: timeout and cancellation", () => {
     await new Promise((resolve) => setTimeout(resolve, 40));
     controller.abort(new Error("caller cancelled"));
     await rejection;
+  });
+
+  it("reports the timeout when the deadline and the caller abort are both set at once", async () => {
+    // The one classification that sees both flags true. The body is a stream the
+    // test settles by hand, so it can hold the read open until the deadline has
+    // fired and the caller has aborted, then fail it: by then
+    // `deadline.elapsed()` and `signal.aborted` are both true, and the deadline
+    // is what decides.
+    let fail: ((error: unknown) => void) | undefined;
+    const stalledBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"answers":'));
+        fail = (error: unknown) => controller.error(error);
+      },
+    });
+    const { gate } = gateOver([{
+      respond: () => new Response(stalledBody, { status: 200 }),
+    }], { timeoutMs: 10 });
+    const controller = new AbortController();
+    const rejection = assert.rejects(
+      gate.evaluate(request, controller.signal),
+      (error: unknown) => {
+        assert.ok(error instanceof ProviderUnreachableError);
+        assert.equal(error.reason, "timeout");
+        return true;
+      },
+    );
+    // Both conditions, set before the read settles: the deadline elapses, then
+    // the caller aborts, and only then does the body fail.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    controller.abort(new Error("caller cancelled"));
+    assert.equal(controller.signal.aborted, true);
+    fail!(new Error("body failed after both"));
+    await rejection;
+  });
+
+  it("classifies a body read that resets mid-stream as a transport failure", async () => {
+    // A body that dies part-way is not this backend's shape failure: it is the
+    // provider or the network going away, and the shared classifier names it.
+    const resetting = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"answers":'));
+        controller.error(new Error("connection reset by peer"));
+      },
+    });
+    const { gate } = gateOver([{
+      respond: () => new Response(resetting, { status: 200 }),
+    }]);
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => {
+        assert.ok(error instanceof ProviderUnreachableError);
+        assert.equal(error.reason, "network");
+        return true;
+      },
+    );
+  });
+
+  it("classifies an unrecognised body read failure as an unclassified request failure", async () => {
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("no idea what happened"));
+      },
+    });
+    const { gate } = gateOver([{
+      respond: () => new Response(broken, { status: 200 }),
+    }]);
+    await assert.rejects(
+      () => gate.evaluate(request),
+      (error: unknown) => {
+        // Not the response-shape class: the body never arrived intact, so it was
+        // never read as a document.
+        assert.ok(error instanceof ProviderRequestFailedError);
+        assert.ok(!(error instanceof DecisionGateResponseInvalidError));
+        assert.ok(error.message.includes("typesafe-jev"));
+        assert.ok(!error.message.includes("no idea what happened"));
+        return true;
+      },
+    );
   });
 
   it("fails as an unreachable timeout when the body stalls after headers on a 2xx", async () => {

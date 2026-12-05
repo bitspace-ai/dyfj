@@ -865,11 +865,11 @@ Egress is pinned in code, not configuration. The endpoint is a constant,
 `POST https://api.typesafe.ai/v1/systemone`, and the factory takes no base URL,
 so no table, catalog row or operator key can send a credential or a state packet
 anywhere else. The key is read from `TYPESAFE_API_KEY` through the `Env` port
-and trimmed before use, so a stray newline from a resolver or `.env` file cannot
-turn the header into an invalid value the platform rejects opaquely; when it is
-absent or blank the gate fails with a typed error naming the variable and sends
-nothing. Each request carries `redirect: "error"`, so a redirect is refused
-rather than followed.
+and trimmed - leading and trailing whitespace removed - before use, so a stray
+newline or indent from a resolver or `.env` file cannot turn the header into an
+invalid value the platform rejects opaquely; when what remains is empty the gate
+fails with a typed error naming the variable and sends nothing. Each request
+carries `redirect: "error"`, so a redirect is refused rather than followed.
 
 One deadline, `timeout_ms`, bounds the whole call, not just the wait for
 response headers: this is a shadow call on a small budget, and a backend that
@@ -888,8 +888,17 @@ the body read - and a deadline that fires settles as the shared
 `ProviderUnreachableError` with reason `timeout`. One cause, one class:
 `ProviderRequestAbortedError` is an `Error` carrying the caller's own reason as
 its cause, not a `DomainError`, and every other failure below is a
-`DomainError`. The response body is read to a 256 KiB cap and refused one byte
-past it, never truncated, because a cut JSON document cannot be parsed.
+`DomainError`.
+
+The two response paths read their bodies differently, and the difference is the
+point. A 2xx body is a JSON document that has to parse, so it is read to a
+256 KiB cap and refused one byte past it rather than truncated: a cut document
+cannot be parsed, and a truncated one read as a short one would be worse. A
+non-2xx body is diagnostic text the shared classifier matches and never relays,
+so it goes through the shared truncating reader, which keeps its own bound and
+reports a cut read as truncation. A body read that fails on the way - a reset
+mid-stream, a broken stream - is classified by the same shared helper the model
+adapters use, not as this backend's shape failure.
 
 Request mapping is direct: a `predicate` question becomes a wire `noul`
 question, a `choice` a wire `choice`, a `score` a wire `score`, and the `state`
@@ -948,21 +957,25 @@ maps indices back to labels with a collision, and the adapter does not spend a
 call to find that out.
 
 The response's `model` identifier is carried only when it is at most 256
-characters - the same bound the configuration places on a configured identifier
-- and matches a model name's shape: a letter or digit first, then letters,
-digits and `-`, `_`, `.`, `:`, `/`, `+`. Anything else, including whitespace,
-a control character or markup, leaves the configured identifier in place. The
-identifier reaches an evaluation and, once one is recorded, an event row, so a
-hostile response must not be able to put its own text there.
+characters and shaped like a model name: a letter or digit first, then letters,
+digits and `-`, `_`, `.`, `:`, `/`, `+`. The 256 characters are the bound the
+configuration already places on a configured identifier. Anything else,
+including whitespace, a control character or markup, leaves the configured
+identifier in place; the identifier is not matched against the request or the
+catalog, only checked for shape and length. It reaches an evaluation and, once
+one is recorded, an event row, so a hostile response must not be able to put its
+own text there.
 
 Usage preserves the backend's reported output tokens even though output is
 billed at $0.00, and computes `costUsd` from input tokens at $0.042 per
 million. A reported count must be a non-negative safe integer within
-`JEV_MAX_REPORTED_TOKENS` (the schema's `INT UNSIGNED` ceiling); an absent,
-fractional, negative, unrepresentable or over-ceiling count reads as zero rather
-than failing the evaluation or reaching `costUsd` as a figure no arithmetic on
-it can be trusted for. A response that names no usable model leaves the
-configured identifier in place.
+`JEV_MAX_REPORTED_TOKENS`, which is `2^32 - 1`: the ceiling the canonical
+schema's `INT UNSIGNED` token columns carry, so a count accepted here fits the
+column a recorded evaluation would write it to. An absent, fractional,
+negative, unrepresentable or over-ceiling count reads as zero rather than
+failing the evaluation or reaching `costUsd` as a figure no arithmetic on it can
+be trusted for. A response that names no usable model leaves the configured
+identifier in place.
 
 Failures are classified as the model adapters classify them: authentication,
 rate limited, redirected, unreachable (this call's deadline included), and an
