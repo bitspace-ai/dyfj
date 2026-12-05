@@ -51,21 +51,17 @@ pub enum Command {
     ReceiptSteps,
     /// `/evidence`: every tool call of the last turn, as the runtime reported it.
     Evidence,
-    /// `/session`
     SessionShow,
-    /// `/session list`
     SessionList,
-    /// `/session switch <id>`
     SessionSwitch(String),
+    Workers(Option<String>),
     /// `/friction <sev> [--escaped] <text...>`
     Friction {
         severity: String,
         escaped: bool,
         text: String,
     },
-    /// `/idea mark [--] <label...>`
     IdeaMark(String),
-    /// `/idea list`
     IdeaList,
     /// A recognised command used wrongly; the message says how to use it.
     Usage(String),
@@ -193,6 +189,7 @@ pub fn parse(input: &str) -> Option<Command> {
             },
             _ => Command::Usage("usage: /session, /session list, /session switch <id>".into()),
         },
+        "/workers" => crate::workers::parse(&args),
         "/friction" => parse_friction(trimmed["/friction".len()..].trim()),
         "/idea" => match args.as_slice() {
             ["list"] => Command::IdeaList,
@@ -296,6 +293,7 @@ commands (type them alone on a line; inside a paste they are prompt text):
   /receipt steps                                       the last turn's usage, per provider call
   /evidence                                            every tool call of the last turn, and how it ended
   /session | /session list | /session switch <id>     show, list or resume sessions
+  /workers [<label>]                                   list native workers or answer a waiting approval
   /friction <sev> [--escaped] <text...>                post a daily-driver friction
   /idea mark <label...> | /idea list                   mark or list ideas
   //word                                               send /word as text
@@ -328,12 +326,10 @@ pub async fn run(
         while prompter.interrupts.try_recv().is_ok() {}
         return;
     }
-    if let Command::Friction {
-        severity,
-        escaped,
-        text,
-    } = &command
-    {
+    if let Command::Workers(target) = &command {
+        return crate::workers::run(client, prompter, session, target.as_deref()).await;
+    }
+    if let Command::Friction { severity, escaped, text } = &command {
         return friction(client, prompter, session, severity, *escaped, text).await;
     }
     let Prompter { interrupts, .. } = prompter;
@@ -364,7 +360,7 @@ async fn run_unprompted(command: Command, client: &Client, session: &mut Session
         Command::SessionShow => session.show(),
         Command::SessionList => session_list(client).await,
         Command::SessionSwitch(id) => session_switch(client, session, id).await,
-        Command::Friction { .. } | Command::IdeaMark(_) => unreachable!("dispatched by run"),
+        Command::Friction { .. } | Command::IdeaMark(_) | Command::Workers(_) => unreachable!("dispatched by run"),
         Command::IdeaList => idea_list(client, session).await,
     }
 }
