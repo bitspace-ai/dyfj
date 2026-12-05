@@ -149,11 +149,11 @@ is actually needed.
   tells the operator the tool's own claim disagrees.
 - Authority is classified only from the basis a decision started from.
   `authorityForBasis` maps the bases that decide an outcome first and returns
-  nothing for any other, so an operator's answer (`policy:deny:approval-denied`,
-  the `policy:allow:operator-approved*` family) is never filed as a rule
-  decision, and a basis added later without a mapping entry fails to classify
-  instead of silently reading as one. A builder that gets nothing back classifies
-  that basis itself.
+  nothing for any other: it never classifies an operator's answer
+  (`policy:deny:approval-denied`, the `policy:allow:operator-approved*` family)
+  as a rule decision, and a basis added later without a mapping entry fails to
+  classify instead of silently reading as one. A builder that gets nothing back
+  classifies that basis itself.
 - The shape is versioned. A change to the record that a stored record could not
   be read under bumps the version, so a reader can identify the shape of a stored
   record.

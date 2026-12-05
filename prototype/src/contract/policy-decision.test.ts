@@ -82,8 +82,14 @@ const denyResult: DenyResult = {
   requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
   outcome: "deny",
   authority: "rule",
-  basis: "policy:deny:approval-denied",
-  reason: "the operator denied the call",
+  // A basis a decision started from, so this fixture is a first decision and
+  // not an operator's answer: `policy:deny:approval-denied` is a resolution,
+  // which `authorityForBasis` deliberately does not classify, so it would pin
+  // `authority: "rule"` against a basis no rule ever produced. The reason is
+  // the fixed text that decision gives.
+  basis: "policy:deny:unsandboxed-without-reason",
+  reason: "unsandboxed: true requires a reason: say why the command cannot " +
+    "run in the sandbox",
 };
 
 describe("DecisionResult", () => {

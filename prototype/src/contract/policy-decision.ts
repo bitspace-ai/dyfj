@@ -98,11 +98,11 @@ export interface OperationTarget {
 
 /**
  * The shape a scoping value must have: 1 to 128 characters, starting with an
- * ASCII alphanumeric, then alphanumerics or any of `.`, `_`, `:` and `/`. Those
- * four separators are what the pattern permits beyond letters and digits, and
- * because it permits them anywhere after the first character, a value can name
- * a path (`a/../../x`) or a URL (`http://example.test/p`) and still match: the
- * pattern bounds the characters and the value's shape, not what the string
+ * ASCII alphanumeric, then alphanumerics or any of `.`, `_`, `:`, `/` and `-`.
+ * Those five separators are what the pattern permits beyond letters and digits,
+ * and because it permits them anywhere after the first character, a value can
+ * name a path (`a/../../x`) or a URL (`http://example.test/p`) and still match:
+ * the pattern bounds the characters and the value's shape, not what the string
  * means. Applying it to a declaration is the caller's job; nothing in this file
  * or in the mappings does that yet.
  */

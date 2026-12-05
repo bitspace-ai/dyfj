@@ -43,8 +43,9 @@ README are tracked separately in its Revision history section.
   contract's pattern (an inherited, absent, non-string or non-matching value is
   left out, so the call is simply not covered by a grant, and a declared name of
   `__proto__` stays an own entry of the returned record). The pattern bounds a
-  value's characters, not its meaning: it admits `.`, `_`, `:` and `/` after the
-  first character, so a path or a URL matches it as an identifier does.
+  value's characters, not its meaning: it admits `.`, `_`, `:`, `/` and `-`
+  after the first character, so a path or a URL matches it as an identifier
+  does.
   `authorityForBasis` classifies only a basis a decision started from, and
   returns nothing for a basis it does not know: an operator's answer
   (`policy:deny:approval-denied`, the `policy:allow:operator-approved*` family)

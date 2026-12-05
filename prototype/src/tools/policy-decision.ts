@@ -199,8 +199,8 @@ export function argumentsDigest(value: unknown): string {
  * `SCOPE_VALUE_PATTERN`.
  *
  * Matching the pattern is a shape check, not a meaning check: the pattern admits
- * `.`, `_`, `:` and `/` after the first character, so a value that names a path
- * or a URL matches it like an identifier does. What the value means is a
+ * `.`, `_`, `:`, `/` and `-` after the first character, so a value that names a
+ * path or a URL matches it like an identifier does. What the value means is a
  * question for the code that compares it against a grant.
  *
  * Only an own property of `arguments` counts, so a value inherited from its

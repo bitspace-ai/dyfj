@@ -102,6 +102,19 @@ describe("operationEffects: CommandEffect to OperationEffect", () => {
     );
   });
 
+  it("moves run.checks on the containment's escape declaration too", () => {
+    // `run.checks` maps like `run.process`, so a check that leaves the sandbox
+    // is an unsandboxed run and one that does not is a contained process.
+    assert.deepEqual(
+      operationEffects(command(["run.checks"], escaping(true)), call()),
+      ["run.unsandboxed"],
+    );
+    assert.deepEqual(
+      operationEffects(command(["run.checks"], escaping(false)), call()),
+      ["run.process"],
+    );
+  });
+
   it("collapses duplicates", () => {
     assert.deepEqual(
       operationEffects(command(["read.memory", "read.filesystem"]), call()),
@@ -145,20 +158,34 @@ describe("agentPermissionEffects: ACP tool kind to OperationEffect", () => {
 describe("authorityForBasis: an initial decision basis to its authority", () => {
   // What decided the decision the contract records first: a rule, an existing
   // session grant, or the fall-through default.
+  // Every entry of the mapping's table: nineteen bases, counted below so a row
+  // deleted here fails rather than quietly narrowing the coverage. A basis
+  // added to the table needs a row here, and the counterpart check is the
+  // contract's `authority` comment plus review of the table itself.
   const rows: Array<[string, DecisionAuthority]> = [
     ["policy:allow:session-grant", "grant"],
     ["policy:allow:operator-opt-in-session-grant", "grant"],
     ["policy:ask:default", "default"],
     ["policy:deny:default", "default"],
     ["policy:allow:read-only-local", "rule"],
+    ["policy:allow:operator-profile", "rule"],
+    ["policy:allow:operator-configured-external-read", "rule"],
+    ["policy:allow:operator-configured-recall", "rule"],
     ["policy:allow:bash-allowlist", "rule"],
     ["policy:allow:attested-envelope", "rule"],
     ["policy:allow:sandboxed", "rule"],
+    ["policy:ask:envelope-limit", "rule"],
     ["policy:ask:unsandboxed", "rule"],
     ["policy:deny:invalid-arguments", "rule"],
-    ["policy:deny:unsandboxed-without-reason", "rule"],
+    ["policy:deny:unknown-command", "rule"],
+    ["policy:deny:envelope-limit", "rule"],
     ["policy:deny:precheck", "rule"],
+    ["policy:deny:unsandboxed-without-reason", "rule"],
+    ["policy:deny:unsandboxed-headless", "rule"],
   ];
+  it("covers every basis the mapping classifies", () => {
+    assert.equal(rows.length, 19);
+  });
   for (const [basis, expected] of rows) {
     it(`${basis} is ${expected}`, () => {
       assert.equal(authorityForBasis(basis), expected);
@@ -231,12 +258,18 @@ describe("scopeValues", () => {
   });
 
   it("matches a value's characters, not its meaning", () => {
-    // The pattern admits `.`, `_`, `:` and `/` after the first character, so a
-    // traversal-shaped value and a URL both pass it. That is the pattern doing
-    // its job: it bounds the characters and the shape of a scoping value, and
-    // what the value means is for the code that compares it against a grant.
+    // The pattern admits `.`, `_`, `:`, `/` and `-` after the first character,
+    // so a traversal-shaped value and a URL both pass it. That is the pattern
+    // doing its job: it bounds the characters and the shape of a scoping value,
+    // and what the value means is for the code that compares it against a
+    // grant.
     assert.equal(SCOPE_VALUE_PATTERN.test("a/../../x"), true);
     assert.equal(SCOPE_VALUE_PATTERN.test("http://example.test/p"), true);
+    // The fifth separator, and the only one this test would otherwise leave
+    // asserted nowhere.
+    assert.equal(SCOPE_VALUE_PATTERN.test("BIT-1002"), true);
+    assert.equal(SCOPE_VALUE_PATTERN.test("-leading"), false,
+      "the first character must be alphanumeric");
     assert.deepEqual(scopeValues({ child: "a/../../x" }, ["child"]), {
       child: "a/../../x",
     });
