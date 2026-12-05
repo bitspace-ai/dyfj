@@ -1,8 +1,14 @@
 # ADR-0002: One decision contract for Workbench permissions
 
 - Status: accepted (2026-11-29)
-- Implementation: not started. This record fixes the contract and its record
-  shape; the runtime behavior described here lands in later changes.
+- Implementation: partial. This record fixes the contract and its record
+  shape. `prototype/src/contract/policy-decision.ts` now declares the types and
+  `prototype/src/tools/policy-decision.ts` the deterministic mappings onto them.
+  Nothing builds a request, a result or a record from either yet, so no decision
+  is recorded and no runtime behavior described here has landed; the one
+  exception is `terminalAcpToolKind`, which moved into the mappings module and
+  keeps the caller it already had in `server/rpc/approval.ts`, for that module's
+  own prompt text rather than for a record. The rest lands in later changes.
 - Tracker: BIT-1001
 
 ## Context
@@ -67,7 +73,10 @@ decision in one shape.
    for the read-only `bash` allowlist already declared in README Section 1,
    which reads the `command` to skip a prompt and fails closed.
    `dispatch/send`'s `child` argument is the first such declaration; configured
-   MCP write tools may declare their own.
+   MCP write tools may declare their own. (The four-argument cap and the
+   identifier check on a declared list are requirements on a declaration
+   validation that does not exist yet: what exists today is `grantArguments` on
+   a command definition, which nothing caps.)
 4. **A model never clears a flag.** A model-based classifier may add a prompt,
    or label an operation whose effect is unknown so the operator sees that. It
    may never turn `ask` or `deny` into `allow`. The deterministic read-only
@@ -138,6 +147,13 @@ is actually needed.
 - MCP tool annotations that contradict the configured effect produce a boot
   warning rather than a refusal: the configured effect decides, and the warning
   tells the operator the tool's own claim disagrees.
+- Authority is classified only from the basis a decision started from.
+  `authorityForBasis` maps the bases that decide an outcome first and returns
+  nothing for any other: it never classifies an operator's answer
+  (`policy:deny:approval-denied`, the `policy:allow:operator-approved*` family)
+  as a rule decision, and a basis added later without a mapping entry fails to
+  classify instead of silently reading as one. A builder that gets nothing back
+  classifies that basis itself.
 - The shape is versioned. A change to the record that a stored record could not
   be read under bumps the version, so a reader can identify the shape of a stored
   record.

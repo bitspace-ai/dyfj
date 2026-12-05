@@ -33,6 +33,7 @@ export {
   isDecisionHookPoint,
 } from "./decision.ts";
 export { CODEX_WORKSPACE_TRUST_REQUIRED } from "./runner.ts";
+export * from "./policy-decision.ts";
 export * from "./runtime.ts";
 export type { WorkbenchSessionEvent } from "./session-event.ts";
 export * from "./turn.ts";
