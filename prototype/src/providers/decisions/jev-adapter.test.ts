@@ -2,11 +2,11 @@
 // Nothing here reaches the network: every exchange is scripted, the credential
 // comes from `MapEnv`, and time comes from `ManualClock`.
 //
-// The response fixtures are written against the wire shape TypeSafe publishes:
-// a `questions` map of `noul` / `choice` / `score` questions, an `answers` map
-// keyed the same way, and `usage.input_tokens` / `usage.output_tokens`. The
-// field names a live canary confirms are the last step before these fixtures
-// are final; until then they pin the documented shape, not an observed one.
+// The response fixtures are pinned to one observed response: a live call with
+// synthetic text against TypeSafe's System One endpoint, made by the operator,
+// returning model `jev-1.14.0`. Every field name below is one that response
+// carried. The synthetic state and questions are the ones the canary sent, so
+// the whole body is reproducible from this file.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -68,8 +68,26 @@ const request: DecisionRequest = Object.freeze({
 
 const FRUSTRATION_LEVELS = ["calm", "annoyed", "upset", "angry", "furious"];
 
+/**
+ * The observed canary response, verbatim. One answer of each wire type, the
+ * model version the backend reported, and input and output token counts.
+ *
+ * The score answer carries both `legend` (level index to rubric label) and
+ * per-level `probabilities` keyed by the same index; neither reaches the
+ * contract's answer, whose optional `probabilities` is keyed by name, so the
+ * adapter reports the score and the confidence and drops them.
+ */
+const CANARY_BODY =
+  '{"model":"jev-1.14.0","answers":{"is_urgent":{"type":"noul","noul":0.6},' +
+  '"department":{"type":"choice","choice":"billing","confidence":1,' +
+  '"probabilities":{"billing":1,"technical":0}},"frustration":{"type":"score",' +
+  '"score":0.82,"confidence":0.64,"legend":{"0":"calm","1":"annoyed",' +
+  '"2":"upset","3":"angry","4":"furious"},"probabilities":{"0":0.31,' +
+  '"1":0.57,"2":0.12,"3":0,"4":0}}},"usage":{"input_tokens":397,' +
+  '"output_tokens":66}}';
+
 const OK_BODY = JSON.stringify({
-  model: "jev-1.13.0",
+  model: "jev-1.14.0",
   answers: {
     is_urgent: { type: "noul", noul: 0.95 },
     department: {
@@ -212,6 +230,36 @@ describe("TypeSafe Jev gate: request mapping", () => {
 // --- response mapping -------------------------------------------------------
 
 describe("TypeSafe Jev gate: response mapping", () => {
+  it("reads the observed canary response into one evaluation", async () => {
+    const { gate, transport } = gateOver([{ respond: { body: CANARY_BODY } }]);
+    const evaluation = await gate.evaluate(request);
+    assert.deepEqual(evaluation, {
+      provider: TYPESAFE_JEV_PROVIDER,
+      model: "jev-1.14.0",
+      hookPoint: "pre_turn",
+      answers: {
+        is_urgent: { type: "predicate", probability: 0.6 },
+        department: {
+          type: "choice",
+          choice: "billing",
+          probabilities: { billing: 1, technical: 0 },
+          confidence: 1,
+        },
+        // Fractional on a five-level rubric, with the wire's positional
+        // `probabilities` deliberately absent from the contract answer.
+        frustration: { type: "score", score: 0.82, confidence: 0.64 },
+      },
+      usage: {
+        inputTokens: 397,
+        outputTokens: 66,
+        costUsd: (397 / 1_000_000) * 0.042,
+      },
+      durationMs: evaluation.durationMs,
+    });
+    assert.equal(typeof evaluation.durationMs, "number");
+    transport.assertDone();
+  });
+
   it("maps noul to a predicate probability and choice to its key and distribution", async () => {
     const { gate } = gateOver([{ respond: { body: OK_BODY } }]);
     const evaluation = await gate.evaluate(request);
@@ -261,7 +309,7 @@ describe("TypeSafe Jev gate: response mapping", () => {
   it("reports the model the backend ran", async () => {
     const { gate } = gateOver([{ respond: { body: OK_BODY } }]);
     const evaluation = await gate.evaluate(request);
-    assert.equal(evaluation.model, "jev-1.13.0");
+    assert.equal(evaluation.model, "jev-1.14.0");
   });
 
   it("falls back to the configured model when the response names none", async () => {

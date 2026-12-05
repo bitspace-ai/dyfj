@@ -915,9 +915,15 @@ only, no engine hook calls a gate, and no `decision_evaluated` event is written;
 that wiring and its shadow-mode recording are later changes.
 
 The adapter's tests run against the scripted `HttpTransport` fake, `MapEnv` and
-`ManualClock`, and never reach the network. The field names in those fixtures
-are the ones TypeSafe publishes; one live call with synthetic text is the
-remaining verification step before they are pinned as observed.
+`ManualClock`, and never reach the network. The response fixtures carry one
+observed response - a live call with synthetic text made by the maintainer,
+against the same synthetic state and questions the test sends - and every field
+name in them is one that response carried: a per-key `answers` map typed
+`noul` / `choice` / `score`, `confidence` on the choice and score answers, by
+level index a `legend` and per-level `probabilities` on the score answer, and
+`usage.input_tokens` / `usage.output_tokens`. The backend reported itself as
+`jev-1.14.0`; the configured identifier stays `jev-latest`, which is what a
+response naming no model leaves in place.
 
 ### Egress, spawn and environment limits
 
@@ -4300,8 +4306,9 @@ Document revisions only. Code and behavior changes are tracked in
   question types including fractional rubric scores, the input-only $0.042 per
   million cost with reported output tokens preserved, and the failure classes
   it shares with the model adapters. State that no gate is constructed, no hook
-  calls one and no event is written yet, and that the response field names in
-  the adapter's fixtures await one live call with synthetic text.
+  calls one and no event is written yet. Record that the adapter's response
+  fixtures now carry one observed response, from a live call with synthetic
+  text, and name the field shapes it confirmed.
 - 2026-12-01 - Update the pinned `@agentclientprotocol/codex-acp` adapter
   version in the `codex-chatgpt` route documentation from `2.5.0` to `2.12.1`
   (lockfile resolving `@openai/codex` to `0.172.0`), while preserving the

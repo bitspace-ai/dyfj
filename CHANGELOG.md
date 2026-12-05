@@ -68,9 +68,12 @@ README are tracked separately in its Revision history section.
   probabilities by index and the contract keys them by name, which is a
   decision this change does not make. The `[decisions]` table remains
   configuration only: no gate is constructed, no engine hook calls one and no
-  event is written yet. The adapter's fixtures pin the field names TypeSafe
-  publishes; one live call with synthetic text remains the verification step
-  before they are pinned as observed.
+  event is written yet. The adapter's fixtures carry one observed response from
+  a live call with synthetic text - model `jev-1.14.0`, a per-key `answers` map
+  typed `noul` / `choice` / `score`, `confidence` on the choice and score
+  answers, a level-indexed `legend` and `probabilities` on the score answer, and
+  `usage.input_tokens` / `usage.output_tokens` - which is what pins the field
+  names and the fractional-score and usage handling.
 
 - **One decision contract is recorded for Workbench permissions.** README
   Section 1 ("Authority and policy") and
