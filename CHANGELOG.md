@@ -32,18 +32,37 @@ README are tracked separately in its Revision history section.
   answered is the row's principal (`human`, action `decide`), every other
   decision is `dyfj-workbench` enforcing (`service`, `enforce`), the verdict
   column follows the resolution (`approved`, `denied`, `cancelled`, or NULL when
-  nobody was asked), the runner columns are set on an ACP request only, and
-  `content` is the record's canonical JSON so two records that differ only in
-  key order store alike. A record over the 16 KiB the column holds drops
-  `request.scope` to `{}` and keeps everything else; one that still exceeds it
-  is refused with `DecisionRecordTooLargeError`, because a record that size is a
-  bug and a silently truncated record is a worse lie than a failure. The mapping
-  module's other functions are unchanged.
+  nobody was asked), and the runner columns are set on an `agent_permission`
+  request only, with `runner_kind` `external_agent`, `runner_protocol` `acp`,
+  and `runner_profile` from the caller's optional runner context (NULL when
+  omitted). `content` is the record's canonical JSON, which makes two records
+  with equal canonical JSON store the same content, whatever order their keys
+  were built in; it says nothing about row identity, which is `event_id` and the
+  columns around it.
+  A record that does not fit the 16 KiB the column holds clears
+  `request.scope` to `{}` and keeps every other field, grant copies included: a
+  `grantOffer` or `grantCreated` is what the decision offered or made, so it
+  stays, and only the scoping values go. The fallback is tried on any record the
+  shared serializer refuses as well, since scope values are characters it had to
+  spend. A record that still does not fit, or that exhausts the serializer's own
+  budget (64 Ki characters, 1,024 entries, depth 64), is refused with
+  `DecisionRecordTooLargeError`, whose message distinguishes the two and whose
+  `bytes` is absent when no stored size was ever measured; a record that size is
+  a bug, and a silently truncated record is a worse lie than a failure. The
+  mapping module's other functions are unchanged.
   Nothing writes a `policy_decision` event yet: no path builds a decision
-  record, and the emission work lands separately.
-  Tests cover the builder's event type and its required `content`, each of the
-  contract's four examples against its stated columns, and the cap: a record
-  that fits whole, one the cap fits by dropping the scope, and one it refuses.
+  record, and the emission work lands separately. The projection checks the
+  record's fit and nothing else: the contract's other requirements (the ordered
+  and deduplicated effect list, a real argument digest, fixed deny text, an
+  identifier-shaped scope value, a final basis equal to the same call's
+  `tool_call.authz_basis`) stay obligations on the producer that builds the
+  record.
+  Tests cover the builder's event type and a type pin that its `content` is
+  required, each of the contract's four examples against its stated columns, the
+  operator/policy principal split and the cancelled verdict, and both sides of
+  the cap: a record that fits whole, one it fits by clearing the scope, one it
+  fits by clearing the scope after the serializer refused the whole record, one
+  still over without its scope, and one that exhausts the serializer's budget.
 
 - **Workbench-hosted runtime grounding for `codex-chatgpt` ACP sessions (`BIT-1045`).**
   - Added `prototype/src/runners/acp/runtime-grounding.ts` to compose a bounded (<= 4,096 UTF-8 bytes, automatically trimmed if long names would exceed the cap), deterministic runtime grounding block from validated turn metadata only (root coordinator vs dispatched child role and the turn's actual bridged toolset: `dispatch/*` for root sessions, `gate/*`, `git`, and external MCP server prefixes whose bridged tool names match `mcp_<server>_*`, up to 16 explicit server entries; omitting unattached groups and never including raw prompts, host paths, or secrets). The grounding establishes the isolated runner `HOME` boundary (discouraging host `dyfj` CLI/socket probing and framing permission prompts, sandbox boundaries, and parked approvals as normal controls), lists attached `mcp.workbench.<tool>` tools (adding `gate_start` + `gate_wait` guidance only when both are attached and `dispatch_read` handoff guidance only when attached), and sets coordinator vs worker execution posture.

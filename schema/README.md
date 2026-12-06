@@ -50,9 +50,10 @@ coordinator session (`027_events_dispatch_started.sql`) alongside the child's
 `policy_decision` (`031_events_policy_decision.sql`) is the event type that
 records one permission decision in one shape whichever path made it, native
 tool call, bridged tool call or ACP permission request: `content` carries the
-decision record and the typed columns carry what a reader queries without
-parsing it (the resource, the final basis, the verdict, the tool name and call
-id, and the runner evidence on an ACP route). Nothing writes one yet.
+decision record, whose canonical JSON holds at most 16 KiB, and the typed
+columns carry what a reader queries without parsing it (the resource, the final
+basis, the verdict, the tool name and call id, and, for an agent-permission
+request, the runner evidence). Nothing writes one yet.
 
 The historical replay files are provenance and validation input. They include
 the earlier reflection/skills/capability experiments, authn metadata, model

@@ -29,6 +29,7 @@ import {
   argumentsDigest,
   authorityForBasis,
   operationEffects,
+  DecisionRecordTooLargeError,
   policyDecisionEventFields,
   type PolicyDecisionEventContext,
   scopeValues,
@@ -700,11 +701,68 @@ describe("policyDecisionEventFields", () => {
     assert.throws(() => {
       policyDecisionEventFields(
         record({
-          request: request({ argsDigest: "x".repeat(17 * 1024), scope: { issueId: "BIT-928" } }),
+          request: request({
+            argsDigest: "x".repeat(17 * 1024),
+            scope: { issueId: "BIT-928" },
+          }),
         }),
         context,
       );
-    }, /16 KiB/);
+    }, (error: unknown) => {
+      assert.ok(error instanceof DecisionRecordTooLargeError);
+      // The fitted record serialized, so the figure it was refused at is real.
+      assert.equal(typeof error.bytes, "number");
+      assert.ok((error.bytes as number) > 16 * 1024);
+      assert.match(error.message, /16 KiB/);
+      return true;
+    });
+  });
+
+  it("tries the permitted scope fallback when the record will not serialize", () => {
+    // A record `canonicalJson` refuses is not automatically too big: its
+    // scoping values are characters the serializer had to spend, so clearing
+    // them can still bring the record inside the serializer's own budget. The
+    // two values below add up to more than the 64 Ki-character budget and each
+    // fits it alone, so the whole record is refused and the fitted one is not.
+    const scoped = {
+      a: "x".repeat(40 * 1024),
+      b: "y".repeat(40 * 1024),
+    };
+    assert.equal(canonicalJson(request({ scope: scoped })), undefined);
+    const fields = policyDecisionEventFields(
+      record({ request: request({ scope: scoped }) }),
+      context,
+    );
+    const stored = JSON.parse(fields.content as string) as DecisionRecord;
+    assert.deepEqual(stored.request.scope, {});
+    assert.equal(stored.finalBasis, "policy:allow:operator-profile");
+  });
+
+  it("reports a budget-exhausted record as such, with no byte figure", () => {
+    const tooDeep: Record<string, unknown> = {};
+    let nested: Record<string, unknown> = tooDeep;
+    for (let i = 0; i < 70; i++) {
+      const next: Record<string, unknown> = {};
+      nested.next = next;
+      nested = next;
+    }
+    assert.throws(() => {
+      policyDecisionEventFields(
+        record({
+          request: request({
+            argsDigest: "x",
+            scope: {},
+            filler: tooDeep,
+          } as Partial<OperationRequest>),
+        }),
+        context,
+      );
+    }, (error: unknown) => {
+      assert.ok(error instanceof DecisionRecordTooLargeError);
+      assert.equal(error.bytes, undefined);
+      assert.match(error.message, /canonical-JSON budget/);
+      return true;
+    });
   });
 
   it("leaves runner columns absent on a native tool call", () => {

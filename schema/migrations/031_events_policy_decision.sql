@@ -9,10 +9,12 @@
 --
 -- This adds the event type that records one decision in one shape, whichever
 -- path made it. The `content` column carries the decision record itself (the
--- request, the result and the resolution); the typed columns carry the parts a
--- reader queries without parsing content: the resource, the final basis, the
--- verdict, the tool name and call id, and, on an ACP route, the runner
--- evidence. No new table: a table is a projection of this log.
+-- request, the result and the resolution), whose canonical JSON holds at most
+-- 16 KiB and whose scoping values are the only field a fit to that column may
+-- clear; the typed columns carry the parts a reader queries without parsing
+-- content: the resource, the final basis, the verdict, the tool name and call
+-- id, and, for an agent-permission request, the runner evidence. No new table:
+-- a table is a projection of this log.
 --
 -- Nothing writes one yet; the code that records a decision lands separately.
 

@@ -8,10 +8,11 @@
   and the schema has that event type
   (`schema/migrations/031_events_policy_decision.sql`, folded into the current
   baseline). Nothing builds a request, a result or a record yet, so no decision
-  is recorded and no runtime behavior described here has landed; the one writer
-  that exists is `terminalAcpToolKind`, which moved into the mappings module and
-  keeps the caller it already had in `server/rpc/approval.ts`, for that module's
-  own prompt text rather than for a record. The rest lands in later changes.
+  is recorded and no runtime behavior described here has landed. The one
+  function here with a caller is `terminalAcpToolKind`, an existing display
+  helper: it moved into the mappings module and keeps the caller it already had
+  in `server/rpc/approval.ts`, which labels that module's approval prompt. It
+  writes nothing and builds no record. The rest lands in later changes.
 - Tracker: BIT-1001
 
 ## Context
@@ -157,6 +158,18 @@ is actually needed.
   as a rule decision, and a basis added later without a mapping entry fails to
   classify instead of silently reading as one. A builder that gets nothing back
   classifies that basis itself.
+- A stored record is bounded by the `content` column it sits in (16 KiB), and
+  the projection is what keeps it inside. A record that does not fit clears
+  `request.scope` and nothing else, so a copy of a grant the record offered or
+  made stays and only the scoping values go; a record that still does not fit,
+  or that exhausts the shared canonical serializer's own budget, is refused
+  rather than truncated. Its `content` is the record's canonical JSON, which
+  makes two records with equal canonical JSON equal content; that is content
+  equality and says nothing about row identity, which is the event's id and its
+  typed columns. The projection checks that fit and no other requirement of this
+  record: the ordered effect list, a real arguments digest, fixed deny text, an
+  identifier-shaped scoping value and a final basis equal to the same call's
+  `tool_call.authz_basis` are obligations on the producer that builds one.
 - The shape is versioned. A change to the record that a stored record could not
   be read under bumps the version, so a reader can identify the shape of a stored
   record.

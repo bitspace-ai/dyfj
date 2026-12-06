@@ -27,6 +27,14 @@
  * following the contract's column conventions, and refuses a record that will
  * not fit them. Recording a decision (building a request and a result, then
  * calling this) is the caller that does not exist yet.
+ *
+ * The contract's fields are the producer's obligations, and this module does
+ * not check another of them: not that `request.effects` is sorted, deduplicated
+ * and non-empty, not that `request.argsDigest` really is the digest of the
+ * arguments, not that a `deny`'s `reason` is fixed text or that a scope value
+ * matches `SCOPE_VALUE_PATTERN`, and not that `finalBasis` equals the same
+ * call's `tool_call.authz_basis`. What this adds is the one check the row
+ * cannot survive without: whether the record fits the `content` column.
  */
 
 import { Buffer } from "node:buffer";
@@ -308,29 +316,22 @@ export type PolicyDecisionEventFields = EventFieldsWith<
 
 /**
  * The event columns for one decision record, following the contract's column
- * conventions: which actor the row is filed under, whether anybody was asked,
- * and what the row keeps from the record.
+ * conventions.
  *
- * Two parts of the convention live here rather than in the record because they
- * are facts about the row, not about the decision:
+ * A person's answer files the row under the operator (`human`, `decide`); every
+ * other decision files it under `dyfj-workbench` (`service`, `enforce`), as an
+ * `agent_permission` row already does. The runner columns are set on an
+ * `agent_permission` request only: `external_agent` and `acp` by construction,
+ * with `runner_profile` from the optional `context.runner` (NULL when omitted).
+ * `content` is `canonicalJson(record)`, which makes two records with equal
+ * canonical JSON equal content whatever key order they were built in; that is
+ * content equality, not row identity.
  *
- * - An operator who answered is the row's principal (`human`, action
- *   `decide`); every other decision is the runtime enforcing a rule, so the row
- *   names `dyfj-workbench` (`service`, action `enforce`). That is the rule an
- *   `agent_permission` row already follows, and it keeps "a person decided
- *   this" queryable without parsing the record.
- * - The runner columns are set on an ACP permission request only, as on
- *   `agent_permission`, and never on a tool call: a tool call's route is in
- *   `request.actor.route` inside the record, and the runner columns describe
- *   the external agent whose own request it was.
- *
- * `content` is `canonicalJson(record)`, so two records that differ only in key
- * order are the same stored row. Over the 16 KiB cap the projection drops
- * `request.scope` to `{}` and keeps everything else: a scoping value is not
- * reconstructible from itself, and losing it degrades one query (which values a
- * grant covered) rather than the record. A record still over the cap after that
- * is refused with `DecisionRecordTooLargeError`, because a record that size is a
- * bug and a silently truncated one would be a worse lie than a failure.
+ * Fitting a record to the column clears `request.scope` and nothing else: a
+ * grant copy (`grantOffer`, `grantCreated`) stays, because it is what the
+ * decision offered or made, and the scoping values go, because they are not
+ * reconstructible from themselves. A record that still does not fit is refused
+ * rather than truncated.
  */
 export function policyDecisionEventFields(
   record: DecisionRecord,
@@ -368,17 +369,24 @@ export function policyDecisionEventFields(
 }
 
 /**
- * Thrown when a decision record does not fit the `policy_decision` content
- * column even after its scoping values are dropped.
+ * Thrown when a decision record cannot be stored in a `policy_decision` event's
+ * `content` column even with its `request.scope` cleared: either the fitted
+ * record is still over the column's 16 KiB, or `canonicalJson` refused the
+ * record within its own budget, so the stored size is not even known.
  */
 export class DecisionRecordTooLargeError extends DomainError {
-  readonly bytes: number;
+  /** The fitted record's byte count; absent when the serializer refused it. */
+  readonly bytes: number | undefined;
 
-  constructor(bytes: number) {
+  constructor(bytes: number | undefined) {
     super(
-      `decision record is ${bytes} bytes, over the ` +
-        `${MAX_DECISION_RECORD_BYTES}-byte (16 KiB) limit a policy_decision ` +
-        "event can carry even without its scoping values",
+      bytes === undefined
+        ? "decision record exceeds the canonical-JSON budget (depth, entry or " +
+          `character limit), so it cannot be stored in a policy_decision ` +
+          "event's content column even without its scoping values"
+        : `decision record is ${bytes} bytes, over the ` +
+          `${MAX_DECISION_RECORD_BYTES}-byte (16 KiB) limit a policy_decision ` +
+          "event can carry even without its scoping values",
     );
     this.name = "DecisionRecordTooLargeError";
     this.bytes = bytes;
@@ -406,22 +414,31 @@ function decisionRecordStatus(record: DecisionRecord): {
 
 /**
  * The `content` for one record: its canonical JSON, fitted to the column by
- * dropping the scoping values, or the error saying it cannot be.
+ * clearing `request.scope`, or the error saying it cannot be.
+ *
+ * The scope is cleared after either a record that serialized and came out over
+ * 16 KiB or one `canonicalJson` refused, since scoping values are characters
+ * that serializer had to spend. Nothing else is dropped: the request, the
+ * result and the resolution are the record, and `canonicalJson` stays the one
+ * serializer, so its own budget (64 Ki characters, 1,024 entries, depth 64)
+ * applies unchanged. A fitted record it still refuses is reported as a budget
+ * failure with no byte count rather than as an oversized one with a made-up
+ * figure.
  */
 function decisionRecordContent(record: DecisionRecord): string {
   const canonical = canonicalJson(record);
-  if (canonical === undefined) {
-    throw new DecisionRecordTooLargeError(Number.POSITIVE_INFINITY);
+  if (canonical !== undefined && utf8Length(canonical) <= MAX_DECISION_RECORD_BYTES) {
+    return canonical;
   }
-  if (utf8Length(canonical) <= MAX_DECISION_RECORD_BYTES) return canonical;
-  // The only part of the record the cap may take: `scope` is audit evidence
-  // about a grant, not the decision itself.
+  // The one part of the record the cap may take: `request.scope` is audit
+  // evidence about a grant, not the decision.
   const fitted = canonicalJson({
     ...record,
     request: { ...record.request, scope: {} },
   });
-  const fittedBytes = fitted === undefined ? 0 : utf8Length(fitted);
-  if (fitted === undefined || fittedBytes > MAX_DECISION_RECORD_BYTES) {
+  if (fitted === undefined) throw new DecisionRecordTooLargeError(undefined);
+  const fittedBytes = utf8Length(fitted);
+  if (fittedBytes > MAX_DECISION_RECORD_BYTES) {
     throw new DecisionRecordTooLargeError(fittedBytes);
   }
   return fitted;

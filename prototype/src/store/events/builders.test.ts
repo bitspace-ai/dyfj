@@ -8,7 +8,6 @@ import {
   policyDecisionEvent,
   sessionStartEvent,
   toolCallEvent,
-  type TypedEventInsert,
 } from "./builders.ts";
 
 const base: EventFields = {
@@ -90,17 +89,31 @@ test("policyDecisionEvent sets event_type = policy_decision", () => {
   assert.deepStrictEqual(built.content, "{}");
 });
 
+/** `true` only when `Candidate` is assignable to `Target`. */
+type Assignable<Candidate, Target> = [Candidate] extends [Target] ? true
+  : false;
+
+/** Pins a type-level expectation: the declaration fails to compile when wrong. */
+function expectType<Expected extends true>(): void {}
+
 test("policyDecisionEvent refuses fields with no content", () => {
   // A decision record is its own evidence: an event row without the record
   // says a decision was made and nothing about what it was. The fields type is
-  // what refuses it, so the check is a typecheck: the `@ts-expect-error` below
-  // fails `typecheck.tsc` the moment `content` stops being required.
+  // what refuses it, so the check is a type pin, in the form
+  // `contract/policy-decision.test.ts` already uses: `base` plus every other
+  // required column, and no `content`, must not be assignable to the builder's
+  // parameter. The declaration below fails `typecheck.tsc` the moment `content`
+  // stops being required, and there is nothing to assert at run time, since a
+  // type cannot be checked there.
   const withoutContent = {
     ...base,
     resource: "acp:execute",
+    authz_basis: "policy:ask:default",
   };
-  // @ts-expect-error - `content` is required on a policy_decision event.
-  const built: TypedEventInsert<"policy_decision"> = policyDecisionEvent(withoutContent);
-  // Only reached if the pin above stops holding: the type is what refuses it.
-  assert.deepStrictEqual(built.event_type, "policy_decision");
+  expectType<
+    Assignable<
+      typeof withoutContent,
+      Parameters<typeof policyDecisionEvent>[0]
+    > extends false ? true : false
+  >();
 });
