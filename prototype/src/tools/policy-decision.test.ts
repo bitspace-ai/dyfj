@@ -664,33 +664,74 @@ describe("policyDecisionEventFields", () => {
     assert.equal(fields.content, canonicalJson(decided));
   });
 
-  it("drops the scope values when the record passes the 16 KiB cap", () => {
-    // A record just over the cap is still readable: the scoping values go,
-    // which is the only part of it a grant reads, and everything else stays.
-    // Size the bulk so the record passes the cap whole and fits once its scope
-    // is dropped: `argsDigest` is the field this fixture's padding rides in,
-    // and the projection does not interpret it.
-    const sized = (scope: Record<string, string>): Buffer => Buffer.from(
+  it("clears request.scope past 16 KiB and keeps the grant copies", () => {
+    // A record just over the cap is still readable: `request.scope` goes, the
+    // one field the fit may take, and everything else stays as it was. The
+    // grant copies are what the decision offered and made, so they survive
+    // unchanged. `argsDigest` carries the padding, and the projection does not
+    // interpret it.
+    const scoped = request({ scope: { issueId: "BIT-928" }, argsDigest: "" });
+    const sized = (scope: Record<string, string>): number => Buffer.from(
       canonicalJson(record({
-        request: request({ argsDigest: "", scope }),
+        request: { ...scoped, scope },
+        result: {
+          requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          outcome: "ask",
+          authority: "default",
+          basis: "policy:ask:default",
+          grantOffer: grant,
+        },
+        resolution: {
+          kind: "answered",
+          verdict: "approved",
+          answeredBy: "operator",
+          grantCreated: grant,
+        },
+        finalBasis: "policy:allow:operator-approved-session-grant",
       })) as string,
-    );
-    const saved = sized({ issueId: "BIT-928" }).byteLength -
-      sized({}).byteLength;
+    ).byteLength;
+    const saved = sized({ issueId: "BIT-928" }) - sized({});
     assert.ok(saved > 1, "the scope is what takes the record over the cap");
+    const decided = record({
+      request: request({ scope: { issueId: "BIT-928" }, argsDigest: "" }),
+      result: {
+        requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+        outcome: "ask",
+        authority: "default",
+        basis: "policy:ask:default",
+        grantOffer: grant,
+      },
+      resolution: {
+        kind: "answered",
+        verdict: "approved",
+        answeredBy: "operator",
+        grantCreated: grant,
+      },
+      finalBasis: "policy:allow:operator-approved-session-grant",
+    });
     const body = "x".repeat(
-      16 * 1024 - sized({}).byteLength - Math.floor(saved / 2),
+      16 * 1024 - sized({}) - Math.floor(saved / 2),
     );
-    const fields = policyDecisionEventFields(
-      record({
-        request: request({ scope: { issueId: "BIT-928" }, argsDigest: body }),
-      }),
-      context,
+    const overCap = {
+      ...decided,
+      request: { ...decided.request, argsDigest: body },
+    };
+    assert.ok(
+      Buffer.byteLength(canonicalJson(overCap) as string, "utf8") > 16 * 1024,
+      "the whole record is over the cap",
     );
+    const fields = policyDecisionEventFields(overCap, context);
     const stored = JSON.parse(fields.content as string) as DecisionRecord;
     assert.deepEqual(stored.request.scope, {});
     assert.equal(stored.request.argsDigest, body);
-    assert.equal(stored.finalBasis, "policy:allow:operator-profile");
+    assert.equal(stored.finalBasis, "policy:allow:operator-approved-session-grant");
+    assert.deepEqual(stored.result.outcome === "ask" ? stored.result.grantOffer : undefined, grant);
+    assert.deepEqual(
+      stored.resolution.kind === "answered"
+        ? stored.resolution.grantCreated
+        : undefined,
+      grant,
+    );
     assert.ok(
       Buffer.byteLength(fields.content as string, "utf8") <= 16 * 1024,
       "the fitted record stays inside its column budget",
@@ -718,24 +759,25 @@ describe("policyDecisionEventFields", () => {
     });
   });
 
-  it("tries the permitted scope fallback when the record will not serialize", () => {
-    // A record `canonicalJson` refuses is not automatically too big: its
-    // scoping values are characters the serializer had to spend, so clearing
-    // them can still bring the record inside the serializer's own budget. The
-    // two values below add up to more than the 64 Ki-character budget and each
-    // fits it alone, so the whole record is refused and the fitted one is not.
+  it("refuses a whole record the serializer will not serialize", () => {
+    // The fallback is for a record that measured over 16 KiB, not for one with
+    // no measurement at all. Two 40 Ki scope values exceed the serializer's
+    // 64 Ki-character budget together, so the record is refused as a budget
+    // failure rather than retried without its scope.
     const scoped = {
       a: "x".repeat(40 * 1024),
       b: "y".repeat(40 * 1024),
     };
-    assert.equal(canonicalJson(request({ scope: scoped })), undefined);
-    const fields = policyDecisionEventFields(
-      record({ request: request({ scope: scoped }) }),
-      context,
-    );
-    const stored = JSON.parse(fields.content as string) as DecisionRecord;
-    assert.deepEqual(stored.request.scope, {});
-    assert.equal(stored.finalBasis, "policy:allow:operator-profile");
+    const decided = record({ request: request({ scope: scoped }) });
+    assert.equal(canonicalJson(decided), undefined);
+    assert.throws(() => {
+      policyDecisionEventFields(decided, context);
+    }, (error: unknown) => {
+      assert.ok(error instanceof DecisionRecordTooLargeError);
+      assert.equal(error.bytes, undefined);
+      assert.match(error.message, /canonical-JSON budget/);
+      return true;
+    });
   });
 
   it("reports a budget-exhausted record as such, with no byte figure", () => {

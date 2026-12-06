@@ -329,9 +329,9 @@ export type PolicyDecisionEventFields = EventFieldsWith<
  *
  * Fitting a record to the column clears `request.scope` and nothing else: a
  * grant copy (`grantOffer`, `grantCreated`) stays, because it is what the
- * decision offered or made, and the scoping values go, because they are not
- * reconstructible from themselves. A record that still does not fit is refused
- * rather than truncated.
+ * decision offered or made. The helper serializes either the whole record or
+ * that fitted copy, and refuses a record that still does not fit rather than
+ * truncating it.
  */
 export function policyDecisionEventFields(
   record: DecisionRecord,
@@ -370,9 +370,10 @@ export function policyDecisionEventFields(
 
 /**
  * Thrown when a decision record cannot be stored in a `policy_decision` event's
- * `content` column even with its `request.scope` cleared: either the fitted
- * record is still over the column's 16 KiB, or `canonicalJson` refused the
- * record within its own budget, so the stored size is not even known.
+ * `content` column: either the whole record or its `request.scope`-cleared copy
+ * is over the column's 16 KiB (`bytes` is the measured figure), or
+ * `canonicalJson` refused the record within its own budget, so there is no size
+ * to report (`bytes` is absent).
  */
 export class DecisionRecordTooLargeError extends DomainError {
   /** The fitted record's byte count; absent when the serializer refused it. */
@@ -382,8 +383,8 @@ export class DecisionRecordTooLargeError extends DomainError {
     super(
       bytes === undefined
         ? "decision record exceeds the canonical-JSON budget (depth, entry or " +
-          `character limit), so it cannot be stored in a policy_decision ` +
-          "event's content column even without its scoping values"
+          "character limit), so it cannot be stored in a policy_decision " +
+          "event's content column"
         : `decision record is ${bytes} bytes, over the ` +
           `${MAX_DECISION_RECORD_BYTES}-byte (16 KiB) limit a policy_decision ` +
           "event can carry even without its scoping values",
@@ -413,25 +414,22 @@ function decisionRecordStatus(record: DecisionRecord): {
 }
 
 /**
- * The `content` for one record: its canonical JSON, fitted to the column by
- * clearing `request.scope`, or the error saying it cannot be.
+ * The `content` for one record: the whole record's canonical JSON when it fits
+ * the column, otherwise the fitted copy's, or the error saying neither does.
  *
- * The scope is cleared after either a record that serialized and came out over
- * 16 KiB or one `canonicalJson` refused, since scoping values are characters
- * that serializer had to spend. Nothing else is dropped: the request, the
- * result and the resolution are the record, and `canonicalJson` stays the one
- * serializer, so its own budget (64 Ki characters, 1,024 entries, depth 64)
- * applies unchanged. A fitted record it still refuses is reported as a budget
- * failure with no byte count rather than as an oversized one with a made-up
- * figure.
+ * One serializer serializes both, so the record and the copy are measured the
+ * same way. A whole record the serializer refuses is refused here without the
+ * fallback: the copy is built by spreading that same record, and a record past
+ * the serializer's budget (64 Ki characters, 1,024 entries, depth 64) has no
+ * measured size to fit. Only a whole record that serialized and came out over
+ * the column's 16 KiB clears `request.scope`, the one field the fit may take,
+ * and keeps everything else.
  */
 function decisionRecordContent(record: DecisionRecord): string {
   const canonical = canonicalJson(record);
-  if (canonical !== undefined && utf8Length(canonical) <= MAX_DECISION_RECORD_BYTES) {
-    return canonical;
-  }
-  // The one part of the record the cap may take: `request.scope` is audit
-  // evidence about a grant, not the decision.
+  if (canonical === undefined) throw new DecisionRecordTooLargeError(undefined);
+  const wholeBytes = utf8Length(canonical);
+  if (wholeBytes <= MAX_DECISION_RECORD_BYTES) return canonical;
   const fitted = canonicalJson({
     ...record,
     request: { ...record.request, scope: {} },

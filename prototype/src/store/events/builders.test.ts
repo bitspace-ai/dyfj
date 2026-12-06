@@ -97,23 +97,14 @@ type Assignable<Candidate, Target> = [Candidate] extends [Target] ? true
 function expectType<Expected extends true>(): void {}
 
 test("policyDecisionEvent refuses fields with no content", () => {
-  // A decision record is its own evidence: an event row without the record
-  // says a decision was made and nothing about what it was. The fields type is
-  // what refuses it, so the check is a type pin, in the form
-  // `contract/policy-decision.test.ts` already uses: `base` plus every other
-  // required column, and no `content`, must not be assignable to the builder's
-  // parameter. The declaration below fails `typecheck.tsc` the moment `content`
-  // stops being required, and there is nothing to assert at run time, since a
-  // type cannot be checked there.
-  const withoutContent = {
-    ...base,
-    resource: "acp:execute",
-    authz_basis: "policy:ask:default",
-  };
+  // An event row without the record says a decision was made and nothing about
+  // what it was, so `content` is required. The pin is on that one property, so
+  // `content` alone becoming optional fails it: `{}` is not assignable to a
+  // required `content`, and `typecheck.tsc` is what refuses it.
   expectType<
     Assignable<
-      typeof withoutContent,
-      Parameters<typeof policyDecisionEvent>[0]
+      Record<string, never>,
+      Pick<Parameters<typeof policyDecisionEvent>[0], "content">
     > extends false ? true : false
   >();
 });

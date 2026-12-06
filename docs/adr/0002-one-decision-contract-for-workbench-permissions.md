@@ -158,18 +158,20 @@ is actually needed.
   as a rule decision, and a basis added later without a mapping entry fails to
   classify instead of silently reading as one. A builder that gets nothing back
   classifies that basis itself.
-- A stored record is bounded by the `content` column it sits in (16 KiB), and
-  the projection is what keeps it inside. A record that does not fit clears
-  `request.scope` and nothing else, so a copy of a grant the record offered or
-  made stays and only the scoping values go; a record that still does not fit,
-  or that exhausts the shared canonical serializer's own budget, is refused
-  rather than truncated. Its `content` is the record's canonical JSON, which
-  makes two records with equal canonical JSON equal content; that is content
-  equality and says nothing about row identity, which is the event's id and its
-  typed columns. The projection checks that fit and no other requirement of this
-  record: the ordered effect list, a real arguments digest, fixed deny text, an
-  identifier-shaped scoping value and a final basis equal to the same call's
-  `tool_call.authz_basis` are obligations on the producer that builds one.
+- A stored record is held to 16 KiB by the projection helper, not by the
+  `content` column's type: the helper serializes either the whole record or a
+  copy whose `request.scope` is cleared and every other field kept, so a copy of
+  a grant the record offered or made survives and only the scoping values go.
+  It keeps whichever fits and refuses a record neither fits, rather than
+  truncating one; a whole record the shared canonical serializer itself refuses
+  is refused the same way, since it has no measured size to fit. Its `content`
+  is the record's canonical JSON, which makes two records with equal canonical
+  JSON equal content; that is content equality and says nothing about row
+  identity, which is the event's id and its typed columns. The projection checks
+  that fit and no other requirement of this record: the ordered effect list, a
+  real arguments digest, fixed deny text, an identifier-shaped scoping value and
+  a final basis equal to the same call's `tool_call.authz_basis` are obligations
+  on the producer that builds one.
 - The shape is versioned. A change to the record that a stored record could not
   be read under bumps the version, so a reader can identify the shape of a stored
   record.
