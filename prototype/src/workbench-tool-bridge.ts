@@ -680,6 +680,8 @@ export interface CodexTurnTools {
 export interface BoundCodexTurn {
   /** What the Codex profile carries for this session. */
   workbenchTools: CodexWorkbenchToolsOptions;
+  /** Validated bridged tools offered for this turn, used for runtime grounding. */
+  bridgedTools: readonly { readonly name: string; readonly commandId: string }[];
   /**
    * Make this turn the session's active turn until the returned function is
    * called. `writeEvent` commits to the session's journal; a failed write is
@@ -714,9 +716,10 @@ export async function bindCodexTurn(
     input.externalMcpCommands ?? [],
     [() => git],
   ).list();
+  const offered = bridgedTools(commands);
   if (
     dependency === undefined || input.runner.profile !== "codex-chatgpt" ||
-    bridgedTools(commands).length === 0
+    offered.length === 0
   ) {
     return undefined;
   }
@@ -727,6 +730,7 @@ export async function bindCodexTurn(
       token: bridge.bind(sessionId),
       toolTimeoutSeconds: dependency.toolTimeoutSeconds,
     },
+    bridgedTools: offered.map(({ name, commandId }) => ({ name, commandId })),
     activate: (traceId, parentSpanId, writeEvent) =>
       bridge.activate(sessionId, {
         commands,

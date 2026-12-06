@@ -61,6 +61,7 @@ const sessions = new Map<
   {
     cwd: string;
     additionalDirectories: readonly string[];
+    systemPrompt?: unknown;
     cancel: PromiseWithResolvers<void>;
     cancelled: boolean;
   }
@@ -128,11 +129,17 @@ const app = agent({ name: "dyfj-acp-fixture" })
         ...(historyFile !== undefined && process.env.ACP_FIXTURE_LOAD_SESSION !== "no"
           ? { loadSession: true } : {}),
         promptCapabilities: {},
-        // Additional directories only when a test asks for them, so the
-        // capability list other tests record stays the same.
-        sessionCapabilities: process.env.ACP_FIXTURE_ADDITIONAL_DIRECTORIES === "yes"
-          ? { close: {}, additionalDirectories: {} }
-          : { close: {} },
+        // Additional directories and systemPrompt only when a test asks for
+        // them, so the capability list other tests record stays the same.
+        sessionCapabilities: {
+          close: {},
+          ...(process.env.ACP_FIXTURE_ADDITIONAL_DIRECTORIES === "yes"
+            ? { additionalDirectories: {} }
+            : {}),
+          ...(process.env.ACP_FIXTURE_SYSTEM_PROMPT === "yes"
+            ? { systemPrompt: {} }
+            : {}),
+        },
       },
       agentInfo: { name: "dyfj-acp-fixture", version: "1.0.0" },
     };
@@ -181,10 +188,20 @@ const app = agent({ name: "dyfj-acp-fixture" })
         },
       });
     }
+    if (
+      params.systemPrompt != null &&
+      process.env.ACP_FIXTURE_SYSTEM_PROMPT !== "yes"
+    ) {
+      throw RequestError.invalidParams(
+        void 0,
+        "systemPrompt sent without capability",
+      );
+    }
     const sessionId = historyFile === undefined ? `fixture-${nextSession++}` : `fixture-${process.pid}-${nextSession++}`;
     sessions.set(sessionId, {
       cwd: params.cwd,
       additionalDirectories: params.additionalDirectories ?? [],
+      ...(params.systemPrompt == null ? {} : { systemPrompt: params.systemPrompt }),
       cancel: Promise.withResolvers<void>(),
       cancelled: false,
     });
@@ -195,8 +212,18 @@ const app = agent({ name: "dyfj-acp-fixture" })
     const mode = process.env.ACP_FIXTURE_MODE;
     if (mode === "load_error") throw RequestError.invalidRequest("fixture load error");
     if (mode === "load_timeout") await new Promise(() => {});
+    if (
+      params.systemPrompt != null &&
+      process.env.ACP_FIXTURE_SYSTEM_PROMPT !== "yes"
+    ) {
+      throw RequestError.invalidParams(
+        void 0,
+        "systemPrompt sent without capability",
+      );
+    }
     sessions.set(params.sessionId, { cwd: params.cwd,
       additionalDirectories: params.additionalDirectories ?? [],
+      ...(params.systemPrompt == null ? {} : { systemPrompt: params.systemPrompt }),
       cancel: Promise.withResolvers<void>(), cancelled: false });
     if (mode === "load_oversize") {
       await writeStdout(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", method: "session/update",
@@ -252,6 +279,15 @@ const app = agent({ name: "dyfj-acp-fixture" })
         .filter((part) => part.type === "text")
         .map((part) => part.text)
         .join("");
+      if (prompt === "FIXTURE_SYSTEM_PROMPT") {
+        await recordHistory(params.sessionId, "user_message_chunk", prompt);
+        await chunk(
+          context,
+          params.sessionId,
+          JSON.stringify(fixture.systemPrompt ?? null),
+        );
+        return { stopReason: "end_turn" };
+      }
       if (prompt === "FIXTURE_PREVIOUS_REPLY" && historyFile !== undefined) {
         let previous = "";
         for (const line of (await readFile(historyFile, "utf8")).trim().split("\n")) {

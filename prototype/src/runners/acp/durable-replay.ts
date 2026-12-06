@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { type ClientContext, methods, type StopReason } from "@agentclientprotocol/sdk";
 import { AcpRunnerError } from "../../acp-errors.ts";
+import { acpAppendSystemPrompt } from "./runtime-grounding.ts";
 
 export const ACP_REPLAY_TIMEOUT_MS = 10_000;
 export const ACP_REPLAY_UPDATE_LIMIT = 8_192;
@@ -60,15 +61,26 @@ export class AcpReplay {
 
 export async function loadVerifiedAcpSession(
   context: ClientContext,
-  roots: { workspace: string; additionalDirectories?: readonly string[] },
+  roots: {
+    workspace: string;
+    additionalDirectories?: readonly string[];
+    systemPrompt?: string;
+  },
   candidate: { externalSessionId: string; content: string },
   replay: AcpReplay,
+  initialized: {
+    agentCapabilities?: {
+      sessionCapabilities?: { systemPrompt?: unknown } | null;
+    } | null;
+  },
 ): Promise<{ session: LiveSdkSession; onUpdate: (params: { sessionId: string; update: unknown }) => void }> {
+  const systemPrompt = acpAppendSystemPrompt(roots.systemPrompt, initialized);
   await context.request(methods.agent.session.load, {
     sessionId: candidate.externalSessionId,
     cwd: roots.workspace,
     mcpServers: [],
     ...(roots.additionalDirectories?.length ? { additionalDirectories: [...roots.additionalDirectories] } : {}),
+    ...(systemPrompt === undefined ? {} : { systemPrompt }),
   });
   replay.verify(candidate.content);
   // The SDK exposes only a session/new builder. Attach this prompt queue

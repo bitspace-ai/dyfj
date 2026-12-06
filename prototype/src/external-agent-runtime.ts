@@ -107,7 +107,9 @@ import {
 import {
   bindExternalAgentTools,
   openExternalAgentSession,
+  resolveExternalAgentDispatchDepth,
 } from "./runners/acp/dispatch-lineage.ts";
+import { buildAcpRuntimeGrounding } from "./runners/acp/runtime-grounding.ts";
 import {
   prepareAcpTurnContinuity,
   type ReconstructedAcpContinuity,
@@ -321,6 +323,10 @@ export interface CodexChatGptProfileOptions {
   env?: Env;
   /** The Workbench tool bridge this session's Codex reaches; absent, none. */
   workbenchTools?: CodexWorkbenchToolsOptions;
+  /** Bridged Workbench tools attached for this turn, used for runtime grounding. */
+  bridgedTools?: readonly { readonly name: string; readonly commandId: string }[];
+  /** True when the session is a dispatched child worker (lineage depth >= 1). */
+  isDispatchedChild?: boolean;
 }
 
 export async function bundledCodexExecutable(
@@ -492,6 +498,10 @@ export async function codexChatGptProfile(
     args: [adapterEntry],
     environment,
     workspace,
+    systemPrompt: buildAcpRuntimeGrounding({
+      isDispatchedChild: options.isDispatchedChild,
+      bridgedTools: options.bridgedTools,
+    }),
     transport: "local_stdio",
     accessRoute: "subscription_oauth",
     costBasis: "subscription_quota",
@@ -918,9 +928,15 @@ export async function runExternalAgentWorkbenchRuntime(
     ) {
       throw new DomainError(CODEX_WORKSPACE_TRUST_REQUIRED);
     }
+    const resolvedDepth = input.runner.profile === "codex-chatgpt"
+      ? await resolveExternalAgentDispatchDepth({
+        dispatchRecord: input.dispatchRecord, resumingSession: input.sessionId !== undefined,
+        sessionId, events: store.events,
+      })
+      : undefined;
     bridged = await bindExternalAgentTools({ ...input, workspaceRoot: workspace }, dependencies, {
       parentSessionId: sessionId, traceId, turnRootSpanId: rootSpanId,
-      principalId, authContext, abortSignal: input.abortSignal,
+      principalId, authContext, abortSignal: input.abortSignal, resolvedDepth,
     });
     profile = await resolveTurnProfile(input, dependencies, workspace, {
       modelName: modelSlug?.slice("codex-chatgpt/".length),
@@ -932,6 +948,8 @@ export async function runExternalAgentWorkbenchRuntime(
       envAllow: input.codexEnvAllow,
       env: dependencies.env,
       workbenchTools: bridged?.workbenchTools,
+      bridgedTools: bridged?.bridgedTools,
+      isDispatchedChild: (resolvedDepth ?? 0) >= 1,
     }, authContext);
   } catch (error) {
     closeCancellation();

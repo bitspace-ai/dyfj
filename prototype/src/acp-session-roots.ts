@@ -7,11 +7,16 @@
 import { isAbsolute, win32 } from "node:path";
 import process from "node:process";
 import { AcpRunnerError } from "./acp-errors.ts";
+import {
+  type AcpAppendSystemPrompt,
+  acpAppendSystemPrompt,
+} from "./runners/acp/runtime-grounding.ts";
 
-/** The profile fields that name the session's roots. */
+/** The profile fields that name the session's roots and optional system prompt. */
 export interface AcpSessionRoots {
   workspace: string;
   additionalDirectories?: readonly string[];
+  systemPrompt?: string;
 }
 
 function absolute(path: string): boolean {
@@ -44,15 +49,31 @@ interface SessionBuilderLike<Started> {
  * session that would ignore them.
  */
 export function acpSessionBuilder<Started>(
-  context: { buildSession(cwd: string): SessionBuilderLike<Started> },
+  context: {
+    buildSession(
+      cwdOrRequest:
+        | string
+        | { cwd: string; mcpServers: []; systemPrompt?: AcpAppendSystemPrompt },
+    ): SessionBuilderLike<Started>;
+  },
   roots: AcpSessionRoots,
   initialized: {
     agentCapabilities?: {
-      sessionCapabilities?: { additionalDirectories?: unknown } | null;
+      sessionCapabilities?: {
+        additionalDirectories?: unknown;
+        systemPrompt?: unknown;
+      } | null;
     } | null;
   },
 ): SessionBuilderLike<Started> {
-  const builder = context.buildSession(roots.workspace);
+  const systemPrompt = acpAppendSystemPrompt(roots.systemPrompt, initialized);
+  const builder = systemPrompt === undefined
+    ? context.buildSession(roots.workspace)
+    : context.buildSession({
+      cwd: roots.workspace,
+      mcpServers: [],
+      systemPrompt,
+    });
   const directories = roots.additionalDirectories ?? [];
   if (directories.length === 0) return builder;
   if (!initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories) {

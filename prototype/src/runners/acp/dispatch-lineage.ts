@@ -37,6 +37,20 @@ import {
  * null boot config and vanished on Codex turns, and a boot dispatch config
  * kept its global roots even where a profile narrowed them.
  */
+export async function resolveExternalAgentDispatchDepth(input: {
+  dispatchRecord?: DispatchRecord;
+  resumingSession: boolean;
+  sessionId: string;
+  events: Store["events"];
+}): Promise<number> {
+  return await resolveWorkbenchDispatchDepth({
+    dispatchRecord: input.resumingSession ? undefined : input.dispatchRecord,
+    resumingSession: input.resumingSession,
+    sessionId: input.sessionId,
+    events: input.events,
+  });
+}
+
 export async function bindExternalAgentTools(
   input: CodexTurnTools & { sessionId?: string; dispatchRecord?: DispatchRecord },
   dependencies: {
@@ -47,7 +61,10 @@ export async function bindExternalAgentTools(
     /** The profile resolver; absent, the boot-time sections apply. */
     workspaceConfig?: WorkspaceConfigResolver;
   } & Pick<ToolCatalogPorts, "env" | "dialExecutor" | "sandbox">,
-  context: Omit<Parameters<DispatchSessionFactory["forSession"]>[0], "depth">,
+  context: Omit<Parameters<DispatchSessionFactory["forSession"]>[0], "depth"> & {
+    /** Pre-resolved lineage depth so callers avoid a second store read. */
+    resolvedDepth?: number;
+  },
 ) {
   // What this workspace is entitled to. An absent resolver keeps the boot-time
   // global section, which is what a runtime configured without `[[workspaces]]`
@@ -64,7 +81,7 @@ export async function bindExternalAgentTools(
   if (context.authContext.transport === "loopback" &&
       input.runner.profile === "codex-chatgpt" && dependencies.toolBridge !== undefined &&
       dependencies.dispatch !== undefined) {
-    const depth = await resolveWorkbenchDispatchDepth({
+    const depth = context.resolvedDepth ?? await resolveExternalAgentDispatchDepth({
       dispatchRecord: input.dispatchRecord,
       resumingSession: input.sessionId !== undefined,
       sessionId: context.parentSessionId,

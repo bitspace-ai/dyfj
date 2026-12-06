@@ -13,14 +13,17 @@ import type {
   PublishConfig,
 } from "../../config/mod.ts";
 import type { WorkbenchAuthContext } from "../../contract/mod.ts";
-import { MemoryStore } from "../../store/mod.ts";
+import { MemoryStore, sessionStartEvent } from "../../store/mod.ts";
 import type { GateRuntimePorts } from "../../tools/mod.ts";
 import { GateRuns } from "../../tools/builtin/gate-runs.ts";
 import type {
   BridgeTurn,
   ExternalAgentToolBridge,
 } from "../../workbench-tool-bridge.ts";
-import { bindExternalAgentTools } from "./dispatch-lineage.ts";
+import {
+  bindExternalAgentTools,
+  resolveExternalAgentDispatchDepth,
+} from "./dispatch-lineage.ts";
 
 const GATE: GateConfig = {
   commands: { full: ["npm", "test"] },
@@ -292,4 +295,81 @@ test("without a resolver the boot-time global sections apply, as before profiles
     [undefined],
     "the service's own boot-time config is left in force",
   );
+});
+
+test("resolveExternalAgentDispatchDepth classifies new root, new child, and resumed child sessions", async () => {
+  const store = new MemoryStore({ models: [], prompts: [], memories: [] });
+  try {
+    const childRecord = {
+      parentSessionId: "01PARENT000000000000000001",
+      depth: 1 as const,
+      label: "alpha",
+      workspace: "/work/child",
+      roots: ["/work/child"],
+      model: "codex-chatgpt/gpt-6.2-sol",
+      effort: "medium" as const,
+      route: "acp" as const,
+      family: "openai",
+      taskSha256: "0".repeat(64),
+    };
+    assert.equal(
+      await resolveExternalAgentDispatchDepth({
+        resumingSession: false,
+        sessionId: "01ROOT00000000000000000001",
+        events: store.events,
+      }),
+      0,
+    );
+    assert.equal(
+      await resolveExternalAgentDispatchDepth({
+        dispatchRecord: childRecord,
+        resumingSession: false,
+        sessionId: "01CHILD0000000000000000001",
+        events: store.events,
+      }),
+      1,
+    );
+    await store.journal.commit({
+      events: [
+        sessionStartEvent({
+          event_id: "01EVT000000000000000000001",
+          session_id: "01CHILD0000000000000000001",
+          trace_id: "0123456789abcdef0123456789abcdef",
+          span_id: "0123456789abcdef",
+          principal_id: "user",
+          principal_type: "human",
+          action: "start",
+          resource: "workbench_session",
+          authz_basis: "user_consent",
+          authn_status: "authenticated",
+          authn_mechanism: "local_user",
+          authn_issuer_ref: "local_os",
+          parent_session_id: childRecord.parentSessionId,
+          lineage_depth: 1,
+          lineage_label: "alpha",
+          content: "child task",
+        }),
+      ],
+    });
+    assert.equal(
+      await resolveExternalAgentDispatchDepth({
+        resumingSession: true,
+        sessionId: "01CHILD0000000000000000001",
+        events: store.events,
+      }),
+      1,
+    );
+    // Resuming a root session ignores any stale dispatchRecord argument.
+    assert.equal(
+      await resolveExternalAgentDispatchDepth({
+        dispatchRecord: childRecord,
+        resumingSession: true,
+        sessionId: "01ROOT00000000000000000001",
+        events: store.events,
+      }),
+      0,
+    );
+  } finally {
+    await store.close();
+  }
 });

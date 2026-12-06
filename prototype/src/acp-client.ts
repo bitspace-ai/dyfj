@@ -97,6 +97,8 @@ export interface AcpExecutionProfile {
   workspace: string;
   /** Writable roots beside `workspace` (`acp-session-roots.ts`). */
   additionalDirectories?: readonly string[];
+  /** Append-mode system instructions sent when the agent advertises `sessionCapabilities.systemPrompt`. */
+  systemPrompt?: string;
   transport: "local_stdio";
   accessRoute: ExternalAgentAccessRoute;
   costBasis: ExternalAgentCostBasis;
@@ -1487,7 +1489,7 @@ class LiveAcpSession implements AcpSessionHandle {
     this.#replay = new AcpReplay();
     this.#resetExchange();
     const loaded = await withTimeout(abortableLifecycle(Promise.race([
-      loadVerifiedAcpSession(context, profile, candidate, this.#replay),
+      loadVerifiedAcpSession(context, profile, candidate, this.#replay, initialized),
       this.#protocolErrorRaised.promise.then((): never => { throw this.#protocolError; }),
     ])), ACP_REPLAY_TIMEOUT_MS, "session");
     this.#loadedUpdate = loaded.onUpdate;
