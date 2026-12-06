@@ -650,6 +650,37 @@ homes only.
 
 The login runs the adapter on `DYFJ_NODE_PATH` when it is set, and otherwise on the Node running the script.
 
+The `codex-chatgpt` profile attaches a bounded, deterministic Workbench runtime
+grounding block (`src/runners/acp/runtime-grounding.ts`, capped at 4,096 UTF-8
+bytes and trimmed automatically to fit if long tool or server names would
+otherwise exceed the cap) delivered per session through ACP's `systemPrompt`
+(`append` mode) on `session/new` and durable `session/load`. The ACP transport
+helpers (`src/acp-session-roots.ts`, `src/runners/acp/durable-replay.ts`) enforce
+the same 4,096-byte cap and send `systemPrompt` only when a profile sets it and
+the adapter advertises `sessionCapabilities.systemPrompt` (by bundle inspection,
+`@agentclientprotocol/codex-acp` 2.12.1 advertises `sessionCapabilities.systemPrompt`
+and forwards append-mode `systemPrompt` as Codex developer instructions; automated
+tests verify delivery and capability gating against the ACP fixture adapter).
+Grounding is composed purely from validated turn metadata — whether the session
+is a dispatched child (`depth >= 1`) and which bridged tool groups are actually
+attached for the turn (`dispatch/*` for root sessions, `gate/*`, `git`, and
+external MCP server prefixes whose bridged tool names match `mcp_<server>_*`,
+up to 16 explicit server entries) — never raw user prompts, host paths, or
+secrets. It states that the session runs in an isolated runner `HOME` (so host
+`dyfj` CLI/socket probing is expected to fail and permission prompts, sandbox
+boundaries, and parked approvals are normal Workbench controls), lists the
+attached `mcp.workbench.<tool>` tools (including `gate_start` + `gate_wait`
+guidance only when both are attached and `dispatch_read` handoff guidance only
+when attached), and sets coordinator vs dispatched-worker execution posture.
+Because delivery goes per session over ACP rather than via
+`home/.codex/AGENTS.md`, grounding adds no shared-file writes to the runner
+home, leaves `~/.codex/AGENTS.md` and any projected copy untouched, and applies
+identically under `[codex] operator_context = true` and `false`. Non-empty
+`systemPrompt` values participate in `canonicalExecutionProfileDigest` (and
+therefore `canonicalResumeDigest`, which hashes the profile digest), so changes
+to the grounded toolset start a fresh session instead of reusing stale
+grounding.
+
 The Workbench tool bridge (`src/workbench-tool-bridge.ts`) gives Codex the
 operator's configured MCP tools and the four dispatch tools when `[dispatch]`
 is configured and the loopback session's dispatch depth is 0. A resolved primary

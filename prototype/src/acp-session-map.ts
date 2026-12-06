@@ -167,6 +167,10 @@ export function canonicalExecutionProfileDigest(
         profile.additionalDirectories.length === 0
       ? {}
       : { additionalDirectories: [...profile.additionalDirectories] }),
+    ...(profile.systemPrompt === undefined ||
+        profile.systemPrompt.trim().length === 0
+      ? {}
+      : { systemPrompt: profile.systemPrompt }),
     transport: profile.transport,
     accessRoute: profile.accessRoute,
     costBasis: profile.costBasis,
