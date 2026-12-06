@@ -5,8 +5,10 @@ import {
   EVENT_BUILDERS,
   type EventFields,
   modelSelectedEvent,
+  policyDecisionEvent,
   sessionStartEvent,
   toolCallEvent,
+  type TypedEventInsert,
 } from "./builders.ts";
 
 const base: EventFields = {
@@ -74,4 +76,31 @@ test("a builder's event_type wins over a stray one in the fields", () => {
       .event_type,
     "tool_call",
   );
+});
+
+test("policyDecisionEvent sets event_type = policy_decision", () => {
+  const built = policyDecisionEvent({
+    ...base,
+    content: "{}",
+    resource: "command:mcp.linear.save_comment",
+    authz_basis: "policy:ask:default",
+  });
+  assert.deepStrictEqual(built.event_type, "policy_decision");
+  assert.deepStrictEqual(built.resource, "command:mcp.linear.save_comment");
+  assert.deepStrictEqual(built.content, "{}");
+});
+
+test("policyDecisionEvent refuses fields with no content", () => {
+  // A decision record is its own evidence: an event row without the record
+  // says a decision was made and nothing about what it was. The fields type is
+  // what refuses it, so the check is a typecheck: the `@ts-expect-error` below
+  // fails `typecheck.tsc` the moment `content` stops being required.
+  const withoutContent = {
+    ...base,
+    resource: "acp:execute",
+  };
+  // @ts-expect-error - `content` is required on a policy_decision event.
+  const built: TypedEventInsert<"policy_decision"> = policyDecisionEvent(withoutContent);
+  // Only reached if the pin above stops holding: the type is what refuses it.
+  assert.deepStrictEqual(built.event_type, "policy_decision");
 });

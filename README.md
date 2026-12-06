@@ -285,9 +285,11 @@ plan (`specs/README.md`, decision D29).
   whether the operator was asked and what they answered. A model's judgment may
   add a prompt; it never removes one.
   _Runtime status: the decision contract is adopted but not implemented in
-  full. `dispatch/send` already scopes grants by `child`; the four-argument
-  limit, identifier validation, configured MCP scoping declarations and
-  `policy_decision` events are not implemented yet._
+  full. `dispatch/send` already scopes grants by `child`. The schema has the
+  `policy_decision` event type and the store has its builder, and
+  `tools/policy-decision.ts` projects a decision record onto that event's
+  columns, but no path writes one yet. The four-argument limit, identifier
+  validation and configured MCP scoping declarations are also not implemented._
 
 ---
 
@@ -4419,3 +4421,12 @@ Document revisions only. Code and behavior changes are tracked in
 - 2026-12-05 - Document unsolicited `childSettled` notifications from
   `DispatchService` and the Rust REPL `/workers collect [<label>]` and
   `/workers watch` reactive handoff commands.
+- 2026-12-06 - Document the `policy_decision` event type: the schema gains it
+  (`031_events_policy_decision.sql`, folded into the current baseline, with the
+  generated row types regenerated) and `tools/policy-decision.ts` gains
+  `policyDecisionEventFields`, which projects a finished decision record onto
+  that event's columns under the contract's column conventions, dropping the
+  record's scoping values when it would otherwise pass the 16 KiB the content
+  column holds and refusing a record that still does. Section 1's decision-record
+  runtime status now says the type, its builder and that projection exist and
+  that nothing writes one yet.

@@ -2,11 +2,14 @@
 
 - Status: accepted (2026-11-29)
 - Implementation: partial. This record fixes the contract and its record
-  shape. `prototype/src/contract/policy-decision.ts` now declares the types and
-  `prototype/src/tools/policy-decision.ts` the deterministic mappings onto them.
-  Nothing builds a request, a result or a record from either yet, so no decision
-  is recorded and no runtime behavior described here has landed; the one
-  exception is `terminalAcpToolKind`, which moved into the mappings module and
+  shape. `prototype/src/contract/policy-decision.ts` declares the types,
+  `prototype/src/tools/policy-decision.ts` the deterministic mappings onto them
+  and the projection of a finished record onto a `policy_decision` event row,
+  and the schema has that event type
+  (`schema/migrations/031_events_policy_decision.sql`, folded into the current
+  baseline). Nothing builds a request, a result or a record yet, so no decision
+  is recorded and no runtime behavior described here has landed; the one writer
+  that exists is `terminalAcpToolKind`, which moved into the mappings module and
   keeps the caller it already had in `server/rpc/approval.ts`, for that module's
   own prompt text rather than for a record. The rest lands in later changes.
 - Tracker: BIT-1001

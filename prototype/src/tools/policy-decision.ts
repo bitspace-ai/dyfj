@@ -20,16 +20,27 @@
  * anything: an effect list, a basis string and a set of scoping values say what
  * a call would be decided on, and the caller that builds an `OperationRequest`
  * is what turns them into a record.
+ *
+ * `policyDecisionEventFields` is the one function here that takes a finished
+ * record rather than a call, and it decides nothing either: it projects the
+ * record onto the columns of the `policy_decision` event that would carry it,
+ * following the contract's column conventions, and refuses a record that will
+ * not fit them. Recording a decision (building a request and a result, then
+ * calling this) is the caller that does not exist yet.
  */
 
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { DomainError } from "../contract/mod.ts";
 import {
   type DecisionAuthority,
+  type DecisionRecord,
   type OperationEffect,
   OPERATION_EFFECTS,
   SCOPE_VALUE_PATTERN,
 } from "../contract/policy-decision.ts";
 import { canonicalJson } from "../kernel/canonical-json.ts";
+import type { EventFieldsWith } from "../store/events/builders.ts";
 import type { CommandCall, CommandDefinition, CommandEffect } from "./definition.ts";
 
 /** Fixed order for sorting and de-duplicating a mapped effect list. */
@@ -265,4 +276,158 @@ export function terminalAcpToolKind(value: string | undefined): string {
   return value !== undefined && ACP_TOOL_KINDS.has(value)
     ? value
     : "(not supplied)";
+}
+
+/**
+ * The most UTF-8 bytes a `policy_decision` event's `content` may hold, and so
+ * the cap on the decision record it carries: 16 KiB.
+ *
+ * A record over the cap is not a record of a decision but a record of a bug (a
+ * scope value, a basis and a fixed reason are bounded by their own declarations
+ * and an argument's content is only ever a digest), so the projection fits what
+ * it can and refuses what it cannot.
+ */
+export const MAX_DECISION_RECORD_BYTES = 16 * 1024;
+
+/** The IDs and the route a decision record's event row is built from. */
+export interface PolicyDecisionEventContext {
+  readonly eventId: string;
+  readonly sessionId: string;
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly parentSpanId: string | null;
+  /** The operator's principal id, used when an operator answered. */
+  readonly operatorPrincipalId: string;
+  readonly runner?: { readonly profile: string };
+}
+
+/** What a record's event row carries, before the builder names its type. */
+export type PolicyDecisionEventFields = EventFieldsWith<
+  "content" | "resource" | "authz_basis"
+>;
+
+/**
+ * The event columns for one decision record, following the contract's column
+ * conventions: which actor the row is filed under, whether anybody was asked,
+ * and what the row keeps from the record.
+ *
+ * Two parts of the convention live here rather than in the record because they
+ * are facts about the row, not about the decision:
+ *
+ * - An operator who answered is the row's principal (`human`, action
+ *   `decide`); every other decision is the runtime enforcing a rule, so the row
+ *   names `dyfj-workbench` (`service`, action `enforce`). That is the rule an
+ *   `agent_permission` row already follows, and it keeps "a person decided
+ *   this" queryable without parsing the record.
+ * - The runner columns are set on an ACP permission request only, as on
+ *   `agent_permission`, and never on a tool call: a tool call's route is in
+ *   `request.actor.route` inside the record, and the runner columns describe
+ *   the external agent whose own request it was.
+ *
+ * `content` is `canonicalJson(record)`, so two records that differ only in key
+ * order are the same stored row. Over the 16 KiB cap the projection drops
+ * `request.scope` to `{}` and keeps everything else: a scoping value is not
+ * reconstructible from itself, and losing it degrades one query (which values a
+ * grant covered) rather than the record. A record still over the cap after that
+ * is refused with `DecisionRecordTooLargeError`, because a record that size is a
+ * bug and a silently truncated one would be a worse lie than a failure.
+ */
+export function policyDecisionEventFields(
+  record: DecisionRecord,
+  context: PolicyDecisionEventContext,
+): PolicyDecisionEventFields {
+  const status = decisionRecordStatus(record);
+  const content = decisionRecordContent(record);
+  const acp = record.request.point === "agent_permission";
+  return {
+    event_id: context.eventId,
+    session_id: context.sessionId,
+    trace_id: context.traceId,
+    span_id: context.spanId,
+    parent_span_id: context.parentSpanId,
+    principal_id: status.operatorAnswered
+      ? context.operatorPrincipalId
+      : "dyfj-workbench",
+    principal_type: status.operatorAnswered ? "human" : "service",
+    action: status.operatorAnswered ? "decide" : "enforce",
+    resource: record.request.target.resource,
+    authz_basis: record.finalBasis,
+    permission_verdict: status.verdict,
+    tool_name: acp ? null : record.request.target.commandId ?? null,
+    tool_call_id: record.request.callId,
+    duration_ms: record.durationMs,
+    content,
+    ...(acp
+      ? {
+        runner_kind: "external_agent" as const,
+        runner_profile: context.runner?.profile ?? null,
+        runner_protocol: "acp",
+      }
+      : {}),
+  };
+}
+
+/**
+ * Thrown when a decision record does not fit the `policy_decision` content
+ * column even after its scoping values are dropped.
+ */
+export class DecisionRecordTooLargeError extends DomainError {
+  readonly bytes: number;
+
+  constructor(bytes: number) {
+    super(
+      `decision record is ${bytes} bytes, over the ` +
+        `${MAX_DECISION_RECORD_BYTES}-byte (16 KiB) limit a policy_decision ` +
+        "event can carry even without its scoping values",
+    );
+    this.name = "DecisionRecordTooLargeError";
+    this.bytes = bytes;
+  }
+}
+
+/** The verdict column and whether an operator answered, from the resolution. */
+function decisionRecordStatus(record: DecisionRecord): {
+  readonly verdict: "approved" | "denied" | "cancelled" | null;
+  readonly operatorAnswered: boolean;
+} {
+  const { resolution } = record;
+  switch (resolution.kind) {
+    case "answered":
+      return {
+        verdict: resolution.verdict,
+        operatorAnswered: resolution.answeredBy === "operator",
+      };
+    case "cancelled":
+      return { verdict: "cancelled", operatorAnswered: false };
+    case "none":
+      return { verdict: null, operatorAnswered: false };
+  }
+}
+
+/**
+ * The `content` for one record: its canonical JSON, fitted to the column by
+ * dropping the scoping values, or the error saying it cannot be.
+ */
+function decisionRecordContent(record: DecisionRecord): string {
+  const canonical = canonicalJson(record);
+  if (canonical === undefined) {
+    throw new DecisionRecordTooLargeError(Number.POSITIVE_INFINITY);
+  }
+  if (utf8Length(canonical) <= MAX_DECISION_RECORD_BYTES) return canonical;
+  // The only part of the record the cap may take: `scope` is audit evidence
+  // about a grant, not the decision itself.
+  const fitted = canonicalJson({
+    ...record,
+    request: { ...record.request, scope: {} },
+  });
+  const fittedBytes = fitted === undefined ? 0 : utf8Length(fitted);
+  if (fitted === undefined || fittedBytes > MAX_DECISION_RECORD_BYTES) {
+    throw new DecisionRecordTooLargeError(fittedBytes);
+  }
+  return fitted;
+}
+
+/** Bytes `text` occupies in the column, which is UTF-8. */
+function utf8Length(text: string): number {
+  return Buffer.byteLength(text, "utf8");
 }

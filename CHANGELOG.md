@@ -11,6 +11,40 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **The `policy_decision` event type, and the helper that turns a decision
+  record into its columns.** The schema gains the event type that records one
+  permission decision in one shape whichever path made it (native tool call,
+  tool call bridged from Codex, or ACP permission request)
+  (`schema/migrations/031_events_policy_decision.sql`, folded into
+  `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`
+  regenerated). One new event type, no new table: the typed columns carry what
+  a reader queries without parsing `content` (the resource, the final basis,
+  the verdict, the tool name and call id, and the runner evidence on an ACP
+  route), and `content` carries the decision record itself. `step_budget` set
+  the pattern, and this follows it.
+  `policyDecisionEvent` (`prototype/src/store/events/builders.ts`) is the
+  builder, registered in `EVENT_BUILDERS`, and requires `content`: an event row
+  without the record would say a decision was made and nothing about what it
+  was.
+  `policyDecisionEventFields` (`prototype/src/tools/policy-decision.ts`) is the
+  second: it projects a finished `DecisionRecord` and a small context onto that
+  event's columns, following the contract's column conventions. An operator who
+  answered is the row's principal (`human`, action `decide`), every other
+  decision is `dyfj-workbench` enforcing (`service`, `enforce`), the verdict
+  column follows the resolution (`approved`, `denied`, `cancelled`, or NULL when
+  nobody was asked), the runner columns are set on an ACP request only, and
+  `content` is the record's canonical JSON so two records that differ only in
+  key order store alike. A record over the 16 KiB the column holds drops
+  `request.scope` to `{}` and keeps everything else; one that still exceeds it
+  is refused with `DecisionRecordTooLargeError`, because a record that size is a
+  bug and a silently truncated record is a worse lie than a failure. The mapping
+  module's other functions are unchanged.
+  Nothing writes a `policy_decision` event yet: no path builds a decision
+  record, and the emission work lands separately.
+  Tests cover the builder's event type and its required `content`, each of the
+  contract's four examples against its stated columns, and the cap: a record
+  that fits whole, one the cap fits by dropping the scope, and one it refuses.
+
 - **Workbench-hosted runtime grounding for `codex-chatgpt` ACP sessions (`BIT-1045`).**
   - Added `prototype/src/runners/acp/runtime-grounding.ts` to compose a bounded (<= 4,096 UTF-8 bytes, automatically trimmed if long names would exceed the cap), deterministic runtime grounding block from validated turn metadata only (root coordinator vs dispatched child role and the turn's actual bridged toolset: `dispatch/*` for root sessions, `gate/*`, `git`, and external MCP server prefixes whose bridged tool names match `mcp_<server>_*`, up to 16 explicit server entries; omitting unattached groups and never including raw prompts, host paths, or secrets). The grounding establishes the isolated runner `HOME` boundary (discouraging host `dyfj` CLI/socket probing and framing permission prompts, sandbox boundaries, and parked approvals as normal controls), lists attached `mcp.workbench.<tool>` tools (adding `gate_start` + `gate_wait` guidance only when both are attached and `dispatch_read` handoff guidance only when attached), and sets coordinator vs worker execution posture.
   - Wired per-session, capability-gated ACP `systemPrompt` (`append` mode, enforcing the 4,096-byte ceiling) on `session/new` (`prototype/src/acp-session-roots.ts`) and durable `session/load` (`prototype/src/runners/acp/durable-replay.ts`), sending `systemPrompt` only when a profile sets it and the adapter advertises `sessionCapabilities.systemPrompt`, and attached `buildAcpRuntimeGrounding` on `codexChatGptProfile` (`prototype/src/external-agent-runtime.ts`). Grounding delivery adds no writes to the shared runner home, leaves operator `~/.codex/AGENTS.md` and projected `home/.codex/AGENTS.md` untouched under both `[codex] operator_context = true` and `false`, and participates in `canonicalExecutionProfileDigest` (and derived `canonicalResumeDigest`) when non-empty (`prototype/src/acp-session-map.ts`).

@@ -167,6 +167,17 @@ export function stepBudgetEvent(
 }
 
 /**
+ * One permission decision, whichever path made it; `content` carries the
+ * decision record and the typed columns carry the parts a reader queries
+ * without parsing it.
+ */
+export function policyDecisionEvent(
+  fields: EventFieldsWith<"content" | "resource" | "authz_basis">,
+): TypedEventInsert<"policy_decision"> {
+  return build("policy_decision", fields);
+}
+
+/**
  * One builder per event type. A new `event_type` in the DDL fails typecheck
  * here until it has a builder.
  */
@@ -189,4 +200,5 @@ export const EVENT_BUILDERS: {
   approval_resolved: approvalResolvedEvent,
   dispatch_started: dispatchStartedEvent,
   step_budget: stepBudgetEvent,
+  policy_decision: policyDecisionEvent,
 };

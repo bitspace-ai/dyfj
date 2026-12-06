@@ -23,7 +23,8 @@ CREATE TABLE events (
         'approval_parked',
         'approval_resolved',
         'dispatch_started',
-        'step_budget'
+        'step_budget',
+        'policy_decision'
     ) NOT NULL,
     created_at                TIMESTAMP(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
 
