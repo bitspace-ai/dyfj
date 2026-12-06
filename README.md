@@ -1671,9 +1671,17 @@ neither paid approval nor session grants, exchange text only through escaped
 on `failed`, `cancelled`, or 30 minutes `idle` with a best-effort drop of any
 warm external-agent handle, and notify coordinator REPLs that are running or
 have run a turn on that session with one prompt-free line when a child parks an
-approval; operators can inspect the coordinator session's dispatched children
-and answer parked child approvals inline via `/workers [<label>]`, backed by
-`workers/list`, `approvals/pending`, and `approvals/answer`); plus streaming `turn` and cancellation
+approval (`childApprovalParked`) or settles as `idle`, `failed`, or `cancelled`
+(`childSettled`, carrying the child's identifiers and terminal state only);
+operators can inspect the coordinator session's dispatched children and answer
+parked child approvals inline via `/workers [<label>]` (backed by
+`workers/list`, `approvals/pending`, and `approvals/answer`), hand settled
+worker(s) back to the coordinator with `/workers collect [<label>]`, or enter
+opt-in `/workers watch` (a wait loop that prompts parked child approvals inline
+and auto-wakes the coordinator on settlement, capped at 5 automatic wakes per
+watch invocation, with Ctrl-C exiting watch during waits, fetches, and approval
+prompts or cancelling an active wake turn)); plus streaming `turn` and
+cancellation
 `turn/cancel` methods
 (intermediate text deltas and runtime events arrive as `stream` notifications,
 each tagged with the request's `turnId` when it named one, so a client can drop
@@ -4408,3 +4416,6 @@ Document revisions only. Code and behavior changes are tracked in
   Document the response-identifier shape and length bound, the reported
   token-count range, the trimmed credential, and the request conditions the
   adapter refuses before a body exists.
+- 2026-12-05 - Document unsolicited `childSettled` notifications from
+  `DispatchService` and the Rust REPL `/workers collect [<label>]` and
+  `/workers watch` reactive handoff commands.

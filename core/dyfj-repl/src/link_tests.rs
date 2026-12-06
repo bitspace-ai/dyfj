@@ -384,6 +384,93 @@ async fn a_stray_approval_at_the_idle_prompt_is_denied() {
     assert!(matches!(prompted.expect("the drop must end the wait"), Prompted::Disconnected));
 }
 
+#[test]
+fn idle_event_notice_renders_child_settled_and_clears_collected_marker() {
+    let mut collected = std::collections::HashSet::from(["alpha".to_string(), "beta".to_string()]);
+    let settled = json!({
+        "type": "childSettled",
+        "sessionId": SESSION,
+        "childSessionId": "01J00000000000000000000001",
+        "label": "alpha",
+        "state": "idle"
+    });
+    assert_eq!(
+        idle_event_notice(&settled, Some(SESSION), Some(&mut collected)).as_deref(),
+        Some("alpha (child) settled (idle): /workers collect alpha (or /workers)")
+    );
+    assert!(!collected.contains("alpha"), "new settlement must clear collected marker");
+    assert!(collected.contains("beta"), "other labels stay marked");
+
+    // Different session id is ignored and does not touch collected markers.
+    let other_session = json!({
+        "type": "childSettled",
+        "sessionId": "01J00000000000000000000099",
+        "childSessionId": "01J00000000000000000000002",
+        "label": "beta",
+        "state": "failed"
+    });
+    assert_eq!(
+        idle_event_notice(&other_session, Some(SESSION), Some(&mut collected)),
+        None
+    );
+    assert!(collected.contains("beta"));
+}
+
+#[tokio::test]
+async fn an_idle_prompt_accepts_child_settled_notices_without_blocking_input() {
+    let path = socket_path();
+    let runtime = FakeRuntime::bind(&path);
+    let (client, mut incoming) = Client::connect(&path).await.unwrap();
+    let (mut repl, _terminal) = harness();
+    let (respond, mut read) = oneshot::channel();
+    let mut conn = runtime.accept().await;
+    let mut session = resumed_session(SESSION);
+    session.collected_workers.insert("alpha".into());
+
+    let runtime_side = async {
+        conn.send(json!({
+            "jsonrpc": "2.0",
+            "method": "stream",
+            "params": {
+                "t": "event",
+                "event": {
+                    "type": "childSettled",
+                    "sessionId": SESSION,
+                    "childSessionId": "01J00000000000000000000001",
+                    "label": "alpha",
+                    "state": "idle"
+                }
+            }
+        }))
+        .await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let _ = respond.send(ReadOutcome::Line("/workers collect alpha".into()));
+    };
+
+    let (prompted, ()) = tokio::join!(
+        timeout(
+            PATIENCE,
+            await_prompt(
+                &client,
+                &mut incoming,
+                &mut read,
+                &mut repl.orphans,
+                &mut repl.exit,
+                Some(&mut session),
+            ),
+        ),
+        runtime_side
+    );
+    match prompted.expect("prompt must complete after childSettled") {
+        Prompted::Read(Ok(ReadOutcome::Line(line))) => assert_eq!(line, "/workers collect alpha"),
+        _ => panic!("expected Prompted::Read with /workers collect alpha"),
+    }
+    assert!(
+        !session.collected_workers.contains("alpha"),
+        "idle childSettled frame must clear alpha from collected_workers"
+    );
+}
+
 /// Once the session is known, a `sessionStart` naming another one (a
 /// stray frame, say) does not move this REPL to it.
 #[tokio::test]

@@ -8,6 +8,7 @@
 //! turn-client.ts`), so either front-end produces the same turn request.
 
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 
 /// The reasoning efforts the Codex ChatGPT route accepts
 /// (`CODEX_REASONING_EFFORTS` in `prototype/src/config/schema.ts`).
@@ -174,6 +175,15 @@ pub struct Session {
     pub last_steps: Option<Vec<Value>>,
     /// The last turn's tool calls, one rendered line each, for `/evidence`.
     pub last_evidence: Option<Vec<String>>,
+    /// Settled child worker labels already handed off to the coordinator in
+    /// this session via `/workers collect` or `/workers watch`. Cleared per
+    /// label when the worker becomes active or settles again, and cleared on
+    /// `/session switch`.
+    pub collected_workers: HashSet<String>,
+    /// `childSettled` `(label, state, tagged_with_turn)` notices observed
+    /// during the latest turn (cleared at the start of every turn and on
+    /// `/session switch`).
+    pub mid_turn_settled: Vec<(String, String, bool)>,
 }
 
 impl Session {
@@ -301,6 +311,8 @@ impl Session {
         self.last_command = None;
         self.last_steps = None;
         self.last_evidence = None;
+        self.collected_workers.clear();
+        self.mid_turn_settled.clear();
         self.model_pinned = false;
         self.model = self.default_model.clone();
         self.model_origin = ModelOrigin::Operator;

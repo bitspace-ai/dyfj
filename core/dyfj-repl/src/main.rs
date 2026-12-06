@@ -31,6 +31,7 @@ mod style;
 mod submission;
 mod terminal;
 mod turn_view;
+mod watch;
 mod workers;
 
 use anyhow::{Context, Result};
@@ -195,7 +196,7 @@ async fn main() -> Result<()> {
             read,
             &mut orphans,
             &mut exit,
-            session.id.as_deref(),
+            Some(&mut session),
         )
         .await
         {
@@ -257,6 +258,14 @@ async fn main() -> Result<()> {
         }
 
         if let Some(command) = commands::parse(&line) {
+            if let commands::Command::Workers(action) = command {
+                let end = watch::handle_workers_action(
+                    action, &line, &client, &input, &mut incoming, &mut interrupts, &mut exit, &mut session,
+                ).await;
+                if let Some(control) = control.as_mut() { control.note_session(session.id.as_deref()); }
+                if end == watch::WatchEnd::Exit { break; }
+                continue;
+            }
             // `/friction` is not context for the next `/friction`: recording it
             // would post one report's text inside the next one's context.
             let records = commands::records_as_last_command(&line, &command);
@@ -314,8 +323,12 @@ async fn main() -> Result<()> {
 
 /// How a turn ended, for the loop that issued it.
 pub(crate) enum TurnEnd {
-    /// The runtime settled it, or the operator stopped waiting for it.
+    /// The runtime settled it without operator cancellation or RPC failure.
     Settled,
+    /// The runtime returned an error for the turn request.
+    Failed,
+    /// The operator cancelled or gave up waiting on the turn.
+    Cancelled,
     /// The runtime went away before it settled.
     Disconnected,
 }
@@ -334,6 +347,7 @@ async fn run_turn(
     session: &mut Session,
 ) -> TurnEnd {
     let turn_id = new_turn_id();
+    session.mid_turn_settled.clear();
     let body = session.turn_body(prompt, &turn_id);
     // Both streams: the line is drawn on stderr, but whether it may be drawn
     // depends on where streamed text left the cursor on stdout.
@@ -429,9 +443,10 @@ async fn run_turn(
                             println!();
                         }
                         view.close_failed(session);
+                        return if cancelling { TurnEnd::Cancelled } else { TurnEnd::Failed };
                     }
                 }
-                return TurnEnd::Settled;
+                return if cancelling { TurnEnd::Cancelled } else { TurnEnd::Settled };
             }
             // Nothing arrived this second: move the clock.
             _ = tick.tick() => view.status.draw(Instant::now()),
@@ -442,8 +457,9 @@ async fn run_turn(
                     // turn's activity.
                     Some(Incoming::Stream { turn_id: tagged, .. })
                         if !for_turn(tagged.as_deref(), &turn_id) => {}
-                    Some(Incoming::Stream { frame, .. }) => {
+                    Some(Incoming::Stream { turn_id: tagged, frame }) => {
                         adopt_announced_session(&frame, session);
+                        watch::note_turn_frame(&frame, tagged.is_some(), session);
                         render(frame, &mut wrote_any, &mut view);
                     }
                     Some(Incoming::Approval { params, respond }) => {
@@ -493,7 +509,7 @@ async fn run_turn(
                                     &mut view,
                                     session,
                                 ) {
-                                    return TurnEnd::Settled;
+                                    return TurnEnd::Cancelled;
                                 }
                             }
                         }
@@ -517,7 +533,7 @@ async fn run_turn(
                     &mut view,
                     session,
                 ) {
-                    return TurnEnd::Settled;
+                    return TurnEnd::Cancelled;
                 }
             }
         }
@@ -614,10 +630,11 @@ fn flush_queued_frames(
     while let Ok(message) = incoming.try_recv() {
         match message {
             Incoming::Stream { turn_id: tagged, .. } if !for_turn(tagged.as_deref(), turn_id) => {}
-            Incoming::Stream { frame, .. } => {
+            Incoming::Stream { turn_id: tagged, frame } => {
                 // The turn may have failed with the disconnect before its
                 // `sessionStart` was taken from the queue.
                 adopt_announced_session(&frame, session);
+                watch::note_turn_frame(&frame, tagged.is_some(), session);
                 render(frame, wrote_any, view);
             }
             // An approval arriving as the turn ends has no operator watching
