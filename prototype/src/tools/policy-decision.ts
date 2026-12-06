@@ -24,9 +24,10 @@
  * `policyDecisionEventFields` is the one function here that takes a finished
  * record rather than a call, and it decides nothing either: it projects the
  * record onto the columns of the `policy_decision` event that would carry it,
- * following the contract's column conventions, and refuses a record that will
- * not fit them. Recording a decision (building a request and a result, then
- * calling this) is the caller that does not exist yet.
+ * following the contract's column conventions, and throws rather than
+ * truncating a record that will not fit them. Recording a decision (building a
+ * request and a result, then calling this) is the caller that does not exist
+ * yet.
  *
  * The contract's fields are the producer's obligations, and this module does
  * not check another of them: not that `request.effects` is sorted, deduplicated
@@ -34,7 +35,7 @@
  * arguments, not that a `deny`'s `reason` is fixed text or that a scope value
  * matches `SCOPE_VALUE_PATTERN`, and not that `finalBasis` equals the same
  * call's `tool_call.authz_basis`. What this adds is the one check the row
- * cannot survive without: whether the record fits the `content` column.
+ * cannot survive without: that the record fits the projection's 16 KiB limit.
  */
 
 import { Buffer } from "node:buffer";
@@ -287,13 +288,13 @@ export function terminalAcpToolKind(value: string | undefined): string {
 }
 
 /**
- * The most UTF-8 bytes a `policy_decision` event's `content` may hold, and so
- * the cap on the decision record it carries: 16 KiB.
+ * The most UTF-8 bytes the projection will store for one decision record: 16
+ * KiB.
  *
- * A record over the cap is not a record of a decision but a record of a bug (a
- * scope value, a basis and a fixed reason are bounded by their own declarations
- * and an argument's content is only ever a digest), so the projection fits what
- * it can and refuses what it cannot.
+ * A record over the limit is a bug rather than a record of a decision (a scope
+ * value, a basis and a fixed reason are bounded by their own declarations, and
+ * an argument's content is only ever a digest), so the projection fits what it
+ * can and refuses what it cannot.
  */
 export const MAX_DECISION_RECORD_BYTES = 16 * 1024;
 
@@ -323,15 +324,16 @@ export type PolicyDecisionEventFields = EventFieldsWith<
  * `agent_permission` row already does. The runner columns are set on an
  * `agent_permission` request only: `external_agent` and `acp` by construction,
  * with `runner_profile` from the optional `context.runner` (NULL when omitted).
- * `content` is `canonicalJson(record)`, which makes two records with equal
- * canonical JSON equal content whatever key order they were built in; that is
- * content equality, not row identity.
+ * `content` is `canonicalJson(record)`, so equal records produce equal content
+ * whatever key order they were built in; that is content equality, not row
+ * identity.
  *
- * Fitting a record to the column clears `request.scope` and nothing else: a
- * grant copy (`grantOffer`, `grantCreated`) stays, because it is what the
- * decision offered or made. The helper serializes either the whole record or
- * that fitted copy, and refuses a record that still does not fit rather than
- * truncating it.
+ * The 16 KiB limit is this projection's, not the column's. It returns the whole
+ * canonical JSON when that fits, and otherwise a copy with `request.scope` empty
+ * and every other field kept, a grant copy included, because a `grantOffer` or
+ * `grantCreated` is what the decision offered or made. It throws rather than
+ * truncating when the fitted copy is still over the limit or the serializer
+ * refuses the record.
  */
 export function policyDecisionEventFields(
   record: DecisionRecord,
@@ -369,11 +371,10 @@ export function policyDecisionEventFields(
 }
 
 /**
- * Thrown when a decision record cannot be stored in a `policy_decision` event's
- * `content` column: either the whole record or its `request.scope`-cleared copy
- * is over the column's 16 KiB (`bytes` is the measured figure), or
- * `canonicalJson` refused the record within its own budget, so there is no size
- * to report (`bytes` is absent).
+ * Thrown when a decision record cannot be stored: the fitted copy is still over
+ * the projection's 16 KiB limit (`bytes` is its measured size), or
+ * `canonicalJson` refused the record within its own budget, so nothing was
+ * measured (`bytes` is undefined).
  */
 export class DecisionRecordTooLargeError extends DomainError {
   /** The fitted record's byte count; absent when the serializer refused it. */
@@ -383,11 +384,10 @@ export class DecisionRecordTooLargeError extends DomainError {
     super(
       bytes === undefined
         ? "decision record exceeds the canonical-JSON budget (depth, entry or " +
-          "character limit), so it cannot be stored in a policy_decision " +
-          "event's content column"
+          "character limit), so it cannot be stored in a policy_decision event"
         : `decision record is ${bytes} bytes, over the ` +
-          `${MAX_DECISION_RECORD_BYTES}-byte (16 KiB) limit a policy_decision ` +
-          "event can carry even without its scoping values",
+          `${MAX_DECISION_RECORD_BYTES}-byte (16 KiB) limit the projection ` +
+          "allows even without its scoping values",
     );
     this.name = "DecisionRecordTooLargeError";
     this.bytes = bytes;
@@ -414,16 +414,16 @@ function decisionRecordStatus(record: DecisionRecord): {
 }
 
 /**
- * The `content` for one record: the whole record's canonical JSON when it fits
- * the column, otherwise the fitted copy's, or the error saying neither does.
+ * The `content` for one record: the whole record's canonical JSON when it fits,
+ * otherwise the fitted copy's, or the error saying neither does.
  *
  * One serializer serializes both, so the record and the copy are measured the
  * same way. A whole record the serializer refuses is refused here without the
  * fallback: the copy is built by spreading that same record, and a record past
  * the serializer's budget (64 Ki characters, 1,024 entries, depth 64) has no
  * measured size to fit. Only a whole record that serialized and came out over
- * the column's 16 KiB clears `request.scope`, the one field the fit may take,
- * and keeps everything else.
+ * the limit clears `request.scope`, the one field the fit may take, and keeps
+ * everything else.
  */
 function decisionRecordContent(record: DecisionRecord): string {
   const canonical = canonicalJson(record);
@@ -442,7 +442,7 @@ function decisionRecordContent(record: DecisionRecord): string {
   return fitted;
 }
 
-/** Bytes `text` occupies in the column, which is UTF-8. */
+/** Bytes `text` occupies as UTF-8, which is how the limit is counted. */
 function utf8Length(text: string): number {
   return Buffer.byteLength(text, "utf8");
 }

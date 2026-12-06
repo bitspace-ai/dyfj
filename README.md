@@ -287,12 +287,14 @@ plan (`specs/README.md`, decision D29).
   _Runtime status: the decision contract is adopted but not implemented in
   full. `dispatch/send` already scopes grants by `child`. The schema has the
   `policy_decision` event type, the store has its builder, and
-  `tools/policy-decision.ts` decides a finished record's event columns,
-  `content` included; no path builds a record or writes one yet. It serializes
-  either the whole record or a fitted copy, clears `request.scope` past 16 KiB
-  and nothing else, keeping any grant copy, and refuses a record neither fits
-  rather than truncating it. The four-argument limit, identifier validation and
-  configured MCP scoping declarations are also not implemented._
+  `tools/policy-decision.ts` projects a finished record onto its columns,
+  `content` included; no path builds a record or writes one yet. The 16 KiB
+  limit on that `content` is the projection's, not the column's: the helper
+  returns the whole canonical JSON, retries past 16 KiB with `request.scope`
+  empty and every other field kept, and throws rather than truncating when the
+  fitted copy is still over or the serializer refuses the record. The
+  four-argument limit, identifier validation and configured MCP scoping
+  declarations are also not implemented._
 
 ---
 
@@ -4424,19 +4426,14 @@ Document revisions only. Code and behavior changes are tracked in
 - 2026-12-05 - Document unsolicited `childSettled` notifications from
   `DispatchService` and the Rust REPL `/workers collect [<label>]` and
   `/workers watch` reactive handoff commands.
-- 2026-12-06 - Document the `policy_decision` event type: the schema gains it
-  (`031_events_policy_decision.sql`, folded into the current baseline, with the
-  generated row types regenerated) and `tools/policy-decision.ts` gains
-  `policyDecisionEventFields`, which projects a finished decision record onto
-  that event's columns under the contract's column conventions. State that the
-  helper serializes either the whole record or a fitted copy, that the 16 KiB
-  limit is the helper's and not the column's, that the fit clears
-  `request.scope` only and keeps every other field including a grant copy, and
-  that it refuses the record with an error that distinguishes an over-long
-  fitted record from a record the serializer itself would not serialize.
-  Record that the runner columns apply to an `agent_permission` request with the
-  profile from the caller's optional runner context, and that canonical JSON
-  makes the content equal for equal records without saying anything about row
-  identity. Section 1's decision-record runtime status now says the type, its
-  builder and that projection exist and that nothing builds a record or writes
-  one yet.
+- 2026-12-06 - Document the `policy_decision` event type: the schema gains the
+  enum value (`031_events_policy_decision.sql`, folded into the current
+  baseline, with the generated row types regenerated) and
+  `tools/policy-decision.ts` gains `policyDecisionEventFields`, which projects a
+  finished decision record onto that event's columns. State the limit precisely:
+  the helper returns the whole canonical JSON up to 16 KiB, retries past it with
+  `request.scope` empty and every other field including a grant copy kept, and
+  throws on a fitted copy still over the limit or a record the serializer
+  refuses. That limit is the projection's, not the column's. Section 1's
+  decision-record runtime status now says the type, its builder and that
+  projection exist, and that nothing builds a record or writes one yet.

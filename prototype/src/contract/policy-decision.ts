@@ -16,7 +16,7 @@
  * commands may offer a grant are requirements on the declaration validation and
  * the grant consumers still to be written, not on anything that exists; the
  * helpers in `tools/policy-decision.ts` project audit evidence and, for a record
- * a caller already has, its `policy_decision` event row, and neither decides a
+ * a caller already has, that record's `policy_decision` row. Neither decides a
  * decision.
  *
  * This file is policy, and stays separate from `contract/decision.ts`, which

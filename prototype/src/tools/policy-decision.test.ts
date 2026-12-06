@@ -364,8 +364,8 @@ describe("ACP tool kinds", () => {
   });
 });
 
-// The decision record's projection onto event columns: the four examples the
-// contract states, plus the column rules that apply to every record.
+// The decision record's projection onto the event's columns: the four examples
+// the contract states, plus the column rules that apply to every record.
 describe("policyDecisionEventFields", () => {
   const context: PolicyDecisionEventContext = {
     eventId: "EV-DECISION",
@@ -665,11 +665,11 @@ describe("policyDecisionEventFields", () => {
   });
 
   it("clears request.scope past 16 KiB and keeps the grant copies", () => {
-    // A record just over the cap is still readable: `request.scope` goes, the
-    // one field the fit may take, and everything else stays as it was. The
-    // grant copies are what the decision offered and made, so they survive
-    // unchanged. `argsDigest` carries the padding, and the projection does not
-    // interpret it.
+    // A record just over the limit is still readable: `request.scope` goes, the
+    // one field the fit may take, and everything else stays. The grant copies
+    // are what the decision offered and made, so they survive unchanged.
+    // `argsDigest` carries the padding, and the projection does not interpret
+    // it.
     const scoped = request({ scope: { issueId: "BIT-928" }, argsDigest: "" });
     const sized = (scope: Record<string, string>): number => Buffer.from(
       canonicalJson(record({
@@ -691,7 +691,7 @@ describe("policyDecisionEventFields", () => {
       })) as string,
     ).byteLength;
     const saved = sized({ issueId: "BIT-928" }) - sized({});
-    assert.ok(saved > 1, "the scope is what takes the record over the cap");
+    assert.ok(saved > 1, "the scope is what takes the record over the limit");
     const decided = record({
       request: request({ scope: { issueId: "BIT-928" }, argsDigest: "" }),
       result: {
@@ -718,7 +718,7 @@ describe("policyDecisionEventFields", () => {
     };
     assert.ok(
       Buffer.byteLength(canonicalJson(overCap) as string, "utf8") > 16 * 1024,
-      "the whole record is over the cap",
+      "the whole record is over the limit",
     );
     const fields = policyDecisionEventFields(overCap, context);
     const stored = JSON.parse(fields.content as string) as DecisionRecord;
@@ -734,26 +734,38 @@ describe("policyDecisionEventFields", () => {
     );
     assert.ok(
       Buffer.byteLength(fields.content as string, "utf8") <= 16 * 1024,
-      "the fitted record stays inside its column budget",
+      "the fitted record stays inside the limit",
     );
   });
 
-  it("refuses a record that still exceeds the cap without its scope", () => {
+  it("refuses a fitted record over 16 KiB, measuring UTF-8 bytes", () => {
+    // The limit is bytes, not characters. Multibyte padding leaves the whole
+    // serialized record under 16,384 UTF-16 code units while its UTF-8 encoding
+    // is over 16 KiB, and the fitted copy without its scope is over too, so the
+    // refusal's figure is the fitted copy's and not the whole record's.
+    const scoped = request({ argsDigest: "", scope: { issueId: "BIT-928" } });
+    const decided = (argsDigest: string): DecisionRecord =>
+      record({ request: { ...scoped, argsDigest } });
+    const body = "€".repeat(
+      16 * 1024 - (canonicalJson(decided("")) as string).length - 1,
+    );
+    const whole = canonicalJson(decided(body)) as string;
+    assert.ok(whole.length < 16 * 1024, "under the limit in UTF-16 code units");
+    const wholeBytes = Buffer.byteLength(whole, "utf8");
+    assert.ok(wholeBytes > 16 * 1024, "over the limit in UTF-8 bytes");
+    const fitted = canonicalJson({
+      ...decided(body),
+      request: { ...decided(body).request, scope: {} },
+    }) as string;
+    const fittedBytes = Buffer.byteLength(fitted, "utf8");
+    assert.ok(fittedBytes > 16 * 1024, "still over the limit without its scope");
     assert.throws(() => {
-      policyDecisionEventFields(
-        record({
-          request: request({
-            argsDigest: "x".repeat(17 * 1024),
-            scope: { issueId: "BIT-928" },
-          }),
-        }),
-        context,
-      );
+      policyDecisionEventFields(decided(body), context);
     }, (error: unknown) => {
       assert.ok(error instanceof DecisionRecordTooLargeError);
       // The fitted record serialized, so the figure it was refused at is real.
-      assert.equal(typeof error.bytes, "number");
-      assert.ok((error.bytes as number) > 16 * 1024);
+      assert.equal(error.bytes, fittedBytes);
+      assert.notEqual(error.bytes, wholeBytes);
       assert.match(error.message, /16 KiB/);
       return true;
     });

@@ -168,8 +168,7 @@ export function stepBudgetEvent(
 
 /**
  * One permission decision, whichever path made it; `content` carries the
- * decision record and the typed columns carry the parts a reader queries
- * without parsing it.
+ * decision record.
  */
 export function policyDecisionEvent(
   fields: EventFieldsWith<"content" | "resource" | "authz_basis">,

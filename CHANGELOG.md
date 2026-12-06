@@ -11,59 +11,43 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
-- **The `policy_decision` event type, and the helper that turns a decision
-  record into its columns.** The schema gains the event type that records one
-  permission decision in one shape whichever path made it (native tool call,
-  tool call bridged from Codex, or ACP permission request)
+- **The `policy_decision` event type and the helper that projects a decision
+  record onto its columns.** Workbench decides whether an operation may run in
+  three places - a native tool call, a tool call bridged from Codex, and an ACP
+  permission request - and each recorded only its own outcome, so no row held a
+  common decision record. The existing `approval_parked` and `approval_resolved`
+  events remain as they are.
+  The schema change is one enum value and no new table
   (`schema/migrations/031_events_policy_decision.sql`, folded into
   `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`
-  regenerated). One new event type, no new table: the typed columns carry what
-  a reader queries without parsing `content` (the resource, the final basis,
-  the verdict, the tool name and call id, and the runner evidence on an ACP
-  route), and `content` carries the decision record itself. `step_budget` set
-  the pattern, and this follows it.
-  `policyDecisionEvent` (`prototype/src/store/events/builders.ts`) is the
-  builder, registered in `EVENT_BUILDERS`, and requires `content`: an event row
-  without the record would say a decision was made and nothing about what it
-  was.
-  `policyDecisionEventFields` (`prototype/src/tools/policy-decision.ts`) is the
-  second: it projects a finished `DecisionRecord` and a small context onto that
-  event's columns, following the contract's column conventions. An operator who
-  answered is the row's principal (`human`, action `decide`), every other
-  decision is `dyfj-workbench` enforcing (`service`, `enforce`), the verdict
-  column follows the resolution (`approved`, `denied`, `cancelled`, and NULL for
-  `resolution.kind === "none"`, where nobody was asked), and the runner columns
-  are set on an `agent_permission`
-  request only, with `runner_kind` `external_agent`, `runner_protocol` `acp`,
-  and `runner_profile` from the caller's optional runner context (NULL when
-  omitted). `content` is the record's canonical JSON, which makes two records
-  with equal canonical JSON store the same content, whatever order their keys
-  were built in; it says nothing about row identity, which is `event_id` and the
-  columns around it.
-  The projection serializes either the whole record or, when that measured more
-  than the 16 KiB the column holds, a copy whose `request.scope` is `{}` and
-  every other field unchanged, grant copies included: a `grantOffer` or
-  `grantCreated` is what the decision offered or made, so it stays, and only the
-  scoping values go. A whole record the serializer itself refuses (past its 64
-  Ki-character, 1,024-entry, depth-64 budget) is refused without that fallback,
-  because it has no measured size to fit; so is a fitted copy still over 16 KiB.
-  Both are `DecisionRecordTooLargeError`, whose `bytes` carries the measured
-  figure for the second and is absent for the first. A record that size is a
-  bug, and a silently truncated record is a worse lie than a failure. The
-  mapping module's other functions are unchanged.
-  Nothing writes a `policy_decision` event yet: no path builds a decision
-  record, and the emission work lands separately. The projection checks the
-  record's fit and nothing else: the contract's other requirements (the ordered
-  and deduplicated effect list, a real argument digest, fixed deny text, an
-  identifier-shaped scope value, a final basis equal to the same call's
-  `tool_call.authz_basis`) stay obligations on the producer that builds the
-  record.
-  Tests cover the builder's event type and a type pin that its `content` alone
-  is required, each of the contract's four examples against its stated columns,
-  the operator/policy principal split and the cancelled verdict, and the cap: a
-  record that fits whole, one the fit clears the scope of while its grant copies
-  survive unchanged, one still over without its scope, and a whole record the
-  serializer itself refuses.
+  regenerated): the typed columns carry what a reader queries without parsing
+  `content` (the resource, the final basis, the verdict, the tool name and call
+  id, and the runner evidence on an ACP route), and `content` carries the
+  record. `policyDecisionEvent` (`prototype/src/store/events/builders.ts`) joins
+  `EVENT_BUILDERS` and accepts the caller's `content`: a row without the record
+  would say a decision was made and nothing about what it was.
+  `policyDecisionEventFields` (`prototype/src/tools/policy-decision.ts`)
+  projects a finished `DecisionRecord` and a small context onto those columns.
+  An operator who answered is the row's principal (`human`, `decide`); every
+  other decision is `dyfj-workbench` (`service`, `enforce`). The verdict follows
+  the resolution (`approved`, `denied`, `cancelled`, NULL when nobody was
+  asked), and the runner columns are set on an `agent_permission` request only
+  (`external_agent`, `acp`, and the caller's optional profile). `content` is the
+  record's canonical JSON, so equal records store equal content whatever order
+  their keys were built in; that is content equality, not row identity.
+  The 16 KiB limit is the projection's, not the column's. The helper returns the
+  whole canonical JSON up to 16 KiB and, when that is over, retries with
+  `request.scope` empty and every other field kept, grant copies included. A
+  fitted copy still over 16 KiB throws `DecisionRecordTooLargeError` carrying
+  its byte count, and so does a whole record the shared canonical serializer
+  refuses, where `bytes` is undefined because nothing was measured. Nothing
+  truncates a record, and nothing writes one yet: no path builds a record, and
+  the contract's other requirements stay obligations on that producer.
+  Tests cover the builder's event type and a type pin that its `content` is
+  required, the contract's four examples against their columns, the
+  operator/policy principal split and the cancelled verdict, and the limit: a
+  record that fits whole, one whose fit clears only the scope while its grant
+  copies survive, one still over without it, and one the serializer refuses.
 
 - **Workbench-hosted runtime grounding for `codex-chatgpt` ACP sessions (`BIT-1045`).**
   - Added `prototype/src/runners/acp/runtime-grounding.ts` to compose a bounded (<= 4,096 UTF-8 bytes, automatically trimmed if long names would exceed the cap), deterministic runtime grounding block from validated turn metadata only (root coordinator vs dispatched child role and the turn's actual bridged toolset: `dispatch/*` for root sessions, `gate/*`, `git`, and external MCP server prefixes whose bridged tool names match `mcp_<server>_*`, up to 16 explicit server entries; omitting unattached groups and never including raw prompts, host paths, or secrets). The grounding establishes the isolated runner `HOME` boundary (discouraging host `dyfj` CLI/socket probing and framing permission prompts, sandbox boundaries, and parked approvals as normal controls), lists attached `mcp.workbench.<tool>` tools (adding `gate_start` + `gate_wait` guidance only when both are attached and `dispatch_read` handoff guidance only when attached), and sets coordinator vs worker execution posture.
