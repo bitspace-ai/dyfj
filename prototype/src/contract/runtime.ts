@@ -530,6 +530,22 @@ export type WorkbenchRuntimeEvent =
   }
   | {
     /**
+     * Operator-only notice emitted to a coordinator session when one of its
+     * dispatched child sessions settles (`idle`, `failed`, or `cancelled`)
+     * (BIT-1046). Carries structured state metadata only — never raw child
+     * output, error text, or workspace paths. The event itself is not added to
+     * the coordinator transcript; if the operator runs `/workers collect` or
+     * `/workers watch`, only its validated label and state are placed in the
+     * follow-up turn prompt.
+     */
+    type: "childSettled";
+    sessionId: string;
+    childSessionId: string;
+    label: string;
+    state: "idle" | "failed" | "cancelled";
+  }
+  | {
+    /**
      * Operator-only notice emitted once on a reconstructed external-agent turn
      * after the rebuilt transcript prompt is prepared and before it is sent to
      * the agent (BIT-924). Carries codes and counts only.

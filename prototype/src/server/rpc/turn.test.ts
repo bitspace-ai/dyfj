@@ -1062,4 +1062,22 @@ test("session event hub delivers a notice to idle attached clients while another
     notified.map((n) => n.peer).sort(),
     ["idle", "running"],
   );
+
+  // childSettled follows the same per-session routing (active sink vs idle peers).
+  notified.length = 0;
+  const settled = {
+    type: "childSettled",
+    sessionId: "s1",
+    childSessionId: "c1",
+    label: "impl",
+    state: "idle",
+  } as const;
+  hub.emit("s1", settled);
+  assert.deepStrictEqual(
+    notified.slice().sort((a, b) => a.peer.localeCompare(b.peer)),
+    [
+      { peer: "idle", params: { t: "event", event: settled } },
+      { peer: "running", params: { t: "event", event: settled } },
+    ],
+  );
 });

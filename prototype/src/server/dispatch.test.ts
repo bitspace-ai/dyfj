@@ -2115,4 +2115,127 @@ describe("server dispatch end-to-end (BIT-907)", () => {
       await harness.close();
     }
   });
+
+  it("pushes childSettled with structured metadata only when children settle while coordinator is idle (BIT-1046)", async () => {
+    const coordWs = makeDir(ROOT, "coord-settled-push");
+    const okWs = makeDir(ALLOWED_ROOT, "settled-alpha-ws");
+    const failWs = makeDir(ALLOWED_ROOT, "settled-beta-ws");
+    const okGate = Promise.withResolvers<void>();
+    const failGate = Promise.withResolvers<void>();
+
+    const provider = createRoutedProvider({
+      coordinator: [
+        {
+          toolCalls: [
+            {
+              id: "c-start-ok",
+              name: "dispatch/start",
+              arguments: {
+                label: "alpha",
+                task: "alpha settle task",
+                workspace: okWs,
+                model: LOCAL_MODEL.slug,
+              },
+            },
+            {
+              id: "c-start-fail",
+              name: "dispatch/start",
+              arguments: {
+                label: "beta",
+                task: "beta failing task",
+                workspace: failWs,
+                model: LOCAL_MODEL.slug,
+              },
+            },
+          ],
+        },
+        { content: "dispatched alpha and beta" },
+      ],
+      childByMatch: [
+        {
+          match: "alpha settle task",
+          steps: [
+            {
+              gate: okGate.promise,
+              content: "secret-alpha-child-output-must-not-leak",
+            },
+          ],
+        },
+        {
+          match: "beta failing task",
+          steps: [
+            {
+              gate: failGate.promise,
+              status: 500,
+              errorBody: "secret-beta-provider-failure-body",
+            },
+          ],
+        },
+      ],
+    });
+
+    const harness = await startHarness({ http: provider.http });
+    const client = await harness.connectClient({
+      approval: () => ({ decision: "approve" }),
+    });
+
+    try {
+      const turn = await client.peer.request("turn", {
+        prompt: "launch alpha and beta without waiting",
+        workspace: coordWs,
+        routingOptions: { modelId: LOCAL_MODEL.slug },
+      }) as { sessionId: string; text: string };
+      assert.strictEqual(turn.text, "dispatched alpha and beta");
+
+      // Coordinator is now idle; release both children and await unsolicited childSettled events.
+      okGate.resolve();
+      failGate.resolve();
+      for (let i = 0; i < 200; i += 1) {
+        const settled = client.runtimeEvents.filter(
+          (e) => e.type === "childSettled",
+        );
+        if (settled.length >= 2) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+
+      const settled = client.runtimeEvents.filter(
+        (e) => e.type === "childSettled",
+      );
+      assert.strictEqual(settled.length, 2);
+
+      const listed = await client.peer.request("workers/list", {
+        sessionId: turn.sessionId,
+      }) as { workers: Array<{ label: string; sessionId: string; state: string }> };
+      const alphaRow = listed.workers.find((w) => w.label === "alpha")!;
+      const betaRow = listed.workers.find((w) => w.label === "beta")!;
+
+      const alphaEvt = settled.find((e) => e["label"] === "alpha");
+      const betaEvt = settled.find((e) => e["label"] === "beta");
+      assert.deepStrictEqual(alphaEvt, {
+        type: "childSettled",
+        sessionId: turn.sessionId,
+        childSessionId: alphaRow.sessionId,
+        label: "alpha",
+        state: "idle",
+      });
+      assert.deepStrictEqual(betaEvt, {
+        type: "childSettled",
+        sessionId: turn.sessionId,
+        childSessionId: betaRow.sessionId,
+        label: "beta",
+        state: "failed",
+      });
+
+      const serialized = JSON.stringify(settled);
+      assert.ok(!serialized.includes("secret-alpha-child-output-must-not-leak"));
+      assert.ok(!serialized.includes("secret-beta-provider-failure-body"));
+      assert.ok(!serialized.includes(okWs));
+      assert.ok(!serialized.includes(failWs));
+    } finally {
+      okGate.resolve();
+      failGate.resolve();
+      await client.close();
+      await harness.close();
+    }
+  });
 });

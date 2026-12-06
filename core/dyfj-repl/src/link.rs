@@ -142,6 +142,25 @@ pub enum Prompted {
     Exit,
 }
 
+/// Format an unsolicited child-worker event arriving while idle at the prompt,
+/// and unmark any newly settled worker label from `collected_workers` so a
+/// subsequent `/workers collect` includes its new result.
+pub(crate) fn idle_event_notice(
+    event: &serde_json::Value,
+    session_id: Option<&str>,
+    collected_workers: Option<&mut std::collections::HashSet<String>>,
+) -> Option<String> {
+    if !session_id.is_some_and(|id| event.get("sessionId").and_then(serde_json::Value::as_str) == Some(id)) {
+        return None;
+    }
+    if let Some((label, _, _)) = crate::activity::parse_child_settled(event)
+        && let Some(collected) = collected_workers
+    {
+        collected.remove(&label);
+    }
+    crate::activity::unsolicited_child_notice(event)
+}
+
 /// Wait for the operator's next line while the runtime is up, or for the
 /// runtime to go away.
 ///
@@ -158,7 +177,7 @@ pub async fn await_prompt(
     read: &mut oneshot::Receiver<ReadOutcome>,
     orphans: &mut mpsc::Receiver<ReadOutcome>,
     exit: &mut ExitWatch,
-    session_id: Option<&str>,
+    mut session: Option<&mut Session>,
 ) -> Prompted {
     loop {
         tokio::select! {
@@ -171,10 +190,11 @@ pub async fn await_prompt(
                     frame: crate::client::StreamFrame::Event { event },
                     turn_id: None,
                 }) => {
-                    if session_id.is_some_and(|id| {
-                        event.get("sessionId").and_then(serde_json::Value::as_str) == Some(id)
-                    }) && let Some(line) = crate::activity::child_approval_parked(&event)
-                    {
+                    let (session_id, collected) = match session.as_deref_mut() {
+                        Some(s) => (s.id.as_deref(), Some(&mut s.collected_workers)),
+                        None => (None, None),
+                    };
+                    if let Some(line) = idle_event_notice(&event, session_id, collected) {
                         eprintln!("\n{line}");
                     }
                 }

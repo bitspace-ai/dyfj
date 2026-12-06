@@ -138,6 +138,24 @@ export function formatRuntimeEvent(
     if (label === null || childSessionId === null) return null;
     return `${label} (child) is waiting for approval: dyfj --session ${childSessionId}`;
   }
+  if (event.type === "childSettled") {
+    const label = typeof event.label === "string" &&
+        /^[a-z0-9][a-z0-9-]{0,31}$/.test(event.label)
+      ? event.label
+      : null;
+    const childSessionId = typeof event.childSessionId === "string" &&
+        SESSION_ID_SHAPE.test(event.childSessionId)
+      ? event.childSessionId
+      : null;
+    const state = event.state === "idle" || event.state === "failed" ||
+        event.state === "cancelled"
+      ? event.state
+      : null;
+    if (label === null || childSessionId === null || state === null) {
+      return null;
+    }
+    return `${label} (child) settled (${state}): dyfj --session ${childSessionId}`;
+  }
   if (event.type === "toolStepStarted") {
     const step = typeof event.step === "number" ? event.step : "?";
     const count = typeof event.toolCallCount === "number"

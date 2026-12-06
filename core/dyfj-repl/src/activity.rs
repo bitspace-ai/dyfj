@@ -145,6 +145,7 @@ pub fn describe(event: &Value) -> Option<String> {
         }
         "agentProgress" => agent_progress_line(event),
         "childApprovalParked" => child_approval_parked(event),
+        "childSettled" => child_settled(event),
         "continuityReconstructing" => continuity_reconstructing(event),
         // Bookkeeping the operator does not need narrated. Observed on a live
         // runtime: sessionStart, inputReceived, contextBuilt, modelSelected,
@@ -187,10 +188,8 @@ fn continuity_reconstructing(event: &Value) -> Option<String> {
     }
 }
 
-/// One-line operator notice built strictly from validated label + session id
-/// fields when a dispatched child session parks on an approval. Never carries
-/// prompt text or option ids.
-pub fn child_approval_parked(event: &Value) -> Option<String> {
+/// Parse a validated `childApprovalParked` event into `(label, child_session_id)`.
+pub(crate) fn parse_child_approval_parked(event: &Value) -> Option<(String, String)> {
     if event.get("type").and_then(Value::as_str) != Some("childApprovalParked") {
         return None;
     }
@@ -202,9 +201,52 @@ pub fn child_approval_parked(event: &Value) -> Option<String> {
     if !is_session_id(child_id) {
         return None;
     }
+    Some((label.to_string(), child_id.to_string()))
+}
+
+/// One-line operator notice built strictly from validated label + session id
+/// fields when a dispatched child session parks on an approval. Never carries
+/// prompt text or option ids.
+pub fn child_approval_parked(event: &Value) -> Option<String> {
+    let (label, child_id) = parse_child_approval_parked(event)?;
     Some(format!(
         "{label} (child) is waiting for approval: /workers {label} (or dyfj --session {child_id})"
     ))
+}
+
+/// Parse a validated `childSettled` event into `(label, child_session_id, state)`.
+pub(crate) fn parse_child_settled(event: &Value) -> Option<(String, String, String)> {
+    if event.get("type").and_then(Value::as_str) != Some("childSettled") {
+        return None;
+    }
+    let label = event.get("label").and_then(Value::as_str)?;
+    if !is_child_label(label) {
+        return None;
+    }
+    let child_id = event.get("childSessionId").and_then(Value::as_str)?;
+    if !is_session_id(child_id) {
+        return None;
+    }
+    let state = event.get("state").and_then(Value::as_str)?;
+    if !matches!(state, "idle" | "failed" | "cancelled") {
+        return None;
+    }
+    Some((label.to_string(), child_id.to_string(), state.to_string()))
+}
+
+/// One-line operator notice built strictly from validated label, session id,
+/// and terminal state when a dispatched child settles. Never carries raw child
+/// output, error text, or workspace paths.
+pub fn child_settled(event: &Value) -> Option<String> {
+    let (label, _child_id, state) = parse_child_settled(event)?;
+    Some(format!(
+        "{label} (child) settled ({state}): /workers collect {label} (or /workers)"
+    ))
+}
+
+/// Any unsolicited child-worker notice safe to print while idle at the prompt.
+pub fn unsolicited_child_notice(event: &Value) -> Option<String> {
+    child_approval_parked(event).or_else(|| child_settled(event))
 }
 
 pub(crate) fn is_child_label(label: &str) -> bool {

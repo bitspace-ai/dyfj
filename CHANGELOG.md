@@ -11,6 +11,12 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Unsolicited `childSettled` notifications and reactive worker handoff in `dyfj-repl` (`BIT-1046`).**
+  - Added the `childSettled` runtime event (`sessionId`, `childSessionId`, `label`, `state`: `"idle" | "failed" | "cancelled"`) to `WorkbenchRuntimeEvent` (`prototype/src/contract/runtime.ts`), emitted from `DispatchService.#attachTurnSettlement` via `prototype/src/server/dispatch-events.ts` with the dispatch entry's identifiers and terminal state only (never raw child output, error text, or workspace paths; suppressed for abandoned children or after the dispatch service closes).
+  - Rendered validated one-line `childSettled` notices as runtime events in the TypeScript CLI (`prototype/src/cli/render/turn-output.ts`, pointing to `dyfj --session <id>`) and in `core/dyfj-repl` (`activity.rs` mid-turn and `link.rs` while idle at the prompt).
+  - Added `/workers collect [<label>]` (`core/dyfj-repl/src/workers.rs`) to hand settled child worker(s) back to the coordinator with a deterministic structured prompt built strictly from validated labels and states, instructing the coordinator to call `dispatch/read` without manual `/workers` polling or prose nudges; bare `/workers collect` skips labels already collected in the session (cleared when a new `childSettled` notice arrives or `workers/list` shows the worker active again, and never set on failed or cancelled handoff turns), while `/workers collect <label>` re-collects a named settled worker on demand.
+  - Added opt-in `/workers watch` (`core/dyfj-repl/src/watch.rs`), a wait loop running outside `rustyline` prompt ownership that answers incoming `childApprovalParked` requests inline, batches `childSettled` frames already queued together, preserves turn-tagged `childSettled` notices arriving during wake turns, and auto-wakes the coordinator up to `MAX_AUTO_WAKES` (5) total wakes per watch invocation (denying stray approvals received while waiting in the watch loop, exiting on disconnect or failed wake turn, honouring Ctrl-C during waits, fetches, approval prompts, and wake turns, and relying on the runtime's normal turn approval and budget checks).
+
 - **Persisted bounded model reasoning (`events.thinking`) and OpenInference
   OTLP attributes (`BIT-142`).** Native provider adapters (OpenAI-compatible
   streaming and JSON `reasoning_content`/`reasoning`/`reasoning_details`,

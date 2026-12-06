@@ -52,6 +52,10 @@ import {
   renderCoordinatorMessage,
 } from "../tools/mod.ts";
 import {
+  emitChildApprovalParked,
+  emitChildSettled,
+} from "./dispatch-events.ts";
+import {
   buildChildTurnBody,
   classifyTurnFailure,
   classifyTurnReceipt,
@@ -246,12 +250,7 @@ export class DispatchService implements DispatchEnginePorts {
       const changed = entry.state !== "awaiting_approval";
       entry.state = "awaiting_approval";
       if (change.newlyParked) {
-        this.#notifySessionEvent?.(entry.parentSessionId, {
-          type: "childApprovalParked",
-          sessionId: entry.parentSessionId,
-          childSessionId: entry.sessionId,
-          label: entry.label,
-        });
+        emitChildApprovalParked(this.#notifySessionEvent, this.#closed, entry);
       }
       if (changed || change.newlyParked) {
         this.#wakeWaiters(entry.parentSessionId);
@@ -667,6 +666,7 @@ export class DispatchService implements DispatchEnginePorts {
           );
         }
         this.#wakeWaiters(entry.parentSessionId);
+        emitChildSettled(this.#notifySessionEvent, this.#closed, entry);
       },
       (error: unknown) => {
         entry.turnInFlight = false;
@@ -676,6 +676,7 @@ export class DispatchService implements DispatchEnginePorts {
           () => {},
         );
         this.#wakeWaiters(entry.parentSessionId);
+        emitChildSettled(this.#notifySessionEvent, this.#closed, entry);
       },
     );
   }

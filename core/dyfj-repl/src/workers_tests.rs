@@ -85,10 +85,10 @@ fn strict_terminal(
 
 #[test]
 fn parse_accepts_list_and_valid_label_and_rejects_invalid_args() {
-    assert_eq!(parse_command("/workers"), Some(Command::Workers(None)));
+    assert_eq!(parse_command("/workers"), Some(Command::Workers(WorkersAction::Inspect(None))));
     assert_eq!(
         parse_command("/workers alpha-1"),
-        Some(Command::Workers(Some("alpha-1".into())))
+        Some(Command::Workers(WorkersAction::Inspect(Some("alpha-1".into()))))
     );
     assert!(matches!(
         parse_command("/workers ../bad"),
@@ -470,4 +470,134 @@ async fn interrupted_workers_list_drains_duplicate_ctrl_c_on_early_return() {
     let drained = task.await.unwrap();
     assert!(drained, "queued Ctrl-C must be drained even on early return");
     assert!(shown.await.unwrap().is_empty());
+}
+
+#[test]
+fn parses_workers_collect_and_watch_subcommands() {
+    assert_eq!(
+        parse_command("/workers collect"),
+        Some(Command::Workers(WorkersAction::Collect(None)))
+    );
+    assert_eq!(
+        parse_command("/workers collect alpha"),
+        Some(Command::Workers(WorkersAction::Collect(Some("alpha".into()))))
+    );
+    assert_eq!(
+        parse_command("/workers watch"),
+        Some(Command::Workers(WorkersAction::Watch))
+    );
+    assert!(matches!(
+        parse_command("/workers collect ../bad"),
+        Some(Command::Usage(_))
+    ));
+    assert!(matches!(
+        parse_command("/workers watch alpha"),
+        Some(Command::Usage(_))
+    ));
+    assert!(matches!(
+        parse_command("/workers collect alpha extra"),
+        Some(Command::Usage(_))
+    ));
+}
+
+#[test]
+fn format_collect_prompt_validates_labels_and_states_only() {
+    let prompt = format_collect_prompt(&[
+        ("alpha".into(), "idle".into()),
+        ("Bad Label!".into(), "idle".into()),
+        ("beta".into(), "running".into()),
+        ("gamma".into(), "failed".into()),
+    ])
+    .expect("valid entries produce a prompt");
+    assert_eq!(
+        prompt,
+        "Dispatched worker(s) settled: alpha (idle), gamma (failed). Call dispatch/read for these worker(s) to inspect their results and continue."
+    );
+    assert_eq!(
+        format_collect_prompt(&[("alpha".into(), "running".into())]),
+        None
+    );
+}
+
+#[tokio::test]
+async fn prepare_collect_builds_prompt_for_settled_workers_and_refuses_active_ones() {
+    let path = socket_path();
+    let runtime = FakeRuntime::bind(&path);
+    let (client, _incoming) = Client::connect(&path).await.unwrap();
+    let mut conn = runtime.accept().await;
+    let (_int_tx, mut interrupts) = mpsc::channel(4);
+    let mut session = Session {
+        id: Some(COORD_SESSION.into()),
+        ..Session::default()
+    };
+
+    let mixed_reply = json!({
+        "sessionId": COORD_SESSION,
+        "workers": [
+            {
+                "label": "alpha",
+                "sessionId": ALPHA_SESSION,
+                "state": "idle",
+                "pendingApprovals": 0,
+                "route": "native",
+                "model": "local/qwen",
+                "workspace": "",
+                "recentActivity": []
+            },
+            {
+                "label": "beta",
+                "sessionId": BETA_SESSION,
+                "state": "running",
+                "pendingApprovals": 0,
+                "route": "native",
+                "model": "local/qwen",
+                "workspace": "",
+                "recentActivity": []
+            }
+        ]
+    });
+
+    // Collect all settled -> only alpha.
+    let (collected1, ()) = tokio::join!(
+        prepare_collect(&client, &mut interrupts, &mut session, None),
+        async {
+            let req1 = conn.expect_request("workers/list").await;
+            conn.answer(&req1, mixed_reply.clone()).await;
+        }
+    );
+    let (prompt1, labels1) = collected1.expect("alpha is settled");
+    assert!(prompt1.contains("alpha (idle)"), "prompt1={prompt1}");
+    assert!(!prompt1.contains("beta"), "running worker must not be collected: {prompt1}");
+    assert_eq!(labels1, vec!["alpha".to_string()]);
+
+    // Marking alpha collected prevents bare `/workers collect` from re-sending it,
+    // while explicit `/workers collect alpha` still forces re-collection.
+    session.collected_workers.insert("alpha".into());
+    let (collected_again, ()) = tokio::join!(
+        prepare_collect(&client, &mut interrupts, &mut session, None),
+        async {
+            let req = conn.expect_request("workers/list").await;
+            conn.answer(&req, mixed_reply.clone()).await;
+        }
+    );
+    assert_eq!(collected_again, None);
+
+    let (explicit, ()) = tokio::join!(
+        prepare_collect(&client, &mut interrupts, &mut session, Some("alpha")),
+        async {
+            let req = conn.expect_request("workers/list").await;
+            conn.answer(&req, mixed_reply.clone()).await;
+        }
+    );
+    assert!(explicit.is_some(), "explicit /workers collect <label> must still work");
+
+    // Collect specific running worker -> None.
+    let (prompt2, ()) = tokio::join!(
+        prepare_collect(&client, &mut interrupts, &mut session, Some("beta")),
+        async {
+            let req2 = conn.expect_request("workers/list").await;
+            conn.answer(&req2, mixed_reply).await;
+        }
+    );
+    assert_eq!(prompt2, None);
 }

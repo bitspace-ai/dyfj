@@ -454,6 +454,52 @@ fn child_approval_parked_renders_one_line_notice_without_prompt_text() {
 }
 
 #[test]
+fn child_settled_renders_one_line_notice_without_untrusted_fields() {
+    for state in ["idle", "failed", "cancelled"] {
+        let line = describe(&json!({
+            "type": "childSettled",
+            "sessionId": "01J00000000000000000000000",
+            "childSessionId": "01J00000000000000000000001",
+            "label": "impl",
+            "state": state,
+            "text": "ignored-untrusted-child-output",
+            "workspace": "/tmp/secret-path"
+        }));
+        assert_eq!(
+            line.as_deref(),
+            Some(format!("impl (child) settled ({state}): /workers collect impl (or /workers)").as_str())
+        );
+    }
+    assert_eq!(
+        describe(&json!({
+            "type": "childSettled",
+            "childSessionId": "01J00000000000000000000001",
+            "label": "../bad",
+            "state": "idle"
+        })),
+        None
+    );
+    assert_eq!(
+        describe(&json!({
+            "type": "childSettled",
+            "childSessionId": "bad-id",
+            "label": "impl",
+            "state": "idle"
+        })),
+        None
+    );
+    assert_eq!(
+        describe(&json!({
+            "type": "childSettled",
+            "childSessionId": "01J00000000000000000000001",
+            "label": "impl",
+            "state": "running"
+        })),
+        None
+    );
+}
+
+#[test]
 fn continuity_reconstructing_renders_each_reason_left_out_singular_and_unknown_code() {
     let cases = [
         (

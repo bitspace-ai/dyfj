@@ -204,6 +204,53 @@ describe("formatRuntimeEvent", () => {
     );
   });
 
+  it("renders a one-line childSettled notice from validated label, session id, and state only", () => {
+    for (const state of ["idle", "failed", "cancelled"] as const) {
+      assert.strictEqual(
+        formatRuntimeEvent({
+          type: "childSettled",
+          sessionId: "01J00000000000000000000000",
+          childSessionId: "01J00000000000000000000001",
+          label: "impl",
+          state,
+          text: "must-never-render",
+          workspace: "/tmp/secret-path",
+        }),
+        `impl (child) settled (${state}): dyfj --session 01J00000000000000000000001`,
+      );
+    }
+    assert.strictEqual(
+      formatRuntimeEvent({
+        type: "childSettled",
+        sessionId: "01J00000000000000000000000",
+        childSessionId: "01J00000000000000000000001",
+        label: "Bad Label!",
+        state: "idle",
+      }),
+      null,
+    );
+    assert.strictEqual(
+      formatRuntimeEvent({
+        type: "childSettled",
+        sessionId: "01J00000000000000000000000",
+        childSessionId: "not-a-ulid",
+        label: "impl",
+        state: "idle",
+      }),
+      null,
+    );
+    assert.strictEqual(
+      formatRuntimeEvent({
+        type: "childSettled",
+        sessionId: "01J00000000000000000000000",
+        childSessionId: "01J00000000000000000000001",
+        label: "impl",
+        state: "running",
+      }),
+      null,
+    );
+  });
+
   it("renders continuityReconstructing with the same text for every reason, left-out count, singular count, and unknown code", () => {
     const cases: Array<[Record<string, unknown>, string]> = [
       [
