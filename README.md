@@ -285,9 +285,16 @@ plan (`specs/README.md`, decision D29).
   whether the operator was asked and what they answered. A model's judgment may
   add a prompt; it never removes one.
   _Runtime status: the decision contract is adopted but not implemented in
-  full. `dispatch/send` already scopes grants by `child`; the four-argument
-  limit, identifier validation, configured MCP scoping declarations and
-  `policy_decision` events are not implemented yet._
+  full. `dispatch/send` already scopes grants by `child`. The schema has the
+  `policy_decision` event type, the store has its builder, and
+  `tools/policy-decision.ts` projects a finished record onto its columns,
+  `content` included; no path builds a record or writes one yet. The 16 KiB
+  limit on that `content` is the projection's, not the column's: the helper
+  returns the whole canonical JSON, retries past 16 KiB with `request.scope`
+  empty and every other field kept, and throws rather than truncating when the
+  fitted copy is still over or the serializer refuses the record. The
+  four-argument limit, identifier validation and configured MCP scoping
+  declarations are also not implemented._
 
 ---
 
@@ -4419,3 +4426,14 @@ Document revisions only. Code and behavior changes are tracked in
 - 2026-12-05 - Document unsolicited `childSettled` notifications from
   `DispatchService` and the Rust REPL `/workers collect [<label>]` and
   `/workers watch` reactive handoff commands.
+- 2026-12-06 - Document the `policy_decision` event type: the schema gains the
+  enum value (`031_events_policy_decision.sql`, folded into the current
+  baseline, with the generated row types regenerated) and
+  `tools/policy-decision.ts` gains `policyDecisionEventFields`, which projects a
+  finished decision record onto that event's columns. State the limit precisely:
+  the helper returns the whole canonical JSON up to 16 KiB, retries past it with
+  `request.scope` empty and every other field including a grant copy kept, and
+  throws on a fitted copy still over the limit or a record the serializer
+  refuses. That limit is the projection's, not the column's. Section 1's
+  decision-record runtime status now says the type, its builder and that
+  projection exist, and that nothing builds a record or writes one yet.

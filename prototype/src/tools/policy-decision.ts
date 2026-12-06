@@ -20,16 +20,36 @@
  * anything: an effect list, a basis string and a set of scoping values say what
  * a call would be decided on, and the caller that builds an `OperationRequest`
  * is what turns them into a record.
+ *
+ * `policyDecisionEventFields` is the one function here that takes a finished
+ * record rather than a call, and it decides nothing either: it projects the
+ * record onto the columns of the `policy_decision` event that would carry it,
+ * following the contract's column conventions, and throws rather than
+ * truncating a record that will not fit them. Recording a decision (building a
+ * request and a result, then calling this) is the caller that does not exist
+ * yet.
+ *
+ * The contract's fields are the producer's obligations, and this module does
+ * not check another of them: not that `request.effects` is sorted, deduplicated
+ * and non-empty, not that `request.argsDigest` really is the digest of the
+ * arguments, not that a `deny`'s `reason` is fixed text or that a scope value
+ * matches `SCOPE_VALUE_PATTERN`, and not that `finalBasis` equals the same
+ * call's `tool_call.authz_basis`. What this adds is the one check the row
+ * cannot survive without: that the record fits the projection's 16 KiB limit.
  */
 
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { DomainError } from "../contract/mod.ts";
 import {
   type DecisionAuthority,
+  type DecisionRecord,
   type OperationEffect,
   OPERATION_EFFECTS,
   SCOPE_VALUE_PATTERN,
 } from "../contract/policy-decision.ts";
 import { canonicalJson } from "../kernel/canonical-json.ts";
+import type { EventFieldsWith } from "../store/events/builders.ts";
 import type { CommandCall, CommandDefinition, CommandEffect } from "./definition.ts";
 
 /** Fixed order for sorting and de-duplicating a mapped effect list. */
@@ -265,4 +285,164 @@ export function terminalAcpToolKind(value: string | undefined): string {
   return value !== undefined && ACP_TOOL_KINDS.has(value)
     ? value
     : "(not supplied)";
+}
+
+/**
+ * The most UTF-8 bytes the projection will store for one decision record: 16
+ * KiB.
+ *
+ * A record over the limit is a bug rather than a record of a decision (a scope
+ * value, a basis and a fixed reason are bounded by their own declarations, and
+ * an argument's content is only ever a digest), so the projection fits what it
+ * can and refuses what it cannot.
+ */
+export const MAX_DECISION_RECORD_BYTES = 16 * 1024;
+
+/** The IDs and the route a decision record's event row is built from. */
+export interface PolicyDecisionEventContext {
+  readonly eventId: string;
+  readonly sessionId: string;
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly parentSpanId: string | null;
+  /** The operator's principal id, used when an operator answered. */
+  readonly operatorPrincipalId: string;
+  readonly runner?: { readonly profile: string };
+}
+
+/** What a record's event row carries, before the builder names its type. */
+export type PolicyDecisionEventFields = EventFieldsWith<
+  "content" | "resource" | "authz_basis"
+>;
+
+/**
+ * The event columns for one decision record, following the contract's column
+ * conventions.
+ *
+ * A person's answer files the row under the operator (`human`, `decide`); every
+ * other decision files it under `dyfj-workbench` (`service`, `enforce`), as an
+ * `agent_permission` row already does. The runner columns are set on an
+ * `agent_permission` request only: `external_agent` and `acp` by construction,
+ * with `runner_profile` from the optional `context.runner` (NULL when omitted).
+ * `content` is `canonicalJson(record)`, so equal records produce equal content
+ * whatever key order they were built in; that is content equality, not row
+ * identity.
+ *
+ * The 16 KiB limit is this projection's, not the column's. It returns the whole
+ * canonical JSON when that fits, and otherwise a copy with `request.scope` empty
+ * and every other field kept, a grant copy included, because a `grantOffer` or
+ * `grantCreated` is what the decision offered or made. It throws rather than
+ * truncating when the fitted copy is still over the limit or the serializer
+ * refuses the record.
+ */
+export function policyDecisionEventFields(
+  record: DecisionRecord,
+  context: PolicyDecisionEventContext,
+): PolicyDecisionEventFields {
+  const status = decisionRecordStatus(record);
+  const content = decisionRecordContent(record);
+  const acp = record.request.point === "agent_permission";
+  return {
+    event_id: context.eventId,
+    session_id: context.sessionId,
+    trace_id: context.traceId,
+    span_id: context.spanId,
+    parent_span_id: context.parentSpanId,
+    principal_id: status.operatorAnswered
+      ? context.operatorPrincipalId
+      : "dyfj-workbench",
+    principal_type: status.operatorAnswered ? "human" : "service",
+    action: status.operatorAnswered ? "decide" : "enforce",
+    resource: record.request.target.resource,
+    authz_basis: record.finalBasis,
+    permission_verdict: status.verdict,
+    tool_name: acp ? null : record.request.target.commandId ?? null,
+    tool_call_id: record.request.callId,
+    duration_ms: record.durationMs,
+    content,
+    ...(acp
+      ? {
+        runner_kind: "external_agent" as const,
+        runner_profile: context.runner?.profile ?? null,
+        runner_protocol: "acp",
+      }
+      : {}),
+  };
+}
+
+/**
+ * Thrown when a decision record cannot be stored: the fitted copy is still over
+ * the projection's 16 KiB limit (`bytes` is its measured size), or
+ * `canonicalJson` refused the record within its own budget, so nothing was
+ * measured (`bytes` is undefined).
+ */
+export class DecisionRecordTooLargeError extends DomainError {
+  /** The fitted record's byte count; absent when the serializer refused it. */
+  readonly bytes: number | undefined;
+
+  constructor(bytes: number | undefined) {
+    super(
+      bytes === undefined
+        ? "decision record exceeds the canonical-JSON budget (depth, entry or " +
+          "character limit), so it cannot be stored in a policy_decision event"
+        : `decision record is ${bytes} bytes, over the ` +
+          `${MAX_DECISION_RECORD_BYTES}-byte (16 KiB) limit the projection ` +
+          "allows even without its scoping values",
+    );
+    this.name = "DecisionRecordTooLargeError";
+    this.bytes = bytes;
+  }
+}
+
+/** The verdict column and whether an operator answered, from the resolution. */
+function decisionRecordStatus(record: DecisionRecord): {
+  readonly verdict: "approved" | "denied" | "cancelled" | null;
+  readonly operatorAnswered: boolean;
+} {
+  const { resolution } = record;
+  switch (resolution.kind) {
+    case "answered":
+      return {
+        verdict: resolution.verdict,
+        operatorAnswered: resolution.answeredBy === "operator",
+      };
+    case "cancelled":
+      return { verdict: "cancelled", operatorAnswered: false };
+    case "none":
+      return { verdict: null, operatorAnswered: false };
+  }
+}
+
+/**
+ * The `content` for one record: the whole record's canonical JSON when it fits,
+ * otherwise the fitted copy's, or the error saying neither does.
+ *
+ * One serializer serializes both, so the record and the copy are measured the
+ * same way. A whole record the serializer refuses is refused here without the
+ * fallback: the copy is built by spreading that same record, and a record past
+ * the serializer's budget (64 Ki characters, 1,024 entries, depth 64) has no
+ * measured size to fit. Only a whole record that serialized and came out over
+ * the limit clears `request.scope`, the one field the fit may take, and keeps
+ * everything else.
+ */
+function decisionRecordContent(record: DecisionRecord): string {
+  const canonical = canonicalJson(record);
+  if (canonical === undefined) throw new DecisionRecordTooLargeError(undefined);
+  const wholeBytes = utf8Length(canonical);
+  if (wholeBytes <= MAX_DECISION_RECORD_BYTES) return canonical;
+  const fitted = canonicalJson({
+    ...record,
+    request: { ...record.request, scope: {} },
+  });
+  if (fitted === undefined) throw new DecisionRecordTooLargeError(undefined);
+  const fittedBytes = utf8Length(fitted);
+  if (fittedBytes > MAX_DECISION_RECORD_BYTES) {
+    throw new DecisionRecordTooLargeError(fittedBytes);
+  }
+  return fitted;
+}
+
+/** Bytes `text` occupies as UTF-8, which is how the limit is counted. */
+function utf8Length(text: string): number {
+  return Buffer.byteLength(text, "utf8");
 }

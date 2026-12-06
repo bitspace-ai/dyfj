@@ -47,6 +47,16 @@ a cancellation). Coordinator dispatches record `dispatch_started` on the
 coordinator session (`027_events_dispatch_started.sql`) alongside the child's
 `session_start` lineage columns (`parent_session_id`, `lineage_depth`,
 `lineage_label`, `reasoning_effort`, `turn_route`, `model_family`).
+`policy_decision` (`031_events_policy_decision.sql`) records one permission
+decision in one shape whichever path made it, native tool call, bridged tool
+call or ACP permission request: `content` carries the decision record, and the
+typed columns carry the resource, the final basis, the verdict, the tool name
+and call id, and, for an agent-permission request, the runner evidence. The 16
+KiB limit on that `content` belongs to the projection helper in
+`prototype/src/tools/policy-decision.ts`, not to the column: it returns the
+whole canonical JSON, retries past the limit with `request.scope` empty, and
+throws rather than truncating when the fitted copy is still over or the
+serializer refuses the record. Nothing writes one yet.
 
 The historical replay files are provenance and validation input. They include
 the earlier reflection/skills/capability experiments, authn metadata, model

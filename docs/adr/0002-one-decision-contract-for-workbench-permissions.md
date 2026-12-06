@@ -2,13 +2,17 @@
 
 - Status: accepted (2026-11-29)
 - Implementation: partial. This record fixes the contract and its record
-  shape. `prototype/src/contract/policy-decision.ts` now declares the types and
-  `prototype/src/tools/policy-decision.ts` the deterministic mappings onto them.
-  Nothing builds a request, a result or a record from either yet, so no decision
-  is recorded and no runtime behavior described here has landed; the one
-  exception is `terminalAcpToolKind`, which moved into the mappings module and
-  keeps the caller it already had in `server/rpc/approval.ts`, for that module's
-  own prompt text rather than for a record. The rest lands in later changes.
+  shape. `prototype/src/contract/policy-decision.ts` declares the types,
+  `prototype/src/tools/policy-decision.ts` the deterministic mappings onto them
+  and the projection of a finished record onto a `policy_decision` event row,
+  and the schema has that event type
+  (`schema/migrations/031_events_policy_decision.sql`, folded into the current
+  baseline). Nothing builds a request, a result or a record yet, so no decision
+  is recorded. The one function here with a caller is `terminalAcpToolKind`, an
+  existing display helper: it moved into the mappings module and keeps the
+  caller it already had in `server/rpc/approval.ts`, which labels that module's
+  approval prompt. It writes nothing and builds no record. The rest lands in
+  later changes.
 - Tracker: BIT-1001
 
 ## Context
@@ -154,6 +158,18 @@ is actually needed.
   as a rule decision, and a basis added later without a mapping entry fails to
   classify instead of silently reading as one. A builder that gets nothing back
   classifies that basis itself.
+- A stored record is held to 16 KiB by the projection helper, not by the
+  `content` column's type. The helper returns the whole canonical JSON, and past
+  that limit retries with `request.scope` empty and every other field kept, so a
+  grant copy the record offered or made survives. A fitted copy still over the
+  limit throws with its byte count, and so does a whole record the shared
+  canonical serializer refuses, having no measured size to fit; nothing is
+  truncated. Its `content` is the record's canonical JSON, so equal records
+  store equal content, which says nothing about row identity (the event's id and
+  typed columns). The projection checks that fit and no other requirement of
+  this record: the ordered effect list, a real arguments digest, fixed deny text,
+  an identifier-shaped scoping value and a final basis equal to the same call's
+  `tool_call.authz_basis` are obligations on the producer that builds one.
 - The shape is versioned. A change to the record that a stored record could not
   be read under bumps the version, so a reader can identify the shape of a stored
   record.

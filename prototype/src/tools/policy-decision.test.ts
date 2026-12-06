@@ -8,11 +8,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   type DecisionAuthority,
+  type DecisionRecord,
+  type GrantScope,
   MAX_SCOPE_ARGUMENTS,
+  type OperationRequest,
   OPERATION_EFFECTS,
   POLICY_DECISION_VERSION,
   SCOPE_VALUE_PATTERN,
 } from "../contract/policy-decision.ts";
+import { canonicalJson } from "../kernel/canonical-json.ts";
 import type {
   CommandCall,
   CommandDefinition,
@@ -25,6 +29,9 @@ import {
   argumentsDigest,
   authorityForBasis,
   operationEffects,
+  DecisionRecordTooLargeError,
+  policyDecisionEventFields,
+  type PolicyDecisionEventContext,
   scopeValues,
   terminalAcpToolKind,
 } from "./policy-decision.ts";
@@ -354,5 +361,468 @@ describe("ACP tool kinds", () => {
   it("names the contract's scoping limits", () => {
     assert.equal(MAX_SCOPE_ARGUMENTS, 4);
     assert.equal(POLICY_DECISION_VERSION, 1);
+  });
+});
+
+// The decision record's projection onto the event's columns: the four examples
+// the contract states, plus the column rules that apply to every record.
+describe("policyDecisionEventFields", () => {
+  const context: PolicyDecisionEventContext = {
+    eventId: "EV-DECISION",
+    sessionId: "01JDQ3SESSION",
+    traceId: "trace-1",
+    spanId: "span-decision",
+    parentSpanId: "span-call",
+    operatorPrincipalId: "operator",
+    runner: { profile: "codex-chatgpt" },
+  };
+
+  /** A request with only what the projection reads. */
+  function request(
+    overrides: Partial<OperationRequest> = {},
+  ): OperationRequest {
+    return {
+      version: POLICY_DECISION_VERSION,
+      requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+      point: "tool_call",
+      callId: "call_8f2",
+      actor: {
+        principalId: "dyfj-agent",
+        principalType: "agent",
+        sessionId: "01JDQ3SESSION",
+        route: "native",
+        loopback: true,
+        posture: "operator",
+      },
+      effects: ["write.external"],
+      effectsSource: "command_declared",
+      target: {
+        resource: "command:mcp.linear.save_comment",
+        commandId: "mcp.linear.save_comment",
+        server: "linear",
+        tool: "save_comment",
+      },
+      argsDigest: "9b1c",
+      scope: {},
+      ...overrides,
+    };
+  }
+
+  /** A record from a request, a result and a resolution. */
+  function record(
+    overrides: Partial<DecisionRecord> = {},
+  ): DecisionRecord {
+    return {
+      version: POLICY_DECISION_VERSION,
+      request: request(),
+      result: {
+        requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+        outcome: "allow",
+        authority: "rule",
+        basis: "policy:allow:operator-profile",
+      },
+      resolution: { kind: "none" },
+      finalOutcome: "allow",
+      finalBasis: "policy:allow:operator-profile",
+      durationMs: 3,
+      ...overrides,
+    };
+  }
+
+  const grant: GrantScope = {
+    kind: "arguments",
+    commandId: "mcp.linear.save_comment",
+    values: { issueId: "BIT-928" },
+    expires: "session_end",
+  };
+
+  it("example 1: an operator grants a scoped MCP write for the session", () => {
+    const fields = policyDecisionEventFields(
+      record({
+        request: request({
+          actor: {
+            principalId: "dyfj-agent",
+            principalType: "agent",
+            sessionId: "01JDQ3SESSION",
+            route: "acp",
+            runnerProfile: "codex-chatgpt",
+            loopback: true,
+            posture: "operator",
+          },
+          scope: { issueId: "BIT-928" },
+        }),
+        result: {
+          requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          outcome: "ask",
+          authority: "default",
+          basis: "policy:ask:default",
+          reason: "requires operator approval",
+          grantOffer: grant,
+        },
+        resolution: {
+          kind: "answered",
+          verdict: "approved",
+          answeredBy: "operator",
+          grantCreated: grant,
+        },
+        finalBasis: "policy:allow:operator-approved-session-grant",
+        durationMs: 6120,
+      }),
+      context,
+    );
+    assert.equal(fields.session_id, "01JDQ3SESSION");
+    assert.equal(fields.trace_id, "trace-1");
+    assert.equal(fields.span_id, "span-decision");
+    assert.equal(fields.principal_id, "operator");
+    assert.equal(fields.principal_type, "human");
+    assert.equal(fields.action, "decide");
+    assert.equal(fields.resource, "command:mcp.linear.save_comment");
+    assert.equal(fields.authz_basis, "policy:allow:operator-approved-session-grant");
+    assert.equal(fields.permission_verdict, "approved");
+    assert.equal(fields.tool_name, "mcp.linear.save_comment");
+    assert.equal(fields.tool_call_id, "call_8f2");
+    assert.equal(fields.duration_ms, 6120);
+    assert.equal(fields.runner_kind, undefined);
+    assert.equal(fields.runner_profile, undefined);
+    assert.equal(fields.runner_protocol, undefined);
+  });
+
+  it("example 2: an existing grant decides, nobody was asked", () => {
+    const fields = policyDecisionEventFields(
+      record({
+        request: request({
+          actor: {
+            principalId: "dyfj-agent",
+            principalType: "agent",
+            sessionId: "01JDQ3SESSION",
+            route: "acp",
+            runnerProfile: "codex-chatgpt",
+            loopback: true,
+            posture: "operator",
+          },
+          scope: { issueId: "BIT-928" },
+        }),
+        result: {
+          requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          outcome: "allow",
+          authority: "grant",
+          basis: "policy:allow:session-grant",
+        },
+        resolution: { kind: "none" },
+        finalBasis: "policy:allow:session-grant",
+        durationMs: 1,
+      }),
+      context,
+    );
+    assert.equal(fields.principal_id, "dyfj-workbench");
+    assert.equal(fields.principal_type, "service");
+    assert.equal(fields.action, "enforce");
+    assert.equal(fields.permission_verdict, null);
+    assert.equal(fields.resource, "command:mcp.linear.save_comment");
+    assert.equal(fields.tool_name, "mcp.linear.save_comment");
+    assert.equal(fields.tool_call_id, "call_8f2");
+  });
+
+  it("example 3: an ACP permission denied with no approver attached", () => {
+    const fields = policyDecisionEventFields(
+      record({
+        request: request({
+          point: "agent_permission",
+          callId: "acp-permission-2",
+          effects: ["run.unsandboxed"],
+          effectsSource: "agent_declared",
+          target: { resource: "acp:execute", acpKind: "execute" },
+          argsDigest: "41aa",
+        }),
+        result: {
+          requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          outcome: "deny",
+          authority: "rule",
+          basis: "policy:deny:agent-permission-no-approver",
+          reason: "no operator is attached to answer this request",
+        },
+        resolution: { kind: "none" },
+        finalOutcome: "deny",
+        finalBasis: "policy:deny:agent-permission-no-approver",
+        durationMs: 0,
+      }),
+      context,
+    );
+    assert.equal(fields.principal_id, "dyfj-workbench");
+    assert.equal(fields.principal_type, "service");
+    assert.equal(fields.action, "enforce");
+    assert.equal(fields.resource, "acp:execute");
+    assert.equal(fields.authz_basis, "policy:deny:agent-permission-no-approver");
+    assert.equal(fields.permission_verdict, null);
+    // ACP only: the runner columns say which route answered.
+    assert.equal(fields.runner_kind, "external_agent");
+    assert.equal(fields.runner_profile, "codex-chatgpt");
+    assert.equal(fields.runner_protocol, "acp");
+    assert.equal(fields.tool_name, null);
+    assert.equal(fields.tool_call_id, "acp-permission-2");
+  });
+
+  it("example 4: a workspace read nobody was asked about", () => {
+    const fields = policyDecisionEventFields(
+      record({
+        request: request({
+          callId: "call_read_1",
+          effects: ["read.local"],
+          target: { resource: "command:read_file", commandId: "read_file" },
+        }),
+        result: {
+          requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          outcome: "allow",
+          authority: "rule",
+          basis: "policy:allow:read-only-local",
+        },
+        resolution: { kind: "none" },
+        finalBasis: "policy:allow:read-only-local",
+        durationMs: 0,
+      }),
+      context,
+    );
+    assert.equal(fields.principal_id, "dyfj-workbench");
+    assert.equal(fields.principal_type, "service");
+    assert.equal(fields.action, "enforce");
+    assert.equal(fields.resource, "command:read_file");
+    assert.equal(fields.permission_verdict, null);
+    assert.equal(fields.tool_name, "read_file");
+    assert.equal(fields.tool_call_id, "call_read_1");
+  });
+
+  it("a cancelled turn records a cancelled verdict from the policy", () => {
+    const fields = policyDecisionEventFields(
+      record({
+        result: {
+          requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          outcome: "ask",
+          authority: "default",
+          basis: "policy:ask:default",
+        },
+        resolution: { kind: "cancelled" },
+        finalOutcome: "deny",
+        finalBasis: "policy:deny:approval-denied",
+      }),
+      context,
+    );
+    assert.equal(fields.permission_verdict, "cancelled");
+    assert.equal(fields.principal_id, "dyfj-workbench");
+    assert.equal(fields.principal_type, "service");
+    assert.equal(fields.action, "enforce");
+  });
+
+  it("an operator's denial is theirs, not the policy's", () => {
+    const fields = policyDecisionEventFields(
+      record({
+        result: {
+          requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          outcome: "ask",
+          authority: "default",
+          basis: "policy:ask:default",
+        },
+        resolution: {
+          kind: "answered",
+          verdict: "denied",
+          answeredBy: "operator",
+        },
+        finalOutcome: "deny",
+        finalBasis: "policy:deny:approval-denied",
+      }),
+      context,
+    );
+    assert.equal(fields.permission_verdict, "denied");
+    assert.equal(fields.principal_id, "operator");
+    assert.equal(fields.principal_type, "human");
+    assert.equal(fields.action, "decide");
+  });
+
+  it("an unavailable approver answers as the policy, not a person", () => {
+    const fields = policyDecisionEventFields(
+      record({
+        result: {
+          requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          outcome: "ask",
+          authority: "default",
+          basis: "policy:ask:default",
+        },
+        resolution: { kind: "answered", verdict: "denied", answeredBy: "policy" },
+        finalOutcome: "deny",
+        finalBasis: "policy:deny:approval-denied",
+      }),
+      context,
+    );
+    assert.equal(fields.permission_verdict, "denied");
+    assert.equal(fields.principal_id, "dyfj-workbench");
+    assert.equal(fields.principal_type, "service");
+    assert.equal(fields.action, "enforce");
+  });
+
+  it("carries the record as canonical JSON in content", () => {
+    const decided = record();
+    const fields = policyDecisionEventFields(decided, context);
+    assert.equal(fields.content, canonicalJson(decided));
+  });
+
+  it("clears request.scope past 16 KiB and keeps the grant copies", () => {
+    // A record just over the limit is still readable: `request.scope` goes, the
+    // one field the fit may take, and everything else stays. The grant copies
+    // are what the decision offered and made, so they survive unchanged.
+    // `argsDigest` carries the padding, and the projection does not interpret
+    // it.
+    const scoped = request({ scope: { issueId: "BIT-928" }, argsDigest: "" });
+    const sized = (scope: Record<string, string>): number => Buffer.from(
+      canonicalJson(record({
+        request: { ...scoped, scope },
+        result: {
+          requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          outcome: "ask",
+          authority: "default",
+          basis: "policy:ask:default",
+          grantOffer: grant,
+        },
+        resolution: {
+          kind: "answered",
+          verdict: "approved",
+          answeredBy: "operator",
+          grantCreated: grant,
+        },
+        finalBasis: "policy:allow:operator-approved-session-grant",
+      })) as string,
+    ).byteLength;
+    const saved = sized({ issueId: "BIT-928" }) - sized({});
+    assert.ok(saved > 1, "the scope is what takes the record over the limit");
+    const decided = record({
+      request: request({ scope: { issueId: "BIT-928" }, argsDigest: "" }),
+      result: {
+        requestId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+        outcome: "ask",
+        authority: "default",
+        basis: "policy:ask:default",
+        grantOffer: grant,
+      },
+      resolution: {
+        kind: "answered",
+        verdict: "approved",
+        answeredBy: "operator",
+        grantCreated: grant,
+      },
+      finalBasis: "policy:allow:operator-approved-session-grant",
+    });
+    const body = "x".repeat(
+      16 * 1024 - sized({}) - Math.floor(saved / 2),
+    );
+    const overCap = {
+      ...decided,
+      request: { ...decided.request, argsDigest: body },
+    };
+    assert.ok(
+      Buffer.byteLength(canonicalJson(overCap) as string, "utf8") > 16 * 1024,
+      "the whole record is over the limit",
+    );
+    const fields = policyDecisionEventFields(overCap, context);
+    const stored = JSON.parse(fields.content as string) as DecisionRecord;
+    assert.deepEqual(stored.request.scope, {});
+    assert.equal(stored.request.argsDigest, body);
+    assert.equal(stored.finalBasis, "policy:allow:operator-approved-session-grant");
+    assert.deepEqual(stored.result.outcome === "ask" ? stored.result.grantOffer : undefined, grant);
+    assert.deepEqual(
+      stored.resolution.kind === "answered"
+        ? stored.resolution.grantCreated
+        : undefined,
+      grant,
+    );
+    assert.ok(
+      Buffer.byteLength(fields.content as string, "utf8") <= 16 * 1024,
+      "the fitted record stays inside the limit",
+    );
+  });
+
+  it("refuses a fitted record over 16 KiB, measuring UTF-8 bytes", () => {
+    // The limit is bytes, not characters. Multibyte padding leaves the whole
+    // serialized record under 16,384 UTF-16 code units while its UTF-8 encoding
+    // is over 16 KiB, and the fitted copy without its scope is over too, so the
+    // refusal's figure is the fitted copy's and not the whole record's.
+    const scoped = request({ argsDigest: "", scope: { issueId: "BIT-928" } });
+    const decided = (argsDigest: string): DecisionRecord =>
+      record({ request: { ...scoped, argsDigest } });
+    const body = "€".repeat(
+      16 * 1024 - (canonicalJson(decided("")) as string).length - 1,
+    );
+    const whole = canonicalJson(decided(body)) as string;
+    assert.ok(whole.length < 16 * 1024, "under the limit in UTF-16 code units");
+    const wholeBytes = Buffer.byteLength(whole, "utf8");
+    assert.ok(wholeBytes > 16 * 1024, "over the limit in UTF-8 bytes");
+    const fitted = canonicalJson({
+      ...decided(body),
+      request: { ...decided(body).request, scope: {} },
+    }) as string;
+    const fittedBytes = Buffer.byteLength(fitted, "utf8");
+    assert.ok(fittedBytes > 16 * 1024, "still over the limit without its scope");
+    assert.throws(() => {
+      policyDecisionEventFields(decided(body), context);
+    }, (error: unknown) => {
+      assert.ok(error instanceof DecisionRecordTooLargeError);
+      // The fitted record serialized, so the figure it was refused at is real.
+      assert.equal(error.bytes, fittedBytes);
+      assert.notEqual(error.bytes, wholeBytes);
+      assert.match(error.message, /16 KiB/);
+      return true;
+    });
+  });
+
+  it("refuses a whole record the serializer will not serialize", () => {
+    // The fallback is for a record that measured over 16 KiB, not for one with
+    // no measurement at all. Two 40 Ki scope values exceed the serializer's
+    // 64 Ki-character budget together, so the record is refused as a budget
+    // failure rather than retried without its scope.
+    const scoped = {
+      a: "x".repeat(40 * 1024),
+      b: "y".repeat(40 * 1024),
+    };
+    const decided = record({ request: request({ scope: scoped }) });
+    assert.equal(canonicalJson(decided), undefined);
+    assert.throws(() => {
+      policyDecisionEventFields(decided, context);
+    }, (error: unknown) => {
+      assert.ok(error instanceof DecisionRecordTooLargeError);
+      assert.equal(error.bytes, undefined);
+      assert.match(error.message, /canonical-JSON budget/);
+      return true;
+    });
+  });
+
+  it("reports a budget-exhausted record as such, with no byte figure", () => {
+    const tooDeep: Record<string, unknown> = {};
+    let nested: Record<string, unknown> = tooDeep;
+    for (let i = 0; i < 70; i++) {
+      const next: Record<string, unknown> = {};
+      nested.next = next;
+      nested = next;
+    }
+    assert.throws(() => {
+      policyDecisionEventFields(
+        record({
+          request: request({
+            argsDigest: "x",
+            scope: {},
+            filler: tooDeep,
+          } as Partial<OperationRequest>),
+        }),
+        context,
+      );
+    }, (error: unknown) => {
+      assert.ok(error instanceof DecisionRecordTooLargeError);
+      assert.equal(error.bytes, undefined);
+      assert.match(error.message, /canonical-JSON budget/);
+      return true;
+    });
+  });
+
+  it("leaves runner columns absent on a native tool call", () => {
+    const fields = policyDecisionEventFields(record(), context);
+    assert.equal("runner_kind" in fields, false);
+    assert.equal("runner_profile" in fields, false);
+    assert.equal("runner_protocol" in fields, false);
   });
 });
