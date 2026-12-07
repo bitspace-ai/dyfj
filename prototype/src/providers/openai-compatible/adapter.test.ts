@@ -61,6 +61,40 @@ describe("runWorkbenchTurn streaming", () => {
     assert.strictEqual(result.text, "hello from mlx");
   });
 
+  it("uses an OpenAI-compatible oMLX local provider", async () => {
+    const transport = new ScriptedHttpTransport([{
+      respond: {
+        body: JSON.stringify({
+          choices: [{
+            message: { content: "hello from omlx" },
+            finish_reason: "stop",
+          }],
+          usage: { prompt_tokens: 10, completion_tokens: 3 },
+        }),
+      },
+    }]);
+
+    const result = await runWorkbenchTurn({
+      systemPrompt: "system",
+      prompt: "hello",
+      routing: { modelId: "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit" },
+      models: defaultLocalWorkbenchModels(),
+      fetchFn: transport.fetch,
+    });
+
+    transport.assertDone();
+    assert.strictEqual(
+      transport.requests[0].url,
+      "http://localhost:8000/v1/chat/completions",
+    );
+    assert.strictEqual(
+      JSON.parse(transport.requests[0].body).model,
+      "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit",
+    );
+    assert.strictEqual(result.model.provider, "omlx");
+    assert.strictEqual(result.text, "hello from omlx");
+  });
+
   it("refuses redirects on the provider request (no off-box body egress via 307/308)", async () => {
     const transport = new ScriptedHttpTransport([{
       respond: {
@@ -73,7 +107,7 @@ describe("runWorkbenchTurn streaming", () => {
     await runWorkbenchTurn({
       systemPrompt: "system",
       prompt: "hello",
-      routing: { modelId: "llama-cpp/qwen3.6-35b-a3b" },
+      routing: { modelId: "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit" },
       models: defaultLocalWorkbenchModels(),
       fetchFn: transport.fetch,
     });

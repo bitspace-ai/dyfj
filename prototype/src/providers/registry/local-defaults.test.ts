@@ -11,32 +11,33 @@ import { providerTestModels } from "../../../testing/builders/models.ts";
 
 const models = [...providerTestModels];
 describe("defaultLocalWorkbenchModels", () => {
-  it("provides a zero-cost Tier 0 local default served by llama.cpp", () => {
+  it("provides a zero-cost Tier 0 local default served by oMLX", () => {
     const defaults = defaultLocalWorkbenchModels();
 
     assert.strictEqual(defaults.length, 1);
     assert.partialDeepStrictEqual(defaults[0], {
-      slug: "llama-cpp/qwen3.6-35b-a3b",
-      provider: "llama-cpp",
+      slug: "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit",
+      provider: "omlx",
       api: "openai-completions",
-      baseUrl: "http://localhost:8080/v1",
+      baseUrl: "http://localhost:8000/v1",
       tier: 0,
       costInput: 0,
       costOutput: 0,
       architecture: "moe",
-      contextWindow: 32768,
-      totalParamsB: 35.0,
+      contextWindow: 262144,
+      maxOutputTokens: 8192,
+      totalParamsB: 30.5,
       activeParamsB: 3.0,
-      recommendedQuant: "UD-Q4_K_XL",
-      residentRamGiB: 24.0,
+      recommendedQuant: "8bit",
+      residentRamGiB: 32.0,
       reasoningEffortControl: false,
     });
     assert.deepStrictEqual(
       [
         "text",
         "code",
-        "reasoning",
         "tools",
+        "long-context",
       ].filter((item) => !defaults[0].capabilities.includes(item)),
       [],
     );
@@ -60,10 +61,14 @@ describe("withDefaultLocalWorkbenchModels", () => {
       displayName: "Local stand-in",
     }]);
 
-    assert.strictEqual(merged[0].slug, "llama-cpp/qwen3.6-35b-a3b");
     assert.strictEqual(
-      merged.filter((model) => model.slug === "llama-cpp/qwen3.6-35b-a3b")
-        .length,
+      merged[0].slug,
+      "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit",
+    );
+    assert.strictEqual(
+      merged.filter((model) =>
+        model.slug === "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit"
+      ).length,
       1,
     );
     assert.strictEqual(merged[merged.length - 1].displayName, "Local stand-in");
@@ -72,19 +77,23 @@ describe("withDefaultLocalWorkbenchModels", () => {
   it("does not restore a built-in row the catalog lists as inactive", () => {
     const merged = withDefaultLocalWorkbenchModels(
       [{ ...models[0], slug: "local-stand-in" }],
-      ["llama-cpp/qwen3.6-35b-a3b"],
+      ["mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit"],
     );
 
     const slugs = merged.map((model) => model.slug);
-    assert.strictEqual(slugs.includes("llama-cpp/qwen3.6-35b-a3b"), false);
+    assert.strictEqual(
+      slugs.includes("mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit"),
+      false,
+    );
   });
 
   it("does not duplicate the default when the registry already has it", () => {
     const merged = withDefaultLocalWorkbenchModels(defaultLocalWorkbenchModels());
 
     assert.strictEqual(
-      merged.filter((model) => model.slug === "llama-cpp/qwen3.6-35b-a3b")
-        .length,
+      merged.filter((model) =>
+        model.slug === "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit"
+      ).length,
       1,
     );
   });

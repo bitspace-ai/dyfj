@@ -55,6 +55,8 @@ function taggedTable<Role extends string>(
 export const RUNTIME_NET_GRANT_TABLE: readonly TaggedGrant<StaticNetRole>[] =
   taggedTable<StaticNetRole>([
     { entry: "127.0.0.1:3306", role: "dolt" },
+    { entry: "127.0.0.1:8000", role: "local-model" },
+    { entry: "localhost:8000", role: "local-model" },
     { entry: "127.0.0.1:8080", role: "local-model" },
     { entry: "localhost:8080", role: "local-model" },
     { entry: "127.0.0.1:18080", role: "local-model" },

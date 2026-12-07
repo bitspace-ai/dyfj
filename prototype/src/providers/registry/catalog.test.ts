@@ -353,6 +353,10 @@ describe("getModelAccessModality", () => {
 
   it("identifies loopback endpoints as local", () => {
     assert.strictEqual(
+      modality("omlx", "http://localhost:8000/v1"),
+      "local",
+    );
+    assert.strictEqual(
       modality("ollama", "http://127.0.0.1:11434/v1"),
       "local",
     );

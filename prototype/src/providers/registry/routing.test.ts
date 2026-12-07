@@ -16,11 +16,14 @@ import { providerTestModels } from "../../../testing/builders/models.ts";
 
 const models = [...providerTestModels];
 describe("selectWorkbenchModel", () => {
-  it("defaults to the local Qwen3.6 model on llama.cpp when available", () => {
+  it("defaults to the local Qwen3-Coder model on oMLX when available", () => {
     const selection = selectWorkbenchModel(defaultLocalWorkbenchModels(), {});
 
-    assert.strictEqual(selection.selected.slug, "llama-cpp/qwen3.6-35b-a3b");
-    assert.strictEqual(selection.selected.provider, "llama-cpp");
+    assert.strictEqual(
+      selection.selected.slug,
+      "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit",
+    );
+    assert.strictEqual(selection.selected.provider, "omlx");
     assert.strictEqual(selection.reason, "default");
   });
 
@@ -43,10 +46,10 @@ describe("selectWorkbenchModel", () => {
 
   it("explicit model selection can select a local model by slug", () => {
     const selection = selectWorkbenchModel(defaultLocalWorkbenchModels(), {
-      modelId: "llama-cpp/qwen3.6-35b-a3b",
+      modelId: "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit",
     });
 
-    assert.strictEqual(selection.selected.provider, "llama-cpp");
+    assert.strictEqual(selection.selected.provider, "omlx");
     assert.strictEqual(selection.reason, "explicit_model_id");
   });
 
@@ -302,17 +305,6 @@ describe("explicit tier preference", () => {
   it("tier 0 honors the local preference chain over list order", () => {
     const tierZero: WorkbenchModel[] = [
       {
-        slug: "mlx-community/Qwen3.5-4B-8bit",
-        displayName: "Qwen3.5 4B MLX",
-        provider: "mlx-lm",
-        api: "openai-completions",
-        baseUrl: "http://127.0.0.1:18080/v1",
-        tier: 0,
-        costInput: 0,
-        costOutput: 0,
-        capabilities: ["text", "code", "reasoning"],
-      },
-      {
         slug: "llama-cpp/qwen3.6-35b-a3b",
         displayName: "Qwen3.6 35B-A3B (llama.cpp)",
         provider: "llama-cpp",
@@ -323,13 +315,27 @@ describe("explicit tier preference", () => {
         costOutput: 0,
         capabilities: ["text", "code", "reasoning", "tools"],
       },
+      {
+        slug: "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit",
+        displayName: "Qwen3 Coder 30B-A3B 8-bit (oMLX)",
+        provider: "omlx",
+        api: "openai-completions",
+        baseUrl: "http://localhost:8000/v1",
+        tier: 0,
+        costInput: 0,
+        costOutput: 0,
+        capabilities: ["text", "code", "tools", "long-context"],
+      },
     ];
     const selection = selectWorkbenchModel(tierZero, { tier: 0 });
-    assert.strictEqual(selection.selected.slug, "llama-cpp/qwen3.6-35b-a3b");
+    assert.strictEqual(
+      selection.selected.slug,
+      "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit",
+    );
     assert.strictEqual(selection.reason, "explicit_tier");
     assert.deepStrictEqual(selection.considered, [
-      "mlx-community/Qwen3.5-4B-8bit",
       "llama-cpp/qwen3.6-35b-a3b",
+      "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit",
     ]);
   });
 });

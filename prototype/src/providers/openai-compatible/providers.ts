@@ -5,6 +5,7 @@
  */
 
 export const openAICompatibleLocalProviders: ReadonlySet<string> = new Set([
+  "omlx",
   "llama-cpp",
   "ollama",
   "mlx-lm",

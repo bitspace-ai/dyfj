@@ -7,23 +7,24 @@ import { loadWorkbenchModels } from "./catalog.ts";
 export function defaultLocalWorkbenchModels(): WorkbenchModel[] {
   return [
     {
-      slug: "llama-cpp/qwen3.6-35b-a3b",
-      displayName: "Qwen3.6 35B-A3B (llama.cpp)",
-      provider: "llama-cpp",
+      slug: "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit",
+      displayName: "Qwen3 Coder 30B-A3B 8-bit (oMLX)",
+      provider: "omlx",
       api: "openai-completions",
-      baseUrl: "http://localhost:8080/v1",
+      baseUrl: "http://localhost:8000/v1",
       tier: 0,
       costInput: 0,
       costOutput: 0,
-      capabilities: ["text", "code", "reasoning", "tools"],
-      contextWindow: 32768,
+      capabilities: ["text", "code", "tools", "long-context"],
+      contextWindow: 262144,
       maxOutputTokens: 8192,
       modality: "local",
       architecture: "moe",
-      totalParamsB: 35.0,
+      totalParamsB: 30.5,
       activeParamsB: 3.0,
-      recommendedQuant: "UD-Q4_K_XL",
-      residentRamGiB: 24.0,
+      recommendedQuant: "8bit",
+      // 8-bit weights footprint only; KV cache at long contexts adds memory.
+      residentRamGiB: 32.0,
       reasoningEffortControl: false,
     },
   ];

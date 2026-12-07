@@ -43,6 +43,17 @@ describe("the tagged grant tables", () => {
     assert.ok(Object.isFrozen(RUNTIME_NET_GRANT_TABLE[0]));
     assert.ok(Object.isFrozen(RUNTIME_RUN_GRANT_TABLE[0]));
   });
+
+  it("grants loopback oMLX (8000) alongside llama.cpp (8080) as local-model", () => {
+    const localEntries = new Map(
+      RUNTIME_NET_GRANT_TABLE.filter((row) => row.role === "local-model")
+        .map((row) => [row.entry, row.role]),
+    );
+    assert.strictEqual(localEntries.get("127.0.0.1:8000"), "local-model");
+    assert.strictEqual(localEntries.get("localhost:8000"), "local-model");
+    assert.strictEqual(localEntries.get("127.0.0.1:8080"), "local-model");
+    assert.strictEqual(localEntries.get("localhost:8080"), "local-model");
+  });
 });
 
 describe("composeRuntimeGrants", () => {
