@@ -187,19 +187,11 @@ new REPL is started with the reason in `DYFJ_DEV_RELOADED` and prints a single
 `runtime and REPL reloaded (...)` notice. `scripts/dev-supervisor.ts` holds the reload
 state machine over ports, so its timing is tested on a fake clock.
 
-The local default is Qwen3.6 35B-A3B served by llama.cpp's `llama-server` (catalog slug `llama-cpp/qwen3.6-35b-a3b`), reached through its OpenAI-compatible endpoint on `http://localhost:8080/v1`:
+The local default is Qwen3 Coder 30B-A3B 8-bit served by [oMLX](https://github.com/jundot/omlx) (catalog slug `mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit`), reached through its OpenAI-compatible endpoint on `http://localhost:8000/v1` with a 262,144-token context window and an 8,192-token max output budget (matching the `--`-separated model ID and `max_model_len` observed from a default oMLX installation serving `mlx-community/Qwen3-Coder-30B-A3B-Instruct-8bit`; exact values depend on the operator's oMLX configuration and installed model).
 
-```sh
-llama-server -m /path/to/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf \
-  --host 127.0.0.1 --port 8080 --alias llama-cpp/qwen3.6-35b-a3b \
-  --ctx-size 32768 --parallel 1 --reasoning off --jinja
-```
+The default catalog no longer ships `llama-cpp` (`http://localhost:8080/v1`), Ollama (`http://localhost:11434/v1`), or MLX-LM Server (`http://127.0.0.1:18080/v1`) rows, though all three remain supported local providers in the OpenAI-compatible adapter and static loopback egress allowlist: insert a row into `models` and select it with `--model`, set `[companion] default_model` in `~/.dyfj/config.toml`, or mark the oMLX row `active = FALSE` in `models` so your Tier 0 row becomes the bare-turn fallback.
 
-`--jinja` explicitly enables the GGUF's chat template for OpenAI-style tool calls. The catalog declares the served 32K context. The previous DeepSeek llama.cpp row was removed by the catalog trim, so this is the only built-in local row and the only local default.
-
-The catalog no longer carries MLX-LM Server rows (`mlx_lm.server` on `http://127.0.0.1:18080/v1`), so one has to be added to the `models` table before selecting it with `--model`.
-
-Workbench also carries a built-in row for the local default above and adds it when the catalog has no row for it. A catalog row set inactive stays out of routing and the model picker; the built-in row does not replace it. The catalog trim removed every Ollama row, so the local preference order is now that one built-in row and then whatever the caller passes.
+Workbench also carries a built-in row for the local default above and adds it when the catalog has no row for it. A catalog row set inactive stays out of routing and the model picker; the built-in row does not replace it. The Tier 0 local preference order selects whichever candidate carries `mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit`, and otherwise falls back to the first active Tier 0 candidate.
 
 Agent-tool turns default to a soft limit of 32 steps. Every entrypoint accepts `DYFJ_MAX_TOOL_STEPS`; the UDS engine also loads `[agent].max_tool_steps` from `~/.dyfj/config.toml`. Values are integers from 1 through 256, and the environment value takes precedence. That limit is soft: after each tool step the turn's step budget (`src/engine/step-budget.ts`) weighs the step against its progress and its spend. Once a turn reaches its limit, a step that made forward progress — a call not already made this turn that did not fail, or a successful write or edit — extends it by half the soft limit, never past `[agent].max_tool_steps_ceiling` (`DYFJ_MAX_TOOL_STEPS_CEILING`, default 128). A step that made no progress extends nothing: it counts toward a stall streak, and two in a row stop the turn there; at the current limit a single unproductive step also ends the turn, since there is no chunk left to extend. A turn whose turn or runaway spend is already used stops before extending. Extension is on by default; `[agent] step_extension = false` (`DYFJ_STEP_EXTENSION`) restores the fixed limit exactly, with no `step_budget` event and the receipt it always printed. Each decision is one durable `step_budget` event carrying the soft limit, the ceiling, the effective limit, the step, whether it was productive, and the decision. The final receipt reports `Tool steps: used/limit` and marks when tool use ended; past the soft limit it adds `(soft N, stopped: <reason>)`, and a turn the budget stopped is named for what stopped it rather than as a limit reached. At the limit, the runtime makes a call that offers no tools and asks the model for a handoff (done, next, uncommitted state); if that call fails or a budget gate stops it, the turn ends on a runtime notice of its last tool calls. A session sets its own limit with `--tool-steps N` or `/steps N`, up to the ceiling, which the runtime refuses a value above; that number is a hard cap, so the turn stops there whatever its progress and the posture line reads `(ceiling M, hard cap)`.
 
@@ -1270,7 +1262,15 @@ retains
 its manual-run `.env` loader, but the fixture's explicit `DATABASE_URL` takes
 precedence, so the lane does not use an operator database.
 
-For Workbench failures that look like "the model never responds", check the selected local provider directly before debugging DYFJ. For MLX-LM Server:
+For Workbench failures that look like "the model never responds", check the selected local provider directly before debugging DYFJ. For oMLX:
+
+```sh
+curl -sS http://127.0.0.1:8000/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit","messages":[{"role":"user","content":"pong"}],"max_tokens":1}'
+```
+
+For MLX-LM Server:
 
 ```sh
 curl -sS http://127.0.0.1:18080/v1/chat/completions \
@@ -1344,7 +1344,7 @@ scripts in `package.json` that run on Node and print their usage with `--help`
 scripts are manual local-provider diagnostics.
 Pass their `--model` and `--base-url` options (after `--`) when testing the current local
 stack; their built-in values target the registry's local default,
-`llama-cpp/qwen3.6-35b-a3b` on `http://localhost:8080/v1`.
+`mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit` on `http://localhost:8000/v1`.
 `verify-workbench-events` is the live event-sequence check, and `smoke` prints
 the Node version. The transport implementation lives in `src/transport/`,
 with the engine's method handlers in `src/server/rpc/`.

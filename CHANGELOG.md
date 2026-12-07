@@ -1275,6 +1275,34 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **The Tier 0 local default moves from `llama.cpp` to oMLX (`BIT-1047`).**
+  Added `"omlx"` to `openAICompatibleLocalProviders`
+  (`prototype/src/providers/openai-compatible/providers.ts`) so `omlx` models
+  dispatch through `openAICompatibleAdapter` with `"local"` access modality on
+  loopback URLs, and added `127.0.0.1:8000` and `localhost:8000` as static
+  `local-model` entries in `RUNTIME_NET_GRANT_TABLE`
+  (`prototype/src/config/runtime-policy.ts`). Switched the built-in local
+  default (`prototype/src/providers/registry/local-defaults.ts`), Tier 0
+  preference chain (`prototype/src/providers/registry/routing.ts`), fresh model
+  catalog (`schema/catalog/001_models.sql`), forward migration
+  (`schema/migrations/032_models_omlx_local_default.sql`), and manual local
+  diagnostic examples (`prototype/examples/`) from
+  `llama-cpp/qwen3.6-35b-a3b` on `http://localhost:8080/v1` to
+  `mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit` on
+  `http://localhost:8000/v1` (262,144 context window, 8,192 max output tokens,
+  `resident_ram_gib = 32.0` weights footprint excluding KV-cache growth,
+  `reasoning = FALSE`, capabilities `["text","code","tools","long-context"]`).
+  Migration `032` omits `active` from `ON DUPLICATE KEY UPDATE`, transfers any
+  operator `active = FALSE` from `llama-cpp/qwen3.6-35b-a3b` to the replacement
+  row, and deletes `llama-cpp/qwen3.6-35b-a3b`; existing databases should apply
+  migration `032` when upgrading so any prior deactivation transfers instead of
+  the built-in oMLX row overlaying onto an unmigrated catalog. `llama-cpp`
+  (port `8080`), `ollama` (port `11434`), and `mlx-lm` (port `18080`) remain
+  supported local providers in the adapter and static loopback egress allowlist
+  for operators who insert explicit rows in `models` and select them with
+  `--model`, set `[companion] default_model`, or mark the oMLX row
+  `active = FALSE`.
+
 - **The Rust REPL (`dyfj-repl`) visually separates operator input from replies
   and renders Markdown output (`BIT-1024`).** On interactive terminals when
   `NO_COLOR` is unset or empty, `core/dyfj-repl/src/style.rs` and

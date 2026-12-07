@@ -369,10 +369,12 @@ How the work actually happens, separate from what gets built.
   root installs the dependencies, and the launcher refuses any other major
   version. `.node-version` holds the exact release CI installs (26.11.1)
 - [Dolt](https://docs.dolthub.com/introduction/installation)
-- [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` for the
-  local default model; [Ollama](https://ollama.com) and
+- [oMLX](https://github.com/jundot/omlx) for the local default model on Apple
+  Silicon; [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`,
+  [Ollama](https://ollama.com), and
   [MLX-LM](https://github.com/ml-explore/mlx-lm) remain supported local
-  providers, and the MLX-LM catalog rows ship inactive
+  providers (insert an explicit row into `models` to select one with
+  `--model` or `[companion] default_model`)
 - _(Optional, for `core/`)_ [`rustup`](https://rustup.rs/) - the toolchain pin
   in `core/rust-toolchain.toml` will install the right Rust automatically when
   you `cargo build` there.
@@ -461,29 +463,33 @@ fails, and names the tables. A turn whose model is missing
 only because the catalog could not be loaded reports the store's failure, not
 a missing model.
 
-The local default is Qwen3.6 35B-A3B served by llama.cpp, catalog slug
-`llama-cpp/qwen3.6-35b-a3b`, the first active Tier 0 row in the registry's
-local preference order. Start `llama-server` with a compatible GGUF on its
-default port, aliased to the slug:
+The local default is Qwen3 Coder 30B-A3B 8-bit served by
+[oMLX](https://github.com/jundot/omlx), catalog slug
+`mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit`, the first active Tier 0 row
+in the registry's local preference order. The catalog row targets oMLX's
+default loopback endpoint (`http://localhost:8000/v1`) and the `--`-separated
+model ID and 262,144-token context window observed from oMLX's `/v1/models`
+endpoint when `mlx-community/Qwen3-Coder-30B-A3B-Instruct-8bit` is downloaded
+(exact endpoint and model ID depend on your oMLX server configuration and
+installed model), with an 8,192-token max output budget.
 
-```sh
-llama-server -m /path/to/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf \
-  --host 127.0.0.1 --port 8080 --alias llama-cpp/qwen3.6-35b-a3b \
-  --ctx-size 32768 --parallel 1 --reasoning off --jinja
-```
+The previous llama.cpp default (`llama-cpp/qwen3.6-35b-a3b`), DeepSeek
+llama.cpp row, Ollama rows, and MLX-LM Server rows are not shipped in the
+default catalog, so this is the only local default. `llama-cpp`
+(`http://localhost:8080/v1`), `ollama` (`http://localhost:11434/v1`), and
+`mlx-lm` (`http://127.0.0.1:18080/v1`) remain supported local providers in the
+OpenAI-compatible adapter and static loopback egress allowlist (including for
+Linux and non-Apple-Silicon hosts): insert a row into `models` and select it
+with `--model`, set `[companion] default_model` in `~/.dyfj/config.toml`, or
+mark the oMLX row `active = FALSE` in `models` so your Tier 0 row becomes the
+bare-turn fallback.
 
-Workbench reaches it through llama-server's OpenAI-compatible endpoint,
-`http://localhost:8080/v1`. The catalog's 32K context is the served limit;
-the GGUF supports a larger native context. `--jinja` explicitly enables the
-GGUF's chat template for OpenAI-style tool calls. The catalog trim removed the
-previous DeepSeek llama.cpp row and every Ollama row, so this is the only
-local default. The catalog no longer carries MLX-LM
-Server rows (`mlx_lm.server` on `http://127.0.0.1:18080/v1`), so one has to be
-added to the `models` table before selecting it with `--model`.
-
-Workbench also carries built-in rows for the local models above and adds them
-when the catalog has no row for them. A catalog row set inactive stays out of
-routing and the model picker; the built-in row does not replace it.
+Workbench also carries a built-in row for the local default above and adds it
+when the catalog has no row for it. A catalog row set inactive stays out of
+routing and the model picker; the built-in row does not replace it. Existing
+databases should apply `schema/migrations/032_models_omlx_local_default.sql`
+when upgrading so any prior `active = FALSE` on `llama-cpp/qwen3.6-35b-a3b`
+transfers to the oMLX row.
 
 Agent-tool turns default to a soft limit of 32 steps. Every entrypoint accepts
 `DYFJ_MAX_TOOL_STEPS`; the UDS engine also loads
@@ -1168,8 +1174,8 @@ The REPL is not sandboxed: it runs as the runtime's uid, outside bubblewrap.
 operator commands themselves live with the operator's private tooling.
 
 **Adding a host: `[network] allow`.** A local model server on a port the
-static list does not name (the list covers Ollama on 11434, llama.cpp on 8080
-and MLX-LM on 18080) needs an entry:
+static list does not name (the list covers oMLX on 8000, llama.cpp on 8080,
+Ollama on 11434 and MLX-LM on 18080) needs an entry:
 
 ```toml
 [network]
@@ -2731,7 +2737,7 @@ npm run smoke                        # print the Node version
 ```
 
 Arguments after `--` reach the script, for example
-`npm run structured-output -- --model llama-cpp/qwen3.6-35b-a3b`.
+`npm run structured-output -- --model mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit`.
 
 The gate runs on Node (`node scripts/aggregate-test-gate.ts`, decision D32):
 it starts each lane as a plain `node`, `cargo` or `dolt` process, from a
@@ -3165,7 +3171,15 @@ operator's responsibility, not the gate's.
 
 Before treating a Workbench model failure as a DYFJ problem, validate that the
 selected local provider can actually generate, not just report health. For
-MLX-LM Server:
+oMLX:
+
+```sh
+curl -sS http://127.0.0.1:8000/v1/chat/completions \
+  -H 'content-type: application/json' \
+  -d '{"model":"mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit","messages":[{"role":"user","content":"pong"}],"max_tokens":1}'
+```
+
+For MLX-LM Server:
 
 ```sh
 curl -sS http://127.0.0.1:18080/v1/chat/completions \
@@ -4437,3 +4451,10 @@ Document revisions only. Code and behavior changes are tracked in
   refuses. That limit is the projection's, not the column's. Section 1's
   decision-record runtime status now says the type, its builder and that
   projection exist, and that nothing builds a record or writes one yet.
+- 2026-12-07 - Switch the Tier 0 local default from llama.cpp
+  (`llama-cpp/qwen3.6-35b-a3b` on port 8080) to oMLX
+  (`mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit` on port 8000, migration
+  `032_models_omlx_local_default.sql`), adding `omlx` to the OpenAI-compatible
+  local provider list and `127.0.0.1:8000` / `localhost:8000` to the static
+  `local-model` egress grants while keeping `llama-cpp` (8080), `ollama`
+  (11434), and `mlx-lm` (18080) supported.

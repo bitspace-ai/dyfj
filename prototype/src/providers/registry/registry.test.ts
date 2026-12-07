@@ -35,6 +35,7 @@ function model(provider: string, extra: Partial<WorkbenchModel> = {}) {
 test("each production provider is served by exactly one adapter", () => {
   const registry = createProviderRegistry(PROVIDER_ADAPTERS);
   const expected: Record<string, ProviderAdapter> = {
+    omlx: openAICompatibleAdapter,
     "llama-cpp": openAICompatibleAdapter,
     ollama: openAICompatibleAdapter,
     "mlx-lm": openAICompatibleAdapter,

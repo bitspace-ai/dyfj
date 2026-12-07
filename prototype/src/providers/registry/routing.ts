@@ -133,14 +133,13 @@ export function selectWorkbenchModel(
 
 // One preference chain for any "pick from this set" selection, so explicit
 // tier requests honor the same local ordering as the default route instead of
-// falling back to list order. llama-cpp/qwen3.6-35b-a3b is the local default;
-// the Ollama rows it once ranked ahead of were removed from the catalog, so
-// what remains is that row and then whatever the caller passed.
+// falling back to list order. mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit
+// on oMLX is the local default, followed by whatever the caller passed.
 function preferredModelFrom(
   candidates: WorkbenchModel[],
 ): WorkbenchModel | undefined {
   return candidates.find((model) =>
-    model.slug === "llama-cpp/qwen3.6-35b-a3b"
+    model.slug === "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit"
   ) ??
     candidates[0];
 }

@@ -8,24 +8,24 @@ import { defaultLocalWorkbenchModels } from "../src/providers/mod.ts";
 const args = process.argv.slice(2);
 if (args.includes("--help")) {
   console.log(
-    "usage: npm run structured-output -- [prompt] [--model <slug>] [--base-url <url>]\n\nCompares structured-output modes against a local OpenAI-compatible\nllama.cpp endpoint. --model and --base-url default to\nDYFJ_WORKBENCH_MODEL and DYFJ_WORKBENCH_BASE_URL, then\nllama-cpp/qwen3.6-35b-a3b at http://localhost:8080/v1.",
+    "usage: npm run structured-output -- [prompt] [--model <slug>] [--base-url <url>]\n\nCompares structured-output modes against a local OpenAI-compatible\noMLX endpoint. --model and --base-url default to\nDYFJ_WORKBENCH_MODEL and DYFJ_WORKBENCH_BASE_URL, then\nmlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit at http://localhost:8000/v1.",
   );
   process.exit(0);
 }
 
 const prompt = firstPrompt(args) ??
   'Return {"answer":"ok","confidence":"high"} and no other text.';
+const localDefault = defaultLocalWorkbenchModels()[0];
 const modelSlug = getArg(args, "--model") ??
   process.env.DYFJ_WORKBENCH_MODEL ??
-  "llama-cpp/qwen3.6-35b-a3b";
+  localDefault.slug;
 const baseUrl = getArg(args, "--base-url") ??
   process.env.DYFJ_WORKBENCH_BASE_URL ??
-  "http://localhost:8080/v1";
-// The built-in local default (llama.cpp), so the provider matches the loopback
-// base URL. The catalog's Ollama rows were removed, so there is no Ollama row
-// to look up; --model and --base-url still override the endpoint.
+  localDefault.baseUrl;
+// Starts from the built-in local default (oMLX); --model and --base-url
+// override slug, displayName, and baseUrl while keeping the remaining defaults.
 const model = {
-  ...defaultLocalWorkbenchModels()[0],
+  ...localDefault,
   slug: modelSlug,
   displayName: modelSlug,
   baseUrl,
@@ -67,7 +67,7 @@ try {
 } catch (err) {
   console.error("Diagnostic failed.");
   console.error(
-    "Requires the local OpenAI-compatible llama-server, for example: llama-server --alias llama-cpp/qwen3.6-35b-a3b.",
+    "Requires a local OpenAI-compatible server, by default oMLX serving mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit on http://localhost:8000/v1.",
   );
   console.error((err as Error)?.message ?? String(err));
   process.exit(1);

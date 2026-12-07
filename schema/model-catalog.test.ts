@@ -12,6 +12,8 @@ import {
 const schemaDir = new URL("./", import.meta.url);
 const deepSeek = "llama-cpp/deepseek-r1-32b";
 const qwen = "llama-cpp/qwen3.6-35b-a3b";
+const omlxDefault = "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit";
+const omlxMigration = "migrations/032_models_omlx_local_default.sql";
 
 test("fresh and upgraded catalogs declare verified low-effort support", async () => {
   const expected: Array<[string, number]> = [
@@ -95,24 +97,68 @@ test("fresh and upgraded catalogs declare verified low-effort support", async ()
   }
 });
 
-async function assertQwenActive(
+async function assertOmlxDefaultState(
   repository: string,
-  qwenActive: number,
+  expectedActive: number,
 ): Promise<void> {
   const rows = await queryRows(
     repository,
-    `SELECT slug, active FROM models WHERE slug = '${qwen}'`,
+    `SELECT slug, display_name, provider, api, base_url, tier, context_window,
+            max_output_tokens, cost_input, cost_output, cost_cache_read,
+            cost_cache_write, reasoning, capabilities, architecture,
+            total_params_b, active_params_b, recommended_quant,
+            resident_ram_gib, reasoning_effort_control, active
+     FROM models WHERE slug = '${omlxDefault}'`,
     undefined,
   );
-  const actual = rows.map((row) => [row.slug, Number(row.active)]);
-  const expected = [[qwen, qwenActive]];
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-    throw new Error(
-      `Expected Qwen state ${JSON.stringify(expected)}, got ${
-        JSON.stringify(actual)
-      }`,
-    );
-  }
+  const actual = rows.map((row) => [
+    row.slug,
+    row.display_name,
+    row.provider,
+    row.api,
+    row.base_url,
+    Number(row.tier),
+    Number(row.context_window),
+    Number(row.max_output_tokens),
+    String(row.cost_input),
+    String(row.cost_output),
+    String(row.cost_cache_read),
+    String(row.cost_cache_write),
+    Number(row.reasoning),
+    typeof row.capabilities === "string"
+      ? JSON.parse(row.capabilities)
+      : row.capabilities,
+    row.architecture,
+    Number(row.total_params_b),
+    Number(row.active_params_b),
+    row.recommended_quant,
+    Number(row.resident_ram_gib),
+    Number(row.reasoning_effort_control),
+    Number(row.active),
+  ]);
+  assert.deepEqual(actual, [[
+    omlxDefault,
+    "Qwen3 Coder 30B-A3B 8-bit (oMLX)",
+    "omlx",
+    "openai-completions",
+    "http://localhost:8000/v1",
+    0,
+    262144,
+    8192,
+    "0.000000",
+    "0.000000",
+    "0.000000",
+    "0.000000",
+    0,
+    ["text", "code", "tools", "long-context"],
+    "moe",
+    30.5,
+    3.0,
+    "8bit",
+    32.0,
+    0,
+    expectedActive,
+  ]]);
 }
 
 async function assertSlugAbsent(
@@ -131,7 +177,7 @@ async function assertSlugAbsent(
   }
 }
 
-test("fresh catalog activates Qwen and omits the superseded llama.cpp row", async () => {
+test("fresh catalog activates oMLX Qwen3-Coder and omits superseded llama.cpp rows", async () => {
   const plan = await readSchemaApplyPlan(schemaDir);
   assertSchemaApplyPlan(plan);
   await withSchemaRepository(
@@ -140,41 +186,70 @@ test("fresh catalog activates Qwen and omits the superseded llama.cpp row", asyn
     "fresh local model catalog",
     undefined,
     async (repository) => {
-      await assertQwenActive(repository, 1);
+      await assertOmlxDefaultState(repository, 1);
+      await assertSlugAbsent(repository, qwen);
       await assertSlugAbsent(repository, deepSeek);
     },
   );
 });
 
-test("historical replay plus migrations selects Qwen, omits the superseded row, and preserves operator deactivation", async () => {
+test("historical replay plus migration 032 activates oMLX Qwen3-Coder, transfers predecessor deactivation, omits superseded llama.cpp rows, and is idempotent", async () => {
   const plan = await readSchemaApplyPlan(schemaDir);
   assertSchemaApplyPlan(plan);
-  const migration = "migrations/014_models_qwen36_llama_cpp_local_default.sql";
-  if (!plan.migrations.includes(migration)) {
-    throw new Error(`Missing ${migration}`);
-  }
+  const migrationIndex = plan.migrations.indexOf(omlxMigration);
+  assert.ok(migrationIndex >= 0, `Missing ${omlxMigration}`);
+  const migrationSql = await readFile(
+    new URL(omlxMigration, schemaDir),
+    "utf8",
+  );
   await withSchemaRepository(
     schemaDir,
     [...plan.history, ...plan.migrations],
     "migrated local model catalog",
     undefined,
     async (repository) => {
-      await assertQwenActive(repository, 1);
+      await assertOmlxDefaultState(repository, 1);
+      await assertSlugAbsent(repository, qwen);
       await assertSlugAbsent(repository, deepSeek);
+      await runChecked("dolt", [
+        "sql",
+        "-q",
+        `UPDATE models SET active = FALSE WHERE slug = '${omlxDefault}'`,
+      ], {
+        cwd: repository,
+        label: "disable oMLX default in disposable catalog",
+      });
+      await runChecked("dolt", ["sql"], {
+        cwd: repository,
+        input: migrationSql,
+        label: `reapply schema/${omlxMigration}`,
+      });
+      await assertOmlxDefaultState(repository, 0);
+      await assertSlugAbsent(repository, qwen);
+      await assertSlugAbsent(repository, deepSeek);
+    },
+  );
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.history, ...plan.migrations.slice(0, migrationIndex)],
+    "migrated oMLX deactivation transfer",
+    undefined,
+    async (repository) => {
       await runChecked("dolt", [
         "sql",
         "-q",
         `UPDATE models SET active = FALSE WHERE slug = '${qwen}'`,
       ], {
         cwd: repository,
-        label: "disable Qwen in disposable catalog",
+        label: "disable superseded llama.cpp Qwen row in disposable catalog",
       });
       await runChecked("dolt", ["sql"], {
         cwd: repository,
-        input: await readFile(new URL(migration, schemaDir), "utf8"),
-        label: `reapply schema/${migration}`,
+        input: migrationSql,
+        label: `apply schema/${omlxMigration} after llama.cpp deactivation`,
       });
-      await assertQwenActive(repository, 0);
+      await assertOmlxDefaultState(repository, 0);
+      await assertSlugAbsent(repository, qwen);
       await assertSlugAbsent(repository, deepSeek);
     },
   );
