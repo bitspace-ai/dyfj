@@ -25,8 +25,7 @@ Detailed prerequisites, repository setup, Dolt initialization, running Workbench
 git clone https://github.com/bitspace-ai/dyfj
 cd dyfj
 npm ci
-cd prototype
-cp .env.example .env
+cp prototype/.env.example prototype/.env
 git config core.hooksPath .githooks
 ```
 

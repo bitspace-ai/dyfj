@@ -317,7 +317,7 @@ closed in CI and reports a skip locally.
 
 `typecheck.tsc` (reported under `test.aggregate`) runs `tsc --noEmit` from the
 root npm workspace's `typescript` devDependency (7.0.2) with Node's types
-(`@types/node` 26.6.5), over the root `tsconfig.json`: `prototype/src`,
+(`@types/node` 26.6.11), over the root `tsconfig.json`: `prototype/src`,
 `prototype/testing`, `prototype/examples`, `prototype/mcp`,
 `prototype/diagnostics`, `prototype/scripts`, `schema/`, `contracts/` and
 `scripts/`, with `strict`, `module`/`moduleResolution` `nodenext`,
