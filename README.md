@@ -105,19 +105,8 @@ Runtime modules under `prototype/src/` follow a 6-layer DAG enforced by `scripts
   Modules not yet moved sit at the top of `prototype/src/`, each mapped to
   its target layer by name in `scripts/arch-layers.json` (`files`), which is
   the authoritative list. They are:
-  - the ACP runner (`acp-client.ts`, `acp-session-map.ts`,
-    `external-agent-runtime.ts`, `codex-runner-bin.ts`, which writes the
-    Codex runner's private `node`, `npm` and `npx` shims,
-    `acp-fixture-command.ts`, which builds
-    the fixture agent's command, `acp-child-io.ts`, its bounded child
-    stderr capture and settle wait, `acp-adapter-package.ts`, which
-    finds the pinned Codex adapter in the npm workspace install,
-    `acp-tool-evidence.ts`, which captures each ACP tool call from the
-    update stream, `acp-tool-evidence-record.ts`, which judges each
-    captured call recorded, partial or rejected, and
-    `acp-history-bounds.ts`, the bounds and credential-shape checks that
-    tool evidence and transcript reconstruction share), whose move is
-    deferred;
+  - the ACP runner (16 modules mapped to `runners/acp` in
+    `scripts/arch-layers.json`), whose move is deferred;
   - the interactive REPL (`cli.ts`), which the Rust client in
     `core/dyfj-repl` replaces.
 
