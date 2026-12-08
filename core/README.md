@@ -2,10 +2,11 @@
 
 The Rust substrate for DYFJ. It grows downward as components prove out in the prototype layer and earn their way into the substrate.
 
-A Cargo workspace with two members:
+A Cargo workspace with three members:
 
 - `dyfj-core` — the schema tracer bullet: a small event read/write library plus a demo binary that round-trips one event through Dolt.
 - `dyfj-repl` — the interactive REPL front-end. It owns the terminal and speaks the Workbench UDS protocol as a client, so the agent loop stays in `../prototype/`.
+- `dyfj-sandbox` — the isolated-machine Linux launcher that applies compiled launch plans (`nftables`, uid drop, `bubblewrap`, Landlock) and supervises the executor's lease (see [`../prototype/sandbox/linux/README.md`](../prototype/sandbox/linux/README.md)).
 
 `core/Cargo.toml` is both the workspace root and the `dyfj-core` package, so paths that reference `core/` are unchanged.
 
@@ -22,7 +23,7 @@ cargo build
 cargo run
 ```
 
-`cargo build` builds both members. `cargo run -p dyfj-repl` starts the REPL against a running Workbench runtime, resolving the socket the way the runtime does: `DYFJ_SOCKET`, else `$XDG_RUNTIME_DIR/dyfj/workbench.sock`, else `~/.dyfj/run/workbench.sock`.
+`cargo build` builds all three members. `cargo run -p dyfj-repl` starts the REPL against a running Workbench runtime, resolving the socket the way the runtime does: `DYFJ_SOCKET`, else `$XDG_RUNTIME_DIR/dyfj/workbench.sock`, else `~/.dyfj/run/workbench.sock`.
 
 The REPL sends the same turn request as the TypeScript client: the chosen model and fast tier, the per-session paid opt-in, and the workspace when a turn starts a new session.
 
@@ -129,11 +130,13 @@ The first meaningful commit here has landed (see `../notes/tracer-bullet.md`). F
 
 ## Layout
 
-- `Cargo.toml` — crate metadata, edition 2024
+- `Cargo.toml` — workspace root and `dyfj-core` crate metadata, edition 2024
 - `rust-toolchain.toml` — pins the Rust toolchain channel for reproducibility
 - `src/connect.rs` — MySQL connect options. A URL that keeps the default `utf8mb4` charset and does not name a collation still uses `utf8mb4_unicode_ci`, the collation sqlx 0.8 applied for that charset; a URL with another charset gets no collation added
 - `src/events.rs` — minimal event read/write API over the canonical Dolt schema
 - `src/main.rs` — tracer-bullet demo wrapper
 - `tests/` — ignored live-Dolt integration tests
+- `dyfj-repl/` — interactive Rust REPL client over the Workbench UDS protocol
+- `dyfj-sandbox/` — Linux isolated-machine launcher and executor lease supervisor
 
 `Cargo.lock` is tracked because DYFJ Project is source-published — anyone cloning gets a known-good resolved dependency tree. `target/` is gitignored.
