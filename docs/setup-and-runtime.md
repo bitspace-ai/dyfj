@@ -1092,4 +1092,3 @@ The `--allow-fs-read` grant scopes the server's reads to the checkout; the
 file's shebang grants reads of every path, so prefer this command. See
 `prototype/mcp/README.md` for what the permission model allows and what it
 cannot narrow, and for per-client examples.
-

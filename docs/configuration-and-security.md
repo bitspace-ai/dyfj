@@ -1078,4 +1078,3 @@ a restart makes ids unknown. Each session retains at most 64 recent runs. Calls 
 `tool_call` with run metadata; worktree-controlled output stays out of that
 event. `tools/list` and `tools/inspect` do not list or inspect the gate tools:
 they are bound per session, while those RPCs use a session-independent catalog.
-

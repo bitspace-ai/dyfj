@@ -292,4 +292,3 @@ turn fails with `The Codex runner's ChatGPT sign-in is missing or has expired.
 Sign its home in again with cd prototype && npm run codex-chatgpt-login, then
 retry the turn`. Any other JSON-RPC error the agent returns is reported by its
 code only (`reported that the turn failed (JSON-RPC -32603)`), never its text.
-

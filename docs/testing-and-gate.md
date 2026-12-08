@@ -512,4 +512,3 @@ DOLT_CLI_PASSWORD="$DOLT_PASSWORD" dolt --host 127.0.0.1 --port 3306 --no-tls \
   --user "$DOLT_USER" --use-db dolt \
   sql -q "SELECT event_type, session_id, trace_id FROM events ORDER BY created_at DESC LIMIT 5;"
 ```
-
