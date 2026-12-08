@@ -69,7 +69,7 @@ tools = [
 ]
 ```
 
-See [configured external MCP tools](../../../README.md#configured-external-mcp-tools)
+See [configured external MCP tools](../../../docs/configuration-and-security.md#configured-external-mcp-tools)
 for the resolver and Workbench startup procedure. With the Codex bridge
 enabled, the same Workbench tool policy applies to Codex turns.
 
