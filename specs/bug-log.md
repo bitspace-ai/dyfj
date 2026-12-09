@@ -31,22 +31,6 @@ changes with a CHANGELOG `Fixed` entry.
   - **Suspected cause:** the size report reuses the layer scan's source set,
     which excludes tests; the spec text predates that reuse.
   - **Found during:** WO-24 (phase-1 exit audit).
-- 2026-10-01 — **`prototype/VERIFICATION-2026-09-22.md` still describes the
-  retired `vitest.config.ts`.**
-  - **Location:** `prototype/VERIFICATION-2026-09-22.md:3`.
-  - **Symptom:** the note explains `testTimeout` and `hookTimeout` figures in a
-    Vitest config that no longer exists.
-  - **Suspected cause:** the Vitest retirement removed the config but did not
-    revisit this dated verification note.
-  - **Found during:** WO-24 (phase-1 exit audit).
-- 2026-10-01 — **`prototype/examples/` is outside the typecheck file list.**
-  - **Location:** `prototype/scripts/test-files.ts:10` (`SOURCE_ROOTS` is
-    `src`, `mcp`, `scripts` and `testing`).
-  - **Symptom:** an example can drift from the API it calls without failing
-    any gate lane; review caught one such break during WO-24.
-  - **Suspected cause:** the glob-derived file list's roots were chosen without
-    the examples directory, which no lane typechecks on its own.
-  - **Found during:** WO-24 (phase-1 exit audit).
 - 2026-09-29 — **`dyfj exec` or `dyfj ask` without a prompt reports the usage
   error, then runs a turn anyway.**
   - **Location:** `prototype/src/cli/main.ts` (`main`, which returns early on
@@ -391,6 +375,28 @@ changes with a CHANGELOG `Fixed` entry.
 
 ## Fixed
 
+- 2026-10-01 — **`prototype/VERIFICATION-2026-09-22.md` still describes the
+  retired `vitest.config.ts`.**
+  - **Location:** `prototype/VERIFICATION-2026-09-22.md:3`.
+  - **Symptom:** the note explains `testTimeout` and `hookTimeout` figures in a
+    Vitest config that no longer exists.
+  - **Suspected cause:** the Vitest retirement removed the config but did not
+    revisit this dated verification note.
+  - **Found during:** WO-24 (phase-1 exit audit).
+  - **Fixed:** 2026-12-08 (BIT-1050). Retired and removed
+    `prototype/VERIFICATION-2026-09-22.md`.
+- 2026-10-01 — **`prototype/examples/` is outside the typecheck file list.**
+  - **Location:** `prototype/scripts/test-files.ts:10` (`SOURCE_ROOTS` was
+    `src`, `mcp`, `scripts` and `testing`).
+  - **Symptom:** an example can drift from the API it calls without failing
+    any gate lane; review caught one such break during WO-24.
+  - **Suspected cause:** the glob-derived file list's roots were chosen without
+    the examples directory, which no lane typechecks on its own.
+  - **Found during:** WO-24 (phase-1 exit audit).
+  - **Fixed:** verified 2026-12-08 (BIT-1050). Both root `tsconfig.json`
+    (`include` lists `prototype/examples`) and `prototype/scripts/test-files.ts`
+    (`SOURCE_ROOTS` includes `examples`) now include `prototype/examples/`, so
+    the `typecheck.tsc` gate lane checks every example script.
 - 2026-09-28 — **The file tools keep workspace-root anchors in module-level
   mutable state.**
   - **Location:** `prototype/src/tools/builtin/file.ts:93` (`rootAnchors`, with

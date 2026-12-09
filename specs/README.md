@@ -303,8 +303,13 @@ Each is recorded in `specs/bug-log.md`.
 
 - `prototype/examples/` is outside the typecheck file list, so an example
   can drift from an API unnoticed; review caught one such break during WO-24.
+  Since exit, both root `tsconfig.json` (`include`) and
+  `prototype/scripts/test-files.ts` (`SOURCE_ROOTS`) include
+  `prototype/examples/`, so `typecheck.tsc` checks every example script
+  (verified in BIT-1050).
 - `prototype/VERIFICATION-2026-09-22.md` still describes the retired
-  `vitest.config.ts`.
+  `vitest.config.ts`. Since exit, this stale verification note was removed
+  (BIT-1050).
 - `specs/03-testing.md` says the size report flags test files over 800 LOC;
   the report excludes test files.
 - The isolated-Dolt lane's ACP test "signals a stubborn descendant that
