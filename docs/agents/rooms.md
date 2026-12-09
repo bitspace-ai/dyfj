@@ -16,7 +16,12 @@ runs in. `AGENTS.md`, README Section 1 and `specs/` win over anything here.
   launched with its workspace root set to that worktree. Working in a linked
   worktree keeps the main checkout clean and lets sandboxed runners isolate
   git writes to the single checked-out branch. Carries the worktree to an open
-  pull request and stops. Removing a worktree is the maintainer's act, below.
+  pull request and stops. Removing an unmerged or active worktree is the
+  maintainer's act, below; once the maintainer confirms the pull request has
+  merged to `main` and no session or process is still using its linked
+  worktree, an agent may fast-forward the local `main` checkout
+  (`git pull --ff-only`), remove that inactive merged linked worktree, and
+  delete its local branch.
 - **Reviewer:** reads the branch's full range against `main` before merge
   is proposed, in a session that shares no context with the implementer.
   On the standard lane the reviewer is a different model family from the
@@ -28,10 +33,13 @@ runs in. `AGENTS.md`, README Section 1 and `specs/` win over anything here.
   maintainer adjudicates its review findings.
 - **Maintainer:** performs the acts no agent performs: acceptance testing,
   accepting a review, merging to `main`, changing scope, operational
-  deletion (branches, worktrees, data, daemons, or files outside the
-  change's scope), and operational mutation of a live operator database
-  (applying DDL or correcting data on a running instance). Deleting
-  replaced code inside a change is the implementer's job under the
+  deletion (unmerged branches, unmerged or active worktrees, data, daemons,
+  or files outside the change's scope), and operational mutation of a live
+  operator database (applying DDL or correcting data on a running instance).
+  Post-merge cleanup of an already-merged pull request's inactive linked
+  worktree (once no session or process is using it) and local branch, plus
+  fast-forwarding the local `main` checkout (`git pull --ff-only`), is
+  allowed once the maintainer confirms the merge. Deleting replaced code inside a change is the implementer's job under the
   strangler rule (`specs/README.md` decision D8, `specs/work-orders.md`).
   Writing an approved schema change as a forward migration, folded into the
   current schema per `schema/migrations/README.md`, is implementer work; an

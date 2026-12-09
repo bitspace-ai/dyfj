@@ -920,3 +920,10 @@ Full revision history of the root `README.md` operating context. Code and behavi
   `local-model` egress grants while keeping `llama-cpp` (8080), `ollama`
   (11434), and `mlx-lm` (18080) supported.
 - 2026-12-08 - Split Section 5 operational reference and Section 12 revision history out of `README.md` into focused guides under `docs/` (`docs/setup-and-runtime.md`, `docs/configuration-and-security.md`, `docs/codex-tool-bridge.md`, `docs/testing-and-gate.md`, `docs/revision-history.md`) and added an Architecture at a glance section to the root README; Section 1 (Decisions) and Section 6 closure-claim markers remain intact in `README.md` (BIT-1049).
+- 2026-12-09 - Clarify post-merge cleanup in `docs/agents/rooms.md`: once the
+  maintainer confirms a pull request has merged to `main` and no session or
+  process is using its linked worktree, an agent may fast-forward the local
+  `main` checkout (`git pull --ff-only`), remove that inactive merged linked
+  worktree, and delete its local branch; deleting unmerged branches, unmerged
+  or active worktrees, data, daemons, and out-of-scope files remains
+  maintainer-only (BIT-1052).
