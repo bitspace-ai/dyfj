@@ -45,6 +45,7 @@ export const EVENT_TYPE_VALUES = [
   "dispatch_started",
   "step_budget",
   "policy_decision",
+  "decision_evaluated",
 ] as const;
 export type EventType = (typeof EVENT_TYPE_VALUES)[number];
 

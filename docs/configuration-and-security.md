@@ -301,8 +301,10 @@ fixed order (`pre_turn`, then `post_tool`) whatever order the file lists.
 
 The section is still configuration only: parsing it builds no gate, makes no
 call and records no event. The adapter below exists and is tested against
-scripted transport; the `decision_evaluated` event and the engine hooks land in
-later changes.
+scripted transport, and the schema has the `decision_evaluated` event type with
+its store builder (`schema/migrations/033_events_decision_evaluated.sql`); no
+path builds an evaluation or writes one, and the engine hooks that evaluate a
+gate at `pre_turn` and `post_tool` land in later changes.
 
 The backend's credential is a declared secret pointer, `TYPESAFE_API_KEY`
 (`CONFIG_SCHEMA` in `prototype/src/config/schema.ts`). A `[secrets.pointers]`
@@ -452,7 +454,13 @@ message; a caller's own cancellation is the exception above.
 
 Nothing constructs a gate yet. The `[decisions]` table stays configuration
 only, no engine hook calls a gate, and no `decision_evaluated` event is written;
-that wiring and its shadow-mode recording are later changes.
+that wiring and its shadow-mode recording are later changes. The event's shape
+is already in the schema (`schema/migrations/033_events_decision_evaluated.sql`):
+`resource` carries the hook point, `provider` and `api` the backend, `model_id`
+the answering model, the token, cost and duration figures are NULL on a failure
+beside its classified `provider_error_class`, and `content` carries the compact
+record with an optional `decisionId` linking it to the `policy_decision` it
+judged.
 
 The adapter's tests run against the scripted `HttpTransport` fake, `MapEnv` and
 `ManualClock`, and never reach the network. The response fixtures carry one

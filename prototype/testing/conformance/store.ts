@@ -16,8 +16,10 @@ import { captureRejection } from "../assertions/captured.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  decisionEvaluatedEvent,
   type EventInsert,
   type EventType,
+  EVENT_TYPE_VALUES,
   MCP_STDIO_MEMORY_CLEARANCE,
   MEMORY_VISIBILITY_ALL,
   memoryClearanceFor,
@@ -318,6 +320,142 @@ export function storeConformance(subject: StoreConformanceSubject): void {
       assert.deepStrictEqual(row.model_id, "");
       assert.deepStrictEqual(row.trace_flags, "");
       assert.ok(!Number.isNaN(Date.parse(row.created_at!)));
+    },
+  );
+
+  run(
+    "a decision_evaluated event round-trips its typed columns and content",
+    async (store) => {
+      // One row from each of the two shapes a shadow evaluation writes: a
+      // completed evaluation carrying usage, and a failed one carrying the
+      // error class and no figures. Both carry the hook point in `resource`
+      // and are built through the builder, so the type is the DDL's.
+      const ok = decisionEvaluatedEvent({
+        event_id: id("EV"),
+        session_id: "S1",
+        trace_id: "trace",
+        span_id: "span",
+        parent_span_id: "parent",
+        principal_id: "dyfj-workbench",
+        principal_type: "service",
+        action: "evaluate",
+        resource: "pre_turn",
+        authz_basis: "decision:shadow",
+        model_id: "jev-1.14.0",
+        provider: "typesafe-jev",
+        api: "systemone",
+        tokens_input: 4120,
+        tokens_output: 190,
+        cost_total: 0.000173,
+        duration_ms: 240,
+        content: JSON.stringify({
+          mode: "shadow",
+          hook_point: "pre_turn",
+          decisionId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
+          state_sha256: "a".repeat(64),
+          state_bytes: 4120,
+          status: "ok",
+          answers: { needs_frontier: { type: "predicate", probability: 0.31 } },
+        }),
+      });
+      const failed = decisionEvaluatedEvent({
+        event_id: id("EV"),
+        session_id: "S1",
+        trace_id: "trace",
+        span_id: "span",
+        principal_id: "dyfj-workbench",
+        principal_type: "service",
+        action: "evaluate",
+        resource: "post_tool",
+        authz_basis: "decision:shadow",
+        model_id: "jev-latest",
+        provider: "typesafe-jev",
+        api: "systemone",
+        provider_error_class: "timeout",
+        content: JSON.stringify({
+          mode: "shadow",
+          hook_point: "post_tool",
+          state_sha256: "b".repeat(64),
+          state_bytes: 900,
+          status: "error",
+          error_class: "timeout",
+        }),
+      });
+      await commitEvents(store, ok, failed);
+      const rows = await store.events.bySession({
+        sessionId: "S1",
+        limit: 10,
+        order: "asc",
+      });
+      const [first, second] = rows;
+      assert.deepStrictEqual(
+        [first!.event_type, second!.event_type],
+        ["decision_evaluated", "decision_evaluated"],
+      );
+      // The evaluation's own columns: the backend, what it answered with, what
+      // the call cost, and how long it took. `resource` (the hook point),
+      // `action` and `authz_basis` are written but outside
+      // `SESSION_EVENT_COLUMNS`, so `bySession` returns no column for them for
+      // any event type; the hook point is pinned through `content` below.
+      assert.deepStrictEqual(
+        [
+          first!.provider,
+          first!.api,
+          first!.model_id,
+          first!.tokens_input,
+          first!.tokens_output,
+          first!.cost_total,
+          first!.duration_ms,
+          first!.provider_error_class,
+        ],
+        [
+          "typesafe-jev",
+          "systemone",
+          "jev-1.14.0",
+          "4120",
+          "190",
+          "0.000173",
+          "240",
+          "",
+        ],
+      );
+      // A failed evaluation records no usage and no cost figure, and keeps the
+      // classified error instead of a provider's own message.
+      assert.deepStrictEqual(
+        [
+          second!.provider_error_class,
+          second!.tokens_input,
+          second!.tokens_output,
+          second!.cost_total,
+          second!.duration_ms,
+        ],
+        ["timeout", "", "", "", ""],
+      );
+      // `content` is the caller's JSON: the completed evaluation carries its
+      // answers and the optional `decisionId` link to the `policy_decision`
+      // it judged, and the failed one carries the error class and no link.
+      assert.deepStrictEqual(
+        [
+          JSON.parse(first!.content!).hook_point,
+          JSON.parse(first!.content!).decisionId,
+          JSON.parse(first!.content!).status,
+        ],
+        ["pre_turn", "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4", "ok"],
+      );
+      assert.deepStrictEqual(
+        [
+          JSON.parse(second!.content!).hook_point,
+          JSON.parse(second!.content!).status,
+          JSON.parse(second!.content!).error_class,
+        ],
+        ["post_tool", "error", "timeout"],
+      );
+      assert.ok(!("decisionId" in JSON.parse(second!.content!)));
+      assert.ok(!("answers" in JSON.parse(second!.content!)));
+      // The type is one the store accepts, so its own enum check passes.
+      assert.ok((EVENT_TYPE_VALUES as readonly string[]).includes(
+        "decision_evaluated",
+      ));
     },
   );
 

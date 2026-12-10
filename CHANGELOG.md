@@ -11,6 +11,37 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **The `decision_evaluated` event type.** A decision gate asks a fast,
+  non-generative model a fixed set of typed questions about a turn and gets
+  calibrated numbers back; in shadow mode those answers are recorded and change
+  nothing, so thresholds can be calibrated against real session receipts before
+  an answer is allowed to route a turn. Nothing writes one yet - the engine
+  hooks that evaluate a gate land separately - so this is the row's shape, not a
+  producer.
+  The schema change is one enum value and no new table
+  (`schema/migrations/033_events_decision_evaluated.sql`, folded into
+  `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`
+  regenerated). The ENUM list is copied from `031_events_policy_decision.sql`,
+  the newest migration that alters `events.event_type`, so `policy_decision`
+  survives; no existing value or order changes, and no other table. The typed
+  columns carry what a reader queries without parsing `content`: the hook point
+  in `resource` (`pre_turn` or `post_tool`), the backend in `provider` and
+  `api`, the answering model in `model_id`, and, on success, the token, cost and
+  duration figures; on failure those are NULL and `provider_error_class` carries
+  the classified error. `content` carries the compact evaluation record - the
+  mode, the hook point, a content-addressed version per question, the state
+  packet's digest and size, and the answers, or the error class instead of them.
+  It never holds a raw prompt, a transcript or an unredacted tool result, and an
+  optional `decisionId` links the evaluation to the `requestId` of the
+  `policy_decision` it judged: absent for a `pre_turn` or `post_tool`
+  evaluation, which judges a turn rather than one permission request, so the
+  field is a link a producer adds rather than a column always set.
+  `decisionEvaluatedEvent` (`prototype/src/store/events/builders.ts`) requires
+  `resource` and `content` and joins `EVENT_BUILDERS`; the store conformance
+  case round-trips both shapes an evaluation writes, a completed one with usage
+  and answers and a failed one with the error class and no figures, in both
+  `MemoryStore` and `DoltStore`.
+
 - **The `policy_decision` event type and the helper that projects a decision
   record onto its columns.** Workbench decides whether an operation may run in
   three places - a native tool call, a tool call bridged from Codex, and an ACP

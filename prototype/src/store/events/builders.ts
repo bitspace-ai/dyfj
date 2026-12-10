@@ -177,6 +177,16 @@ export function policyDecisionEvent(
 }
 
 /**
+ * One shadow decision-gate evaluation; `resource` is the hook point
+ * (`pre_turn` or `post_tool`) and `content` carries the evaluation record.
+ */
+export function decisionEvaluatedEvent(
+  fields: EventFieldsWith<"resource" | "content">,
+): TypedEventInsert<"decision_evaluated"> {
+  return build("decision_evaluated", fields);
+}
+
+/**
  * One builder per event type. A new `event_type` in the DDL fails typecheck
  * here until it has a builder.
  */
@@ -200,4 +210,5 @@ export const EVENT_BUILDERS: {
   dispatch_started: dispatchStartedEvent,
   step_budget: stepBudgetEvent,
   policy_decision: policyDecisionEvent,
+  decision_evaluated: decisionEvaluatedEvent,
 };

@@ -58,6 +58,20 @@ whole canonical JSON, retries past the limit with `request.scope` empty, and
 throws rather than truncating when the fitted copy is still over or the
 serializer refuses the record. Nothing writes one yet.
 
+`decision_evaluated` (`033_events_decision_evaluated.sql`) records one shadow
+decision-gate evaluation: one forward pass over one hook point, in shadow mode
+recorded and changing nothing. The hook point is the `resource` (`pre_turn` or
+`post_tool`), the backend is `provider` and `api`, the answering model is
+`model_id`, and success carries the token, cost and duration figures while a
+failure leaves them NULL and puts the classified error in
+`provider_error_class`. `content` carries the compact evaluation record (mode,
+hook point, a content-addressed version per question, the state packet's digest
+and size, and the answers, or the error class instead of them) and never a raw
+prompt, a transcript, or an unredacted tool result. An optional `decisionId` in
+that `content` links the evaluation to the `requestId` of the `policy_decision`
+it judged, and is absent for a `pre_turn` or `post_tool` evaluation. Nothing
+writes one yet.
+
 The historical replay files are provenance and validation input. They include
 the earlier reflection/skills/capability experiments, authn metadata, model
 catalog refreshes, session workspace/project fields, prompt table work, and
