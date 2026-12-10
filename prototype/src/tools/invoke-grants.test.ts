@@ -120,6 +120,33 @@ describe("session grants", () => {
     assert.equal(grants.keys.size, 0);
   });
 
+  it("adds a grant to the registry the decision was planned against", async () => {
+    // The grant lookup and the grant add must name the same store even though
+    // the operator's answer arrives after an await: a context that hands back a
+    // different registry on a second read would otherwise record the grant
+    // somewhere the next call never looks.
+    const registry = createCommandRegistry([shell()]);
+    const checked = memoryGrants();
+    const later = memoryGrants();
+    let reads = 0;
+    const context = {
+      get sessionGrants(): SessionGrants {
+        reads += 1;
+        return reads === 1 ? checked : later;
+      },
+    };
+    const result = await invokeCommand(
+      registry,
+      call({ command: "npm test" }),
+      approver({ decision: "approve", scope: "session" }, []),
+      context,
+    );
+    assert.equal(reads, 1, "the registry is read once, before the plan");
+    assert.equal(result.authzBasis, "policy:allow:operator-approved-session-grant");
+    assert.equal(checked.keys.size, 1, "the grant lands where the plan looked");
+    assert.equal(later.keys.size, 0, "no later read is recorded");
+  });
+
   it("without a grant store nothing is offered or granted", async () => {
     const registry = createCommandRegistry([shell()]);
     const asked: ToolApprovalRequest[] = [];

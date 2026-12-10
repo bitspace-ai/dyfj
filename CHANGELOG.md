@@ -1286,13 +1286,16 @@ README are tracked separately in its Revision history section.
   existing imports still resolve. `runApproved` now reads the plan instead of
   computing the decision, and everything after the decision - the approval
   prompt, the deny path, the grant add and the executor call - is unchanged.
-  Behaviour is unchanged by design: every basis string, every outcome and every
-  grant is the one the runtime produced before, and the tests that pin them
-  (`invoke.test.ts`, `invoke-grants.test.ts`, `policy.test.ts` and the bridge
-  tests) pass unmodified. The planner asks nobody and records nothing; it is the
-  seam a later change records a decision at. `invoke.ts` also keeps the plan and
-  the approver's verdict on its internal per-invocation record, which nothing
-  reads yet.
+  `invoke.ts` reads the session's grant registry once, before planning, and adds
+  an operator's grant to that same value after the approval await, so the
+  recorded grant lands where the plan's lookup read it. Every basis string,
+  every outcome and every grant remains the one the runtime produced before, and
+  the tests that pin them (`invoke.test.ts`, `invoke-grants.test.ts`,
+  `policy.test.ts` and the bridge tests) pass, with one new
+  `invoke-grants.test.ts` case pinning that registry identity. The planner asks
+  nobody and records nothing; it is the seam a later change records a decision
+  at. `invoke.ts` also keeps the plan and the approver's verdict on its internal
+  per-invocation record, which nothing reads yet.
 
 - **The Tier 0 local default moves from `llama.cpp` to oMLX (`BIT-1047`).**
   Added `"omlx"` to `openAICompatibleLocalProviders`

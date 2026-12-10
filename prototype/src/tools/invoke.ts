@@ -20,6 +20,7 @@ import {
   type CommandInvocationResult,
   type ConfirmToolApproval,
   type ContainmentVerdict,
+  type SessionGrants,
   type ToolApprovalVerdict,
 } from "./definition.ts";
 import { type CommandPolicyContext, evaluateCommandPolicy } from "./policy.ts";
@@ -202,18 +203,21 @@ async function runCommand<TResult>(
   // The plan decides what the call's outcome is before anyone is asked: the
   // policy's own verdict, or an existing session grant turning its ask into an
   // allow. `runApproved` acts on the plan; nothing decides again.
-  const plan = planToolCallDecision(
-    command,
-    call,
-    policy,
-    containment,
-    policyContext,
-  );
+  //
+  // The session's grant registry is read exactly once, here: the plan consults
+  // that value and an approval adds to it. Reading it again after the approval
+  // await could reach a different registry than the plan checked, and would put
+  // the recorded grant where the next lookup never looks.
+  const { sessionGrants, ...policyContextRest } = policyContext;
+  const plan = planToolCallDecision(command, call, policy, containment, {
+    ...policyContextRest,
+    ...(sessionGrants === undefined ? {} : { sessionGrants }),
+  });
   const planned = await runApproved(
     command,
     call,
     confirmApproval,
-    policyContext,
+    sessionGrants,
     executionContext,
     plan,
     containment,
@@ -234,12 +238,17 @@ async function runCommand<TResult>(
  * decision — the prompt, the deny path, the grant add and the executor call —
  * is unchanged from the flow that computed the decision inline, and the plan is
  * what carries the decision into it.
+ *
+ * `sessionGrants` is the registry the plan consulted, read once by the caller
+ * before this call and not looked up again: a grant the operator makes is
+ * added to the same registry the plan's held-key check read, across the
+ * approval await, exactly as the inline flow added to its own captured value.
  */
 async function runApproved<TResult>(
   command: CommandDefinition<TResult>,
   call: CommandCall,
   confirmApproval: ConfirmToolApproval,
-  policyContext: CommandPolicyContext,
+  sessionGrants: SessionGrants | undefined,
   executionContext: Omit<CommandExecutionContext, "authzBasis">,
   plan: ToolCallPlan,
   containment: ContainmentVerdict | undefined,
@@ -280,7 +289,9 @@ async function runApproved<TResult>(
       };
     }
     if (answered.scope === "session" && plan.grantKey !== undefined) {
-      policyContext.sessionGrants?.add(plan.grantKey);
+      // The plan's key was matched against, and is added to, the one registry
+      // the caller read before the plan was made.
+      sessionGrants?.add(plan.grantKey);
       authzBasis = plan.optedIn
         ? "policy:allow:operator-approved-opt-in-session-grant"
         : "policy:allow:operator-approved-session-grant";
