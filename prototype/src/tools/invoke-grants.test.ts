@@ -155,3 +155,70 @@ describe("session grants", () => {
     assert.equal(result.authzBasis, "policy:allow:operator-approved");
   });
 });
+
+describe("session grants: arguments the audit metadata cannot digest", () => {
+  // Before the planner existed, the approval path never touched the canonical
+  // serializer: `runApproved` computed the key with `JSON.stringify` and asked.
+  // Planning moved the contract form of the offer into that path, and an
+  // `exact_call` offer digests the arguments. Producing audit metadata is not
+  // authority to refuse a call, so a value the digest cannot cover must still
+  // reach the operator and still be grantable for the session.
+  // The schema has to admit the payload, or the call is denied for unexpected
+  // arguments before the approval path is reached at all.
+  const withPayload = () =>
+    shell({
+      inputSchema: {
+        type: "object",
+        required: ["command"],
+        properties: {
+          command: { type: "string" },
+          cwd: { type: "string" },
+          payload: { type: "object" },
+        },
+        additionalProperties: false,
+      },
+    });
+  const undigestable = () => ({
+    command: "npm test",
+    // `JSON.stringify` renders `toJSON`'s result; the canonical serializer
+    // walks own properties and meets the BigInt instead.
+    payload: { toJSON: () => "ok", count: 10n },
+  });
+
+  it("asks the operator and records the session grant", async () => {
+    const registry = createCommandRegistry([withPayload()]);
+    const grants = memoryGrants();
+    const asked: ToolApprovalRequest[] = [];
+    const result = await invokeCommand(
+      registry,
+      call(undigestable()),
+      approver({ decision: "approve", scope: "session" }, asked),
+      { sessionGrants: grants },
+    );
+    assert.equal(asked.length, 1, "the operator is asked");
+    assert.equal(asked[0].grantable, true);
+    assert.equal(result.isError, false);
+    assert.equal(result.authzBasis, "policy:allow:operator-approved-session-grant");
+    assert.equal(grants.keys.size, 1);
+  });
+
+  it("the recorded grant covers the next identical call", async () => {
+    const registry = createCommandRegistry([withPayload()]);
+    const grants = memoryGrants();
+    const asked: ToolApprovalRequest[] = [];
+    await invokeCommand(
+      registry,
+      call(undigestable()),
+      approver({ decision: "approve", scope: "session" }, asked),
+      { sessionGrants: grants },
+    );
+    const again = await invokeCommand(
+      registry,
+      call(undigestable()),
+      approver({ decision: "deny" }, asked),
+      { sessionGrants: grants },
+    );
+    assert.equal(asked.length, 1, "the granted call is not asked again");
+    assert.equal(again.authzBasis, "policy:allow:session-grant");
+  });
+});

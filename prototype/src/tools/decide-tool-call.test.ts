@@ -212,7 +212,19 @@ describe("planToolCallDecision: an existing session grant", () => {
   });
 
   it("does not consult grants for a command that is not grantable", () => {
-    const context = session();
+    // The registry refuses to be read at all, so "the plan asks it nothing" is
+    // observed rather than inferred from fields that a stray `has()` against an
+    // empty registry would leave looking the same.
+    const consulted: string[] = [];
+    const context = session({
+      held: {
+        has: (key) => {
+          consulted.push(key);
+          return false;
+        },
+        add: (key) => void consulted.push(key),
+      },
+    });
     const plan = planToolCallDecision(
       command({ grantable: false }),
       call({ command: "ls" }),
@@ -223,6 +235,7 @@ describe("planToolCallDecision: an existing session grant", () => {
     assert.equal(plan.outcome, "ask");
     assert.equal(plan.grantKey, undefined);
     assert.equal(plan.grantOffer, undefined);
+    assert.deepEqual(consulted, [], "the registry is never read");
   });
 });
 
@@ -446,5 +459,88 @@ describe("planToolCallDecision: the grant offer's contract form", () => {
       session(),
     );
     assert.equal(plan.grantOffer?.containment, "contained:digest-1");
+  });
+});
+
+describe("planToolCallDecision: arguments the audit metadata cannot digest", () => {
+  // The planner prepares the contract form of the grant an approval would
+  // store, and an `exact_call` offer carries a digest of the arguments. The
+  // runtime's own key compares with `JSON.stringify`, so a value it renders but
+  // the canonical serializer refuses must not stop the call reaching the
+  // operator: before this module the planner did not exist, and the call went
+  // straight to the prompt. Producing audit metadata is not authority to deny.
+  const undigestable = () => ({
+    command: "ls",
+    // `JSON.stringify` sees `toJSON`'s result; the canonical serializer walks
+    // the object's own properties instead and meets the BigInt.
+    payload: { toJSON: () => "ok", count: 10n },
+  });
+
+  it("still asks, and offers the grant, for a command with no declared scoping", () => {
+    const plan = planToolCallDecision(
+      command(),
+      call(undigestable()),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(plan.outcome, "ask");
+    assert.ok(plan.grantKey !== undefined, "the key still makes it grantable");
+    assert.equal(plan.grantOffer?.kind, "exact_call");
+  });
+
+  it("carries the empty digest the contract states for an incomparable call", () => {
+    // `argsDigest: ""` is the contract's own value for arguments it cannot
+    // compare, so the offer says exactly that rather than dropping the field an
+    // `exact_call` grant is expected to carry (`contract/policy-decision.ts`).
+    const plan = planToolCallDecision(
+      command(),
+      call(undigestable()),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(
+      plan.grantOffer?.argsDigest,
+      "",
+      "an empty digest, not a digest of something else",
+    );
+  });
+
+  it("still matches a held grant and still asks without one", () => {
+    // The key is what the runtime matches, and it is built with `JSON.stringify`
+    // alone, so a value the digest cannot cover is still one a grant covers.
+    const context = session();
+    const first = planToolCallDecision(
+      command(),
+      call(undigestable()),
+      ask("policy:ask:default"),
+      undefined,
+      context,
+    );
+    assert.ok(first.grantKey !== undefined);
+    context.held.add(first.grantKey);
+    const granted = planToolCallDecision(
+      command(),
+      call(undigestable()),
+      ask("policy:ask:default"),
+      undefined,
+      context,
+    );
+    assert.equal(granted.outcome, "allow");
+    assert.equal(granted.basis, "policy:allow:session-grant");
+  });
+
+  it("is unaffected for a command with declared scoping, which carries no digest", () => {
+    const plan = planToolCallDecision(
+      command({ grantArguments: ["child"] }),
+      call({ child: "BIT-1005", payload: undigestable().payload }),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(plan.outcome, "ask");
+    assert.equal(plan.grantOffer?.kind, "arguments");
+    assert.equal(plan.grantOffer?.argsDigest, undefined);
   });
 });

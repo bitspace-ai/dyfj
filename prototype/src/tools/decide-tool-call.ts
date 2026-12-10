@@ -7,8 +7,12 @@
  * used to sit inside `runApproved` into one place, so the call that asks, the
  * call that is allowed and the call that is refused all read the same plan —
  * and so a later change can record that plan without re-deriving it. Every basis
- * string, every outcome and every grant it reports is the one the runtime
- * produced before this module existed.
+ * string, every outcome and every grant key it reports is the one the runtime
+ * produced before this module existed. The grant an approval would *offer* is
+ * new: evidence beside the key, prepared here so a later recorder has it. Where
+ * that evidence cannot be produced the plan says so rather than throwing — a
+ * planner that cannot describe a call must not be able to refuse it, because
+ * nobody is asked before the planner runs and the operator could still answer.
  *
  * The plan is a decision point, not a decision: an `ask` becomes an `allow` or
  * a `deny` only once an approver answers (`runApproved`), and this module never
@@ -199,8 +203,14 @@ export function planToolCallDecision(
  * opt-in), the values that scope it, and the containment it is made under.
  *
  * Built beside the key rather than from it, because the key is a comparison
- * token and this is evidence: the two must cover the same call, and the shared
- * `sessionGrantKey`/`scope` inputs are what keep them saying so.
+ * token and this is evidence. The two are built from the same inputs, which
+ * keeps them describing the same grant, but they are not identical statements:
+ * `values` keeps only declared string values that match `SCOPE_VALUE_PATTERN`
+ * while the key compares every declared value verbatim, and `exact_call`'s
+ * `argsDigest` is `""` when the canonical serializer cannot walk the arguments.
+ * Read the offer as the best available description of the grant, not as proof of
+ * the call it covers; `grantOfferOf` never throws for arguments it cannot
+ * digest, so an undescribable call still reaches the operator.
  */
 function grantOfferOf(
   command: CommandDefinition,

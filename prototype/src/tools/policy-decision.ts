@@ -204,12 +204,30 @@ export function authorityForBasis(
 
 /**
  * sha256 hex of `canonicalJson(value)`, so two structurally equal argument
- * objects digest alike. `""` when `canonicalJson` refuses the value (over its
- * budget): the record then says the arguments were not comparable rather than
- * carrying a digest of something else. Raw arguments never leave this function.
+ * objects digest alike. `""` when `canonicalJson` refuses the value: the record
+ * then says the arguments were not comparable rather than carrying a digest of
+ * something else. Raw arguments never leave this function.
+ *
+ * "Refuses" covers both forms. The serializer returns `undefined` for a value
+ * past its depth, entry or character budget, and it throws for a value it
+ * cannot walk at all, such as one holding a `BigInt` or a getter that throws.
+ * The second is not hypothetical: `JSON.stringify` renders a `BigInt` hidden
+ * behind a `toJSON` method, so a value the runtime's own grant key compares and
+ * a provider request carries is reachable here and is one this function cannot
+ * digest. A digest is audit metadata, so failing to produce one must not throw:
+ * this function answers `""` and the caller decides what evidence it can state.
+ * Every caller runs on the tool-call path before an operator is asked, and a
+ * call that reaches the prompt today must keep reaching it.
  */
 export function argumentsDigest(value: unknown): string {
-  const canonical = canonicalJson(value);
+  let canonical: string | undefined;
+  try {
+    canonical = canonicalJson(value);
+  } catch {
+    // Not walkable: the same answer as a value past the budget, because the
+    // caller's question is "is there a digest to state" and the answer is no.
+    return "";
+  }
   if (canonical === undefined) return "";
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
