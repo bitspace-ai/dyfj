@@ -1275,6 +1275,25 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **A tool call's decision is planned in one function (`BIT-1005`).** The
+  session-grant computation that sat inside the approval path in
+  `prototype/src/tools/invoke.ts` moved to
+  `prototype/src/tools/decide-tool-call.ts`, which returns one plan: the
+  outcome (`allow`, `ask` or `deny`), what decided it, the `authz_basis` string,
+  the reason, the key a session grant matches, and the contract form of the
+  grant an approval would offer. `sessionGrantKey` and the containment scope
+  moved with it unchanged, and `invoke.ts` re-exports `sessionGrantKey` so
+  existing imports still resolve. `runApproved` now reads the plan instead of
+  computing the decision, and everything after the decision - the approval
+  prompt, the deny path, the grant add and the executor call - is unchanged.
+  Behaviour is unchanged by design: every basis string, every outcome and every
+  grant is the one the runtime produced before, and the tests that pin them
+  (`invoke.test.ts`, `invoke-grants.test.ts`, `policy.test.ts` and the bridge
+  tests) pass unmodified. The planner asks nobody and records nothing; it is the
+  seam a later change records a decision at. `invoke.ts` also keeps the plan and
+  the approver's verdict on its internal per-invocation record, which nothing
+  reads yet.
+
 - **The Tier 0 local default moves from `llama.cpp` to oMLX (`BIT-1047`).**
   Added `"omlx"` to `openAICompatibleLocalProviders`
   (`prototype/src/providers/openai-compatible/providers.ts`) so `omlx` models

@@ -313,7 +313,11 @@ plan (`specs/README.md`, decision D29).
   full. `dispatch/send` already scopes grants by `child`. The schema has the
   `policy_decision` event type, the store has its builder, and
   `tools/policy-decision.ts` projects a finished record onto its columns,
-  `content` included; no path builds a record or writes one yet. The 16 KiB
+  `content` included; no path builds a record or writes one yet. The
+  tool-call path takes its decision from one planner
+  (`tools/decide-tool-call.ts`), so the grant lookup and the basis it produces
+  are in one place rather than inside the approval path that acts on them;
+  that planner is what a later change records. The 16 KiB
   limit on that `content` is the projection's, not the column's: the helper
   returns the whole canonical JSON, retries past 16 KiB with `request.scope`
   empty and every other field kept, and throws rather than truncating when the
