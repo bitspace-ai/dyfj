@@ -20,7 +20,6 @@ import {
   type CommandInvocationResult,
   type ConfirmToolApproval,
   type ContainmentVerdict,
-  type SessionGrants,
   type ToolApprovalVerdict,
 } from "./definition.ts";
 import { type CommandPolicyContext, evaluateCommandPolicy } from "./policy.ts";
@@ -204,20 +203,24 @@ async function runCommand<TResult>(
   // policy's own verdict, or an existing session grant turning its ask into an
   // allow. `runApproved` acts on the plan; nothing decides again.
   //
-  // The session's grant registry is read exactly once, here: the plan consults
-  // that value and an approval adds to it. Reading it again after the approval
-  // await could reach a different registry than the plan checked, and would put
-  // the recorded grant where the next lookup never looks.
-  const { sessionGrants, ...policyContextRest } = policyContext;
-  const plan = planToolCallDecision(command, call, policy, containment, {
-    ...policyContextRest,
-    ...(sessionGrants === undefined ? {} : { sessionGrants }),
-  });
+  // The context is passed through untouched: spreading it would copy own
+  // properties only, so a `loopback` (or any other field) inherited from the
+  // context object would vanish and change the verdict the policy just made.
+  // The session's grant registry is read inside the planner, once, and only
+  // when the call is eligible to be granted; the plan hands that same value
+  // back, so an approval adds to the store the plan's lookup read rather than
+  // to whatever a second read after the approval await would return.
+  const plan = planToolCallDecision(
+    command,
+    call,
+    policy,
+    containment,
+    policyContext,
+  );
   const planned = await runApproved(
     command,
     call,
     confirmApproval,
-    sessionGrants,
     executionContext,
     plan,
     containment,
@@ -239,16 +242,16 @@ async function runCommand<TResult>(
  * is unchanged from the flow that computed the decision inline, and the plan is
  * what carries the decision into it.
  *
- * `sessionGrants` is the registry the plan consulted, read once by the caller
- * before this call and not looked up again: a grant the operator makes is
- * added to the same registry the plan's held-key check read, across the
- * approval await, exactly as the inline flow added to its own captured value.
+ * The plan carries the session registry its lookup read (`grantRegistry`), and
+ * a grant the operator makes is added to that same value across the approval
+ * await: one read of the store, exactly as the inline flow added to its own
+ * captured value. An ineligible call's plan carries no registry and never
+ * touches one.
  */
 async function runApproved<TResult>(
   command: CommandDefinition<TResult>,
   call: CommandCall,
   confirmApproval: ConfirmToolApproval,
-  sessionGrants: SessionGrants | undefined,
   executionContext: Omit<CommandExecutionContext, "authzBasis">,
   plan: ToolCallPlan,
   containment: ContainmentVerdict | undefined,
@@ -290,8 +293,8 @@ async function runApproved<TResult>(
     }
     if (answered.scope === "session" && plan.grantKey !== undefined) {
       // The plan's key was matched against, and is added to, the one registry
-      // the caller read before the plan was made.
-      sessionGrants?.add(plan.grantKey);
+      // the plan read before anyone was asked.
+      plan.grantRegistry?.add(plan.grantKey);
       authzBasis = plan.optedIn
         ? "policy:allow:operator-approved-opt-in-session-grant"
         : "policy:allow:operator-approved-session-grant";

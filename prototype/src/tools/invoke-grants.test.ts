@@ -222,3 +222,173 @@ describe("session grants: arguments the audit metadata cannot digest", () => {
     assert.equal(again.authzBasis, "policy:allow:session-grant");
   });
 });
+
+describe("session grants: a policy context whose fields are inherited", () => {
+  // The approval path reads the context's own value of `loopback` for the
+  // opt-in check. A context built from a prototype (a frozen defaults record it
+  // delegates to, say) answers through the chain, and spreading that context
+  // would copy own properties only, dropping `loopback` and turning an opted-in
+  // call into an unopted one. The context must reach the planner as it arrived.
+  const gateStart = (): CommandDefinition<string> =>
+    shell({
+      id: "gate/start",
+      title: "Run gate",
+      sessionGrantModes: ["full"],
+      sessionGrantable: ["gate/start:full"],
+      inputSchema: {
+        type: "object",
+        required: ["mode"],
+        properties: { mode: { type: "string" }, reason: { type: "string" } },
+        additionalProperties: false,
+      },
+    });
+  const gateCall = (reason: string): CommandCall => ({
+    commandId: "gate/start",
+    callId: reason,
+    caller: { principalId: "workbench", principalType: "agent" },
+    arguments: { mode: "full", reason },
+  });
+
+  it("an inherited loopback still opts the call in", async () => {
+    const registry = createCommandRegistry([gateStart()]);
+    const grants = memoryGrants();
+    const asked: ToolApprovalRequest[] = [];
+    const inherited = { permissionLevel: "operator" as const, loopback: true };
+    const context = Object.assign(Object.create(inherited), { sessionGrants: grants });
+    const result = await invokeCommand(
+      registry,
+      gateCall("first"),
+      approver({ decision: "approve", scope: "session" }, asked),
+      context,
+    );
+    assert.equal(asked.length, 1, "the operator is asked");
+    assert.equal(asked[0].grantable, true, "the opt-in offers a session grant");
+    assert.equal(
+      result.authzBasis,
+      "policy:allow:operator-approved-opt-in-session-grant",
+    );
+    assert.equal(grants.keys.size, 1);
+  });
+
+  it("the inherited field reaches the policy exactly as before", async () => {
+    // Not a grant assertion: a `loopback` the policy reads through the chain
+    // must still make the operator-posture auto-allow. Spreading the context
+    // would drop it here too, turning an allow into an ask.
+    const registry = createCommandRegistry([
+      shell({
+        permission: {
+          effects: ["read.memory"],
+          defaultDecision: "allow",
+          resources: [],
+          network: "none",
+          filesystem: "write",
+          cost: "none",
+        },
+        inputSchema: { type: "object", properties: { command: { type: "string" } } },
+      }),
+    ]);
+    const inherited = { permissionLevel: "operator" as const, loopback: true };
+    const result = await invokeCommand(
+      registry,
+      call({ command: "x" }),
+      approver({ decision: "deny" }, []),
+      Object.create(inherited) as Record<string, never>,
+    );
+    assert.equal(result.isError, false, "the call runs without a prompt");
+    assert.match(result.authzBasis, /^policy:allow:/);
+  });
+});
+
+describe("session grants: ineligible calls never touch the registry", () => {
+  // The registry is observed two ways, because the defect had two faces: a
+  // lookup on a call that may not be granted (`has`), and an eager read of the
+  // context's `sessionGrants` property itself, which a copy of the context made
+  // on every call. The getter counts property reads, so a read on an ineligible
+  // call cannot hide behind an empty key set.
+  //
+  // The getter is inherited, not an own property, and that is deliberate: the
+  // approval path has always spread the context when the command declares
+  // containment (`{ ...policyContext, containment }`, so the policy sees the
+  // verdict `invokeCommand` just attested), and a spread copies own properties
+  // only. An inherited getter therefore observes the planner's own direct read
+  // and nothing else, which is the access this test is about.
+  function watched() {
+    const lookups: string[] = [];
+    const adds: string[] = [];
+    const registryReads: string[] = [];
+    const grants: SessionGrants = {
+      has: (key: string) => {
+        lookups.push(key);
+        return false;
+      },
+      add: (key: string) => void adds.push(key),
+    };
+    const contextFor = (fields: Record<string, unknown>) =>
+      Object.create(
+        Object.defineProperty({}, "sessionGrants", {
+          get() {
+            registryReads.push("read");
+            return grants;
+          },
+          enumerable: true,
+          configurable: true,
+        }),
+        Object.getOwnPropertyDescriptors(fields),
+      );
+    return { lookups, adds, registryReads, contextFor };
+  }
+
+  it("a command that is not grantable reads nothing", async () => {
+    const registry = createCommandRegistry([shell({ grantable: undefined })]);
+    const watch = watched();
+    const result = await invokeCommand(
+      registry,
+      call({ command: "x" }),
+      approver({ decision: "approve", scope: "session" }, []),
+      watch.contextFor({ loopback: true }),
+    );
+    assert.equal(result.authzBasis, "policy:allow:operator-approved");
+    assert.deepEqual(watch.lookups, [], "the registry is never queried");
+    assert.deepEqual(watch.adds, [], "and nothing is recorded");
+    assert.deepEqual(
+      watch.registryReads,
+      [],
+      "the context's registry is not even read for a call that may not be granted",
+    );
+  });
+
+  it("an ask on the unsandboxed basis reads nothing", async () => {
+    const registry = createCommandRegistry([
+      shell({
+        inputSchema: {
+          type: "object",
+          required: ["command", "reason"],
+          properties: {
+            command: { type: "string" },
+            cwd: { type: "string" },
+            reason: { type: "string" },
+          },
+          additionalProperties: false,
+        },
+        containment: {
+          route: "srt",
+          attest: () => Promise.resolve({ status: "sandboxed", backend: "off" }),
+          escapesSandbox: () => true,
+        },
+      }),
+    ]);
+    const watch = watched();
+    const asked: ToolApprovalRequest[] = [];
+    const result = await invokeCommand(
+      registry,
+      call({ command: "x", reason: "cannot run sandboxed" }),
+      approver({ decision: "approve", scope: "session" }, asked),
+      watch.contextFor({ permissionLevel: "strict", loopback: true }),
+    );
+    assert.equal(asked.length, 1, "the operator is still asked");
+    assert.deepEqual(watch.lookups, [], "the registry is never queried");
+    assert.deepEqual(watch.adds, []);
+    assert.deepEqual(watch.registryReads, [], "and its property is never read");
+    assert.equal(result.authzBasis, "policy:allow:operator-approved");
+  });
+});

@@ -8,11 +8,15 @@
   and the schema has that event type
   (`schema/migrations/031_events_policy_decision.sql`, folded into the current
   baseline). Nothing builds a request, a result or a record yet, so no decision
-  is recorded. The one function here with a caller is `terminalAcpToolKind`, an
-  existing display helper: it moved into the mappings module and keeps the
-  caller it already had in `server/rpc/approval.ts`, which labels that module's
-  approval prompt. It writes nothing and builds no record. The rest lands in
-  later changes.
+  is recorded. Two pieces of this work have a caller today, and neither builds a
+  record. `terminalAcpToolKind` is an existing display helper that moved into
+  the mappings module and kept the caller it already had in
+  `server/rpc/approval.ts`, which labels that module's approval prompt.
+  `planToolCallDecision` (`prototype/src/tools/decide-tool-call.ts`) plans every
+  tool call's pre-approval outcome - the grant lookup, its key, and the contract
+  form of the grant an approval would offer - and `invoke.ts` acts on it; it
+  writes nothing, and leaves the operator's answer and the final basis to the
+  approval path. The rest lands in later changes.
 - Tracker: BIT-1001
 
 ## Context

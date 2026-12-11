@@ -314,10 +314,13 @@ plan (`specs/README.md`, decision D29).
   `policy_decision` event type, the store has its builder, and
   `tools/policy-decision.ts` projects a finished record onto its columns,
   `content` included; no path builds a record or writes one yet. The
-  tool-call path takes its decision from one planner
-  (`tools/decide-tool-call.ts`), so the grant lookup and the basis it produces
-  are in one place rather than inside the approval path that acts on them;
-  that planner is what a later change records. The 16 KiB
+  tool-call path's decision comes from one planner
+  (`tools/decide-tool-call.ts`): it reads the session's grant registry once,
+  builds the key an approval would store, and reports the pre-approval outcome
+  with the contract form of the grant on offer. `invoke.ts` acts on that plan
+  and still resolves an `ask` through the approver, so the answer is what
+  records a grant and chooses the final basis; that planner is what a later
+  change records. The 16 KiB
   limit on that `content` is the projection's, not the column's: the helper
   returns the whole canonical JSON, retries past 16 KiB with `request.scope`
   empty and every other field kept, and throws rather than truncating when the

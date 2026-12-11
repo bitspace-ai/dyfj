@@ -16,7 +16,10 @@
  *
  * The plan is a decision point, not a decision: an `ask` becomes an `allow` or
  * a `deny` only once an approver answers (`runApproved`), and this module never
- * asks anyone.
+ * asks anyone or writes anything. The registry the plan read travels back on the
+ * plan so the approval path writes an approved grant to that store rather than
+ * to a second read of it; that field is live state, not evidence, and never
+ * belongs to the contract form of a grant.
  */
 
 import type {
@@ -39,27 +42,67 @@ import {
 } from "./policy-decision.ts";
 
 /**
+ * The subset of the call's own arguments that a grant covers, read once: every
+ * own key, or the declared `grantArguments` present, sorted because the key
+ * compares them in sorted order.
+ *
+ * This is the legacy key's own selection expression, kept byte for byte, so a
+ * call's key still covers exactly what it covered before. `Object.fromEntries`
+ * defines own data properties, which is also what keeps a `__proto__` argument
+ * an ordinary entry rather than the result's prototype.
+ *
+ * It exists as a named step because the plan needs the same values twice: once
+ * inside the key, and once as the audit evidence offered beside it. Reading them
+ * in one place means a second read of `call.arguments` cannot make the evidence
+ * disagree with the key it is evidence for, and cannot throw where the first
+ * read did not and so refuse a call the operator could still have answered.
+ */
+function selectedArguments(
+  arguments_: Record<string, unknown>,
+  grantArguments: readonly string[] | undefined,
+): Record<string, unknown> {
+  const keys = grantArguments === undefined
+    ? Object.keys(arguments_).sort()
+    : [...grantArguments].sort();
+  return Object.fromEntries(
+    keys.filter((key) => Object.hasOwn(arguments_, key)).map((key) => [
+      key,
+      arguments_[key],
+    ]),
+  );
+}
+
+/** The key string for one selection: the command id, the selected values, the scope. */
+function grantKeyOf(
+  commandId: string,
+  args: Record<string, unknown>,
+  scope: string | undefined,
+): string {
+  return JSON.stringify(
+    scope === undefined ? [commandId, args] : [commandId, args, scope],
+  );
+}
+
+/**
  * The key a session grant matches: the command id and every argument (or only
  * `grantArguments` when the command scopes grants to specific parameters), with
  * object keys sorted so argument order does not matter. Values must match
  * exactly, so `npm test` does not cover `npm test; rm x`.
+ *
+ * Bytes are unchanged from the flow that computed this inline in `invoke.ts`.
+ * The planner does not call this: it captures the arguments once and reaches
+ * the same string through `selectedArguments` and `grantKeyOf`, so the key and
+ * the offer it reports cannot disagree about which values the call supplied.
  */
 export function sessionGrantKey(
   call: CommandCall,
   scope?: string,
   grantArguments?: readonly string[],
 ): string {
-  const keys = grantArguments === undefined
-    ? Object.keys(call.arguments).sort()
-    : [...grantArguments].sort();
-  const args = Object.fromEntries(
-    keys.filter((key) => Object.hasOwn(call.arguments, key)).map((key) => [
-      key,
-      call.arguments[key],
-    ]),
-  );
-  return JSON.stringify(
-    scope === undefined ? [call.commandId, args] : [call.commandId, args, scope],
+  return grantKeyOf(
+    call.commandId,
+    selectedArguments(call.arguments, grantArguments),
+    scope,
   );
 }
 
@@ -108,6 +151,14 @@ export interface ToolCallPlan {
   readonly optedIn: boolean;
   /** Contract form of `grantKey`, for the record. */
   readonly grantOffer?: GrantScope;
+  /**
+   * The live session registry this plan consulted, so the caller writes an
+   * approved grant to the store this plan looked in. Not a record field and
+   * never serialized: it is the one read of that store, handed back rather than
+   * repeated after the approval await. Present only when the call is eligible
+   * to be granted, so an ineligible call never touches the registry.
+   */
+  readonly grantRegistry?: SessionGrants;
 }
 
 /**
@@ -128,6 +179,13 @@ export interface ToolCallPlan {
  * `command.grantArguments` narrows both the key and the offer to the declared
  * arguments, so an approval covers later calls that match them and nothing else;
  * an undeclared list means the whole argument set must match.
+ *
+ * The selected argument values are read once, at the key, and only for a call
+ * that could have a key: no registry, or no scope to grant under, means no
+ * argument is read at all and nothing is offered. The same selection is what the
+ * offer describes, so the evidence cannot disagree with the key it is evidence
+ * for, and a value that throws on a second read cannot refuse a call the
+ * operator could still have answered.
  */
 export function planToolCallDecision(
   command: CommandDefinition,
@@ -147,9 +205,25 @@ export function planToolCallDecision(
     ? policyContext.sessionGrants
     : undefined;
   const scope = optedIn ? "operator-opt-in" : grantScope(containment);
-  const grantKey = grants === undefined || scope === null
+  // The arguments are read here, at the key, and only when there is a key to
+  // build: an eligible call under a scope that admits one. A call with no
+  // registry, or one whose containment has no scope to grant under, never
+  // touches its argument values, exactly as before.
+  //
+  // One selection serves both the key and the offer beside it. Reading them
+  // separately is what let a second read answer differently — a value that
+  // changed between reads, or a getter that threw on the second where the first
+  // succeeded — so the evidence could disagree with the key it is evidence for,
+  // or planning could refuse a call the operator could still have answered.
+  const selected = grants === undefined || scope === null
     ? undefined
-    : sessionGrantKey(call, scope, optedIn ? ["mode"] : command.grantArguments);
+    : selectedArguments(
+      call.arguments,
+      optedIn ? ["mode"] : command.grantArguments,
+    );
+  const grantKey = selected === undefined || scope === null
+    ? undefined
+    : grantKeyOf(command.id, selected, scope);
 
   if (policy.decision === "deny") {
     return {
@@ -179,13 +253,16 @@ export function planToolCallDecision(
       basis,
       grantKey,
       optedIn,
+      grantRegistry: grants,
     };
   }
   // `null` is the unattested verdict, which produces no key at all, so a key
   // here means the scope is a string or absent (a native command).
-  const offer = grantKey === undefined
+  // A key exists only where a selection does, so `selected` is the values the
+  // key compares, not a second reading of them.
+  const offer = selected === undefined || scope === null
     ? undefined
-    : grantOfferOf(command, call, scope ?? undefined, optedIn);
+    : grantOfferOf(command, selected, scope, optedIn);
   return {
     outcome: "ask",
     authority: authorityForBasis(policy.authzBasis),
@@ -194,6 +271,11 @@ export function planToolCallDecision(
     ...(grantKey === undefined ? {} : { grantKey }),
     optedIn,
     ...(offer === undefined ? {} : { grantOffer: offer }),
+    // The registry travels with a key, because only a key can be stored. A call
+    // that has no key to add has nothing to write it to.
+    ...(grantKey === undefined || grants === undefined
+      ? {}
+      : { grantRegistry: grants }),
   };
 }
 
@@ -203,18 +285,18 @@ export function planToolCallDecision(
  * opt-in), the values that scope it, and the containment it is made under.
  *
  * Built beside the key rather than from it, because the key is a comparison
- * token and this is evidence. The two are built from the same inputs, which
- * keeps them describing the same grant, but they are not identical statements:
- * `values` keeps only declared string values that match `SCOPE_VALUE_PATTERN`
- * while the key compares every declared value verbatim, and `exact_call`'s
- * `argsDigest` is `""` when the canonical serializer cannot walk the arguments.
- * Read the offer as the best available description of the grant, not as proof of
- * the call it covers; `grantOfferOf` never throws for arguments it cannot
+ * token and this is evidence. Both read `selected`, the one capture the key was
+ * built from, so the evidence cannot describe different values than the grant it
+ * is evidence for. They are still not identical statements: `values` keeps only
+ * those values that are strings matching `SCOPE_VALUE_PATTERN`, and
+ * `exact_call`'s `argsDigest` is `""` when the canonical serializer cannot walk
+ * them. Read the offer as the best available description of the grant, not as
+ * proof of the call it covers; nothing here throws for arguments it cannot
  * digest, so an undescribable call still reaches the operator.
  */
 function grantOfferOf(
   command: CommandDefinition,
-  call: CommandCall,
+  selected: Record<string, unknown>,
   scope: string | undefined,
   optedIn: boolean,
 ): GrantScope {
@@ -227,10 +309,8 @@ function grantOfferOf(
   return {
     kind,
     commandId: command.id,
-    values: scopeValues(call.arguments, names),
-    ...(kind === "exact_call"
-      ? { argsDigest: argumentsDigest(call.arguments) }
-      : {}),
+    values: scopeValues(selected, names),
+    ...(kind === "exact_call" ? { argsDigest: argumentsDigest(selected) } : {}),
     ...(scope === undefined ? {} : { containment: scope }),
     expires: "session_end",
   };

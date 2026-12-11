@@ -1286,24 +1286,29 @@ README are tracked separately in its Revision history section.
   existing imports still resolve. `runApproved` now reads the plan instead of
   computing the decision, and everything after the decision - the approval
   prompt, the deny path, the grant add and the executor call - is unchanged.
-  `invoke.ts` reads the session's grant registry once, before planning, and adds
-  an operator's grant to that same value after the approval await, so the
-  recorded grant lands where the plan's lookup read it. Every basis string,
-  every outcome and every grant the runtime decides is the one it decided
-  before; what this change adds is evidence prepared beside that decision, so
-  `argumentsDigest` answers `""` for arguments the canonical serializer cannot
-  digest - such as a `BigInt` hidden behind a `toJSON`, which `JSON.stringify`
-  renders and the runtime's own grant key therefore compares - instead of
-  throwing on the way to the operator. A call that reached the prompt before
-  still reaches it, and the tests that pin that (`invoke.test.ts`,
-  `invoke-grants.test.ts`, `policy.test.ts` and the bridge tests) pass, with new
-  `invoke-grants.test.ts` and `decide-tool-call.test.ts` cases pinning the
-  registry identity and the undigestable-arguments path. The planner asks
-  nobody and decides nothing past the pre-approval outcome: `runApproved` still
-  resolves an `ask` through the approver and chooses the final basis from the
-  answer's scope. The plan and the approver's verdict ride on the internal
-  per-invocation record, which nothing reads yet; a call whose executor throws
-  rethrows and returns no record.
+  The context reaches the planner as it arrived: `invoke.ts` passes it through
+  rather than spreading it, because a spread copies own properties only and
+  would silently drop an inherited field the policy just read, `loopback`
+  included. The planner reads the session's grant registry once and only on a
+  call that may be granted, and hands that same value back so the approval path
+  writes an approved grant to the store the plan's lookup read rather than to a
+  second read of it. Every basis string, every outcome, every grant key and
+  every grant the runtime decides is the one it decided before; what this change
+  adds is evidence prepared beside that decision, so `argumentsDigest` answers
+  `""` for arguments the canonical serializer cannot digest - such as a `BigInt`
+  hidden behind a `toJSON`, which `JSON.stringify` renders and the runtime's own
+  grant key therefore compares - instead of throwing on the way to the operator.
+  A call that reached the prompt before still reaches it, and the tests that pin
+  that (`invoke.test.ts`, `invoke-grants.test.ts`, `policy.test.ts` and the
+  bridge tests) pass, with new `invoke-grants.test.ts` and
+  `decide-tool-call.test.ts` cases pinning the inherited context field, the
+  single registry read, the undigestable-arguments path, and one argument
+  selection serving both the key and the offer. The planner asks nobody and
+  decides nothing past the pre-approval outcome: `runApproved` still resolves an
+  `ask` through the approver and chooses the final basis from the answer's
+  scope. The plan and the approver's verdict ride on the internal per-invocation
+  record, which nothing reads yet; a call whose executor throws rethrows and
+  returns no record.
 
 - **The Tier 0 local default moves from `llama.cpp` to oMLX (`BIT-1047`).**
   Added `"omlx"` to `openAICompatibleLocalProviders`
