@@ -60,17 +60,32 @@ serializer refuses the record. Nothing writes one yet.
 
 `decision_evaluated` (`033_events_decision_evaluated.sql`) records one shadow
 decision-gate evaluation: one forward pass over one hook point, in shadow mode
-recorded and changing nothing. The hook point is the `resource` (`pre_turn` or
-`post_tool`), the backend is `provider` and `api`, the answering model is
-`model_id`, and success carries the token, cost and duration figures while a
-failure leaves them NULL and puts the classified error in
-`provider_error_class`. `content` carries the compact evaluation record (mode,
-hook point, a content-addressed version per question, the state packet's digest
-and size, and the answers, or the error class instead of them) and never a raw
-prompt, a transcript, or an unredacted tool result. An optional `decisionId` in
-that `content` links the evaluation to the `requestId` of the `policy_decision`
-it judged, and is absent for a `pre_turn` or `post_tool` evaluation. Nothing
-writes one yet.
+recorded and changing nothing. The schema and the store enforce that the row is
+an event of that type and that every required `events` column is present and
+non-NULL; `resource` is one of them. `content` is not a required column - the
+builder requires it at compile time and the column stays nullable, so a caller
+that gets past the type and omits it gets a row the log keeps. Everything else
+about the row is a convention the producer owns, which no column check and no
+builder can enforce, because `decisionEvaluatedEvent` forwards the fields a
+caller passes and `content` is free text:
+
+- the hook point (`pre_turn` or `post_tool`) in `resource`;
+- the backend in `provider` and `api`, and the answering model in `model_id`;
+- on success the token, cost and duration figures, and on failure those left
+  NULL beside the classified error in `provider_error_class`;
+- `content` as the compact evaluation record, by convention the mode, the hook
+  point, a content-addressed version per question, the state packet's digest
+  and size, and the answers, or the error class instead of them - not a raw
+  prompt, a transcript, or an unredacted tool result;
+- an optional `decisionId` in that `content`, by convention the `requestId` of
+  the `policy_decision` the gate judged, added only where the evaluation judges
+  one permission request and left out of a `pre_turn` or `post_tool` evaluation
+  that judges a turn.
+
+The store checks none of these. A producer that writes a raw prompt into
+`content`, a non-hook-point `resource`, or a `decisionId` with no matching
+`policy_decision` gets a row the log will keep. A row can even omit `content`
+entirely, since the column is nullable. Nothing writes one yet.
 
 The historical replay files are provenance and validation input. They include
 the earlier reflection/skills/capability experiments, authn metadata, model

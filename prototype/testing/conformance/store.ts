@@ -68,6 +68,93 @@ export function event(fields: Partial<EventInsert> = {}): EventInsert {
   };
 }
 
+/** The two evaluation records a shadow gate writes, as one fixture. */
+export const DECISION_EVALUATED_CONTENT = {
+  /** A completed evaluation: usage, question versions, the full answer set. */
+  ok: {
+    mode: "shadow",
+    hook_point: "pre_turn",
+    question_versions: { needs_frontier: "c".repeat(64) },
+    state_sha256: "a".repeat(64),
+    state_bytes: 4120,
+    status: "ok",
+    answers: {
+      needs_frontier: { type: "predicate", probability: 0.31 },
+      blast_radius: {
+        type: "score",
+        score: 1.43,
+        probabilities: { "0": 0.3, "1": 0.4, "2": 0.3 },
+      },
+    },
+  },
+  /** A failed evaluation: the classified error, no figures, no answers. */
+  error: {
+    mode: "shadow",
+    hook_point: "post_tool",
+    question_versions: { loop_stalled: "d".repeat(64) },
+    state_sha256: "b".repeat(64),
+    state_bytes: 900,
+    status: "error",
+    error_class: "timeout",
+  },
+} as const;
+
+/** The two rows built from `DECISION_EVALUATED_CONTENT`, ids left to assign. */
+export function decisionEvaluatedFixtureEvents(sessionId: string) {
+  const ok = decisionEvaluatedEvent({
+    event_id: id("EV"),
+    session_id: sessionId,
+    trace_id: "trace",
+    span_id: "span",
+    parent_span_id: "parent",
+    principal_id: "dyfj-workbench",
+    principal_type: "service",
+    action: "evaluate",
+    resource: "pre_turn",
+    authz_basis: "decision:shadow",
+    model_id: "jev-1.14.0",
+    provider: "typesafe-jev",
+    api: "systemone",
+    tokens_input: 4120,
+    tokens_output: 190,
+    cost_total: 0.000173,
+    duration_ms: 240,
+    content: JSON.stringify(DECISION_EVALUATED_CONTENT.ok),
+  });
+  const failed = decisionEvaluatedEvent({
+    event_id: id("EV"),
+    session_id: sessionId,
+    trace_id: "trace",
+    span_id: "span",
+    principal_id: "dyfj-workbench",
+    principal_type: "service",
+    action: "evaluate",
+    resource: "post_tool",
+    authz_basis: "decision:shadow",
+    model_id: "jev-latest",
+    provider: "typesafe-jev",
+    api: "systemone",
+    provider_error_class: "timeout",
+    content: JSON.stringify(DECISION_EVALUATED_CONTENT.error),
+  });
+  return { ok, failed };
+}
+
+/**
+ * Commit the two evaluation fixtures to `store` and hand them back: the
+ * conformance case reads them through the port, and the `DoltStore`
+ * integration case reads `resource` straight from the row, a column the port
+ * does not return.
+ */
+export async function commitDecisionEvaluatedFixtures(
+  store: Store,
+  sessionId: string,
+) {
+  const { ok, failed } = decisionEvaluatedFixtureEvents(sessionId);
+  await store.journal.commit({ events: [ok, failed] });
+  return { ok, failed };
+}
+
 function sessionInsert(
   sessionId: string,
   fields: Partial<UnjournaledMutation & { kind: "session_insert" }> = {},
@@ -326,62 +413,15 @@ export function storeConformance(subject: StoreConformanceSubject): void {
   run(
     "a decision_evaluated event round-trips its typed columns and content",
     async (store) => {
-      // One row from each of the two shapes a shadow evaluation writes: a
-      // completed evaluation carrying usage, and a failed one carrying the
-      // error class and no figures. Both carry the hook point in `resource`
-      // and are built through the builder, so the type is the DDL's.
-      const ok = decisionEvaluatedEvent({
-        event_id: id("EV"),
-        session_id: "S1",
-        trace_id: "trace",
-        span_id: "span",
-        parent_span_id: "parent",
-        principal_id: "dyfj-workbench",
-        principal_type: "service",
-        action: "evaluate",
-        resource: "pre_turn",
-        authz_basis: "decision:shadow",
-        model_id: "jev-1.14.0",
-        provider: "typesafe-jev",
-        api: "systemone",
-        tokens_input: 4120,
-        tokens_output: 190,
-        cost_total: 0.000173,
-        duration_ms: 240,
-        content: JSON.stringify({
-          mode: "shadow",
-          hook_point: "pre_turn",
-          decisionId: "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4",
-          state_sha256: "a".repeat(64),
-          state_bytes: 4120,
-          status: "ok",
-          answers: { needs_frontier: { type: "predicate", probability: 0.31 } },
-        }),
-      });
-      const failed = decisionEvaluatedEvent({
-        event_id: id("EV"),
-        session_id: "S1",
-        trace_id: "trace",
-        span_id: "span",
-        principal_id: "dyfj-workbench",
-        principal_type: "service",
-        action: "evaluate",
-        resource: "post_tool",
-        authz_basis: "decision:shadow",
-        model_id: "jev-latest",
-        provider: "typesafe-jev",
-        api: "systemone",
-        provider_error_class: "timeout",
-        content: JSON.stringify({
-          mode: "shadow",
-          hook_point: "post_tool",
-          state_sha256: "b".repeat(64),
-          state_bytes: 900,
-          status: "error",
-          error_class: "timeout",
-        }),
-      });
-      await commitEvents(store, ok, failed);
+      // One row from each of the two shapes a shadow evaluation writes, built
+      // through the builder so the type is the DDL's. Neither carries
+      // `decisionId`: a `pre_turn` or `post_tool` evaluation judges a turn
+      // rather than one permission request, so a producer leaves that
+      // optional link out. The fixtures are shared with the `DoltStore`
+      // integration case that pins the stored `resource`.
+      const okContent = DECISION_EVALUATED_CONTENT.ok;
+      const errorContent = DECISION_EVALUATED_CONTENT.error;
+      await commitDecisionEvaluatedFixtures(store, "S1");
       const rows = await store.events.bySession({
         sessionId: "S1",
         limit: 10,
@@ -393,10 +433,7 @@ export function storeConformance(subject: StoreConformanceSubject): void {
         ["decision_evaluated", "decision_evaluated"],
       );
       // The evaluation's own columns: the backend, what it answered with, what
-      // the call cost, and how long it took. `resource` (the hook point),
-      // `action` and `authz_basis` are written but outside
-      // `SESSION_EVENT_COLUMNS`, so `bySession` returns no column for them for
-      // any event type; the hook point is pinned through `content` below.
+      // the call cost, and how long it took.
       assert.deepStrictEqual(
         [
           first!.provider,
@@ -431,27 +468,61 @@ export function storeConformance(subject: StoreConformanceSubject): void {
         ],
         ["timeout", "", "", "", ""],
       );
-      // `content` is the caller's JSON: the completed evaluation carries its
-      // answers and the optional `decisionId` link to the `policy_decision`
-      // it judged, and the failed one carries the error class and no link.
-      assert.deepStrictEqual(
-        [
-          JSON.parse(first!.content!).hook_point,
-          JSON.parse(first!.content!).decisionId,
-          JSON.parse(first!.content!).status,
-        ],
-        ["pre_turn", "01JDQ4M3Z6Y7N8P9Q0R1S2T3U4", "ok"],
-      );
-      assert.deepStrictEqual(
-        [
-          JSON.parse(second!.content!).hook_point,
-          JSON.parse(second!.content!).status,
-          JSON.parse(second!.content!).error_class,
-        ],
-        ["post_tool", "error", "timeout"],
-      );
-      assert.ok(!("decisionId" in JSON.parse(second!.content!)));
+      // `content` is the caller's JSON, stored whole: both records read back
+      // byte for byte, so every key a producer wrote is still there after the
+      // round trip - the completed evaluation's mode, question versions, state
+      // digest and size, and its full answer set, and the failed one's error
+      // class with no answers.
+      assert.deepStrictEqual(first!.content, JSON.stringify(okContent));
+      assert.deepStrictEqual(second!.content, JSON.stringify(errorContent));
+      // The answers are what a reader calibrates thresholds against, so pin
+      // them by value rather than only as part of the byte-for-byte text: the
+      // completed evaluation reads back the full answer set it wrote, each
+      // answer in its own shape, and the failed one holds no answer at all.
+      const storedAnswers = JSON.parse(first!.content!).answers;
+      assert.deepStrictEqual(Object.keys(storedAnswers), [
+        "needs_frontier",
+        "blast_radius",
+      ]);
+      assert.deepStrictEqual(storedAnswers, {
+        needs_frontier: { type: "predicate", probability: 0.31 },
+        blast_radius: {
+          type: "score",
+          score: 1.43,
+          probabilities: { "0": 0.3, "1": 0.4, "2": 0.3 },
+        },
+      });
       assert.ok(!("answers" in JSON.parse(second!.content!)));
+      // `resource` is written but outside `SESSION_EVENT_COLUMNS`, so
+      // `bySession` returns no column for it, or for `action` or `authz_basis`,
+      // for any event type. The port therefore cannot show what a row stored
+      // there, so the stored value is pinned where it is durable - one direct
+      // SELECT in `prototype/src/store/dolt-store.integration.test.ts`. What
+      // this case pins is that the hook point travels in `content` and that
+      // `resource` is a column the store will not accept a row without: it is
+      // NOT NULL with no default, so a row that does not carry it is refused
+      // rather than stored saying nothing about where the gate was asked.
+      // `content` is not the same: the builder requires it and the column
+      // stays nullable, so a caller that omits it gets a stored row.
+      const missingResourceId = id("EV");
+      const complete = decisionEvaluatedEvent({
+        event_id: missingResourceId,
+        session_id: "S1",
+        trace_id: "trace",
+        span_id: "span",
+        principal_id: "dyfj-workbench",
+        principal_type: "service",
+        action: "evaluate",
+        resource: "pre_turn",
+        authz_basis: "decision:shadow",
+        content: JSON.stringify(errorContent),
+      });
+      const { resource: _omitted, ...withoutResource } = complete;
+      await assert.rejects(
+        () => commitEvents(store, withoutResource as EventInsert),
+      );
+      assert.ok(!(await store.events.exists(missingResourceId)));
+      assert.strictEqual(await store.events.countBySession("S1"), 2);
       // The type is one the store accepts, so its own enum check passes.
       assert.ok((EVENT_TYPE_VALUES as readonly string[]).includes(
         "decision_evaluated",

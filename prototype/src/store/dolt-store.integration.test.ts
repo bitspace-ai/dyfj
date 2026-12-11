@@ -9,6 +9,7 @@ import process from "node:process";
 import { test } from "node:test";
 import mysql from "mysql2/promise";
 import {
+  commitDecisionEvaluatedFixtures,
   event,
   storeConformance,
   type StoreConformanceSubject,
@@ -225,6 +226,36 @@ test("DoltStore: the boot-time column check names a column a migration added", a
       error.message.includes("schema/migrations/"),
       `expected error.message to include "schema/migrations/"`,
     );
+  } finally {
+    await subject.dispose(store);
+  }
+});
+
+// `resource` is outside `SESSION_EVENT_COLUMNS`, so no port read returns it and
+// the conformance case cannot show what an evaluation stored there. Read the
+// column straight from the row: the hook point a producer wrote is the value a
+// reader finds, not a default or an empty string.
+test("DoltStore: a decision_evaluated row keeps its stored hook point in `resource`", async () => {
+  const store = await subject.make({});
+  try {
+    const { ok, failed } = await commitDecisionEvaluatedFixtures(store, "S1");
+    const sql = adminPool(databases.get(store)!);
+    try {
+      const [rows] = await sql.query(
+        "SELECT event_id, event_type, resource FROM events " +
+          "WHERE session_id = ? ORDER BY event_id",
+        ["S1"],
+      ) as [Array<Record<string, unknown>>, unknown];
+      assert.deepStrictEqual(
+        rows.map((row) => [row.event_id, row.event_type, row.resource]),
+        [
+          [ok.event_id, "decision_evaluated", "pre_turn"],
+          [failed.event_id, "decision_evaluated", "post_tool"],
+        ],
+      );
+    } finally {
+      await sql.end();
+    }
   } finally {
     await subject.dispose(store);
   }

@@ -101,14 +101,28 @@ test("decisionEvaluatedEvent sets event_type = decision_evaluated", () => {
   assert.deepStrictEqual(built.content, "{}");
 });
 
-test("decisionEvaluatedEvent requires content and resource", () => {
-  // The row names the hook point in `resource` and the evaluation in
-  // `content`: without either, it says a gate was asked and nothing about
-  // where or what it answered. `typecheck.tsc` is what refuses these.
+test("decisionEvaluatedEvent requires content", () => {
+  // The row carries the evaluation in `content`: without it, it says a gate
+  // was asked and nothing about what it answered. The pin is on that one
+  // property, so `content` alone becoming optional fails it - `{}` is then
+  // assignable to the picked shape - and `typecheck.tsc` is what refuses it.
   expectType<
     Assignable<
       Record<string, never>,
-      Pick<Parameters<typeof decisionEvaluatedEvent>[0], "content" | "resource">
+      Pick<Parameters<typeof decisionEvaluatedEvent>[0], "content">
+    > extends false ? true
+      : false
+  >();
+});
+
+test("decisionEvaluatedEvent requires resource", () => {
+  // The row names the hook point in `resource`: without it, the evaluation
+  // cannot be told from one another hook point asked. Pinned separately from
+  // `content`, so either field becoming optional on its own fails a pin.
+  expectType<
+    Assignable<
+      Record<string, never>,
+      Pick<Parameters<typeof decisionEvaluatedEvent>[0], "resource">
     > extends false ? true
       : false
   >();

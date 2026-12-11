@@ -23,24 +23,39 @@ README are tracked separately in its Revision history section.
   `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`
   regenerated). The ENUM list is copied from `031_events_policy_decision.sql`,
   the newest migration that alters `events.event_type`, so `policy_decision`
-  survives; no existing value or order changes, and no other table. The typed
-  columns carry what a reader queries without parsing `content`: the hook point
-  in `resource` (`pre_turn` or `post_tool`), the backend in `provider` and
-  `api`, the answering model in `model_id`, and, on success, the token, cost and
-  duration figures; on failure those are NULL and `provider_error_class` carries
-  the classified error. `content` carries the compact evaluation record - the
-  mode, the hook point, a content-addressed version per question, the state
-  packet's digest and size, and the answers, or the error class instead of them.
-  It never holds a raw prompt, a transcript or an unredacted tool result, and an
-  optional `decisionId` links the evaluation to the `requestId` of the
-  `policy_decision` it judged: absent for a `pre_turn` or `post_tool`
-  evaluation, which judges a turn rather than one permission request, so the
-  field is a link a producer adds rather than a column always set.
+  survives; no existing value or order changes, and no other table.
   `decisionEvaluatedEvent` (`prototype/src/store/events/builders.ts`) requires
-  `resource` and `content` and joins `EVENT_BUILDERS`; the store conformance
-  case round-trips both shapes an evaluation writes, a completed one with usage
-  and answers and a failed one with the error class and no figures, in both
-  `MemoryStore` and `DoltStore`.
+  `resource` and `content` and joins `EVENT_BUILDERS`.
+  What the schema and store enforce is narrow: the row is an event of that type
+  and every required `events` column is present and non-NULL. `resource` is one
+  of those columns (NOT NULL, no default), so the store refuses a row that does
+  not carry it. `content` is not: the builder requires it at compile time, while
+  the column stays nullable, so a caller that gets past the type and omits it
+  stores a row with no evaluation record and the store keeps it. The rest is a
+  convention the producer owns, which no column check and no builder enforces,
+  because the builder forwards the fields it is given and `content` is free
+  text. The typed columns are meant to carry what a reader queries without
+  parsing `content`: the hook point in `resource` (`pre_turn` or `post_tool`),
+  the backend in `provider` and `api`, the answering model in `model_id`, and,
+  on success, the token, cost and duration figures; on failure those are meant
+  to be NULL with the classified error in `provider_error_class`. `content` is
+  meant to hold the compact evaluation record - the mode, the hook point, a
+  content-addressed version per question, the state packet's digest and size,
+  and the answers, or the error class instead of them - not a raw prompt, a
+  transcript or an unredacted tool result. An optional `decisionId` in that
+  `content` is meant to be the `requestId` of the `policy_decision` the gate
+  judged, added where the evaluation judges one permission request and left out
+  of a `pre_turn` or `post_tool` evaluation that judges a turn. A caller can
+  break any of it and the log keeps the row. The store conformance case
+  round-trips both shapes an evaluation writes - a completed one carrying
+  usage, question versions and its full answer set, and a failed one carrying
+  the error class and no figures, neither carrying `decisionId` - in both
+  `MemoryStore` and `DoltStore`, asserting each `content` comes back byte for
+  byte, that the completed one's answers read back by value, and that a row
+  without `resource` is refused. `resource` is outside the columns
+  `events.bySession` returns, so the stored hook point is pinned where it is
+  durable: a `DoltStore` integration case reads the row back with one direct
+  `SELECT` and asserts its `resource` is the value the evaluation wrote.
 
 - **The `policy_decision` event type and the helper that projects a decision
   record onto its columns.** Workbench decides whether an operation may run in

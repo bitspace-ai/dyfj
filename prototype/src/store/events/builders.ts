@@ -177,8 +177,13 @@ export function policyDecisionEvent(
 }
 
 /**
- * One shadow decision-gate evaluation; `resource` is the hook point
- * (`pre_turn` or `post_tool`) and `content` carries the evaluation record.
+ * One shadow decision-gate evaluation. The builder requires `resource` and
+ * `content` and sets nothing else: by convention `resource` is the hook point
+ * (`pre_turn` or `post_tool`) and `content` is the compact evaluation record,
+ * but neither is checked here - the builder forwards the fields it is given.
+ * The two requirements are not the same kind: `resource` is also a NOT NULL
+ * column, so the store refuses a row without it, while `content` is required
+ * only by this signature over a nullable column.
  */
 export function decisionEvaluatedEvent(
   fields: EventFieldsWith<"resource" | "content">,
