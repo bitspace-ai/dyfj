@@ -1294,16 +1294,24 @@ README are tracked separately in its Revision history section.
   writes an approved grant to the store the plan's lookup read rather than to a
   second read of it. Every basis string, every outcome, every grant key and
   every grant the runtime decides is the one it decided before; what this change
-  adds is evidence prepared beside that decision, so `argumentsDigest` answers
-  `""` for arguments the canonical serializer cannot digest - such as a `BigInt`
-  hidden behind a `toJSON`, which `JSON.stringify` renders and the runtime's own
-  grant key therefore compares - instead of throwing on the way to the operator.
+  adds is evidence prepared beside that decision, and never a reason to refuse
+  one. The arguments are rendered once, into the text the key is built from, and
+  the offer's digest is taken from that text rather than from the live values:
+  a nested accessor cannot answer for the digest what it did not answer for the
+  key, a `BigInt` behind a `toJSON` - which `JSON.stringify` renders and the
+  key therefore compares - is digested as the value compared instead of throwing
+  or reading as incomparable, and `""` is reported only when the compared values
+  are themselves past the serializer's budget. The command's scoping declaration
+  is read once, for the key's scope and the offer's kind and values alike, so a
+  declaration that changed or threw between reads cannot describe two grants.
   A call that reached the prompt before still reaches it, and the tests that pin
   that (`invoke.test.ts`, `invoke-grants.test.ts`, `policy.test.ts` and the
   bridge tests) pass, with new `invoke-grants.test.ts` and
   `decide-tool-call.test.ts` cases pinning the inherited context field, the
-  single registry read, the undigestable-arguments path, and one argument
-  selection serving both the key and the offer. The planner asks nobody and
+  single registry read, one argument render serving both the key and the offer,
+  a nested accessor that changes or throws on a second read, one read of the
+  scoping declaration, and the digest's `""` only for compared values over the
+  serializer's budget. The planner asks nobody and
   decides nothing past the pre-approval outcome: `runApproved` still resolves an
   `ask` through the approver and chooses the final basis from the answer's
   scope. The plan and the approver's verdict ride on the internal per-invocation

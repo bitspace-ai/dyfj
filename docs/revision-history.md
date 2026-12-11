@@ -927,3 +927,11 @@ Full revision history of the root `README.md` operating context. Code and behavi
   worktree, and delete its local branch; deleting unmerged branches, unmerged
   or active worktrees, data, daemons, and out-of-scope files remains
   maintainer-only (BIT-1052).
+- 2026-12-10 - Section 1's decision-record runtime status now describes the
+  tool-call path's planner as it stands: one planner
+  (`tools/decide-tool-call.ts`) reads the session's grant registry once, builds
+  the key an approval would store, and reports the pre-approval outcome with the
+  contract form of the grant on offer, while `invoke.ts` acts on that plan and
+  still resolves an `ask` through the approver, so the answer is what records a
+  grant and chooses the final basis. The planner is what a later change records;
+  nothing builds a record or writes one yet (BIT-1005).

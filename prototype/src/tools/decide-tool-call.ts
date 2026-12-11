@@ -72,15 +72,41 @@ function selectedArguments(
   );
 }
 
-/** The key string for one selection: the command id, the selected values, the scope. */
+/**
+ * The key string for one rendered selection: the command id, the selected
+ * values as the text that was rendered from them, and the scope.
+ *
+ * Assembled by concatenation rather than by handing the values back to
+ * `JSON.stringify` a second time, so the arguments are rendered exactly once.
+ * That is byte-identical to `JSON.stringify([commandId, args, scope])` - an
+ * array is serialized by serializing its elements and joining them with commas
+ * - and it means a nested accessor cannot answer once for the key and again for
+ * anything derived from the key.
+ */
 function grantKeyOf(
   commandId: string,
-  args: Record<string, unknown>,
+  argsText: string,
   scope: string | undefined,
 ): string {
-  return JSON.stringify(
-    scope === undefined ? [commandId, args] : [commandId, args, scope],
-  );
+  return scope === undefined
+    ? `[${JSON.stringify(commandId)},${argsText}]`
+    : `[${JSON.stringify(commandId)},${argsText},${JSON.stringify(scope)}]`;
+}
+
+/**
+ * The digest of the values a key compared, from the text the key was built over.
+ *
+ * `argumentsDigest` reads the value it is given, so handing it the live
+ * selection would read nested properties again - after the key already rendered
+ * them, and possibly to a different answer or a throw. The text is the stable
+ * representation of what the key compared; parsing it back and digesting that
+ * describes the same values with no second read of the call's arguments.
+ *
+ * Its answer is `""` - the contract's "not comparable" - exactly when that text
+ * cannot be digested, which is the same budget the raw values were held to.
+ */
+function digestOfRendered(argsText: string): string {
+  return argumentsDigest(JSON.parse(argsText));
 }
 
 /**
@@ -101,7 +127,7 @@ export function sessionGrantKey(
 ): string {
   return grantKeyOf(
     call.commandId,
-    selectedArguments(call.arguments, grantArguments),
+    JSON.stringify(selectedArguments(call.arguments, grantArguments)),
     scope,
   );
 }
@@ -205,6 +231,15 @@ export function planToolCallDecision(
     ? policyContext.sessionGrants
     : undefined;
   const scope = optedIn ? "operator-opt-in" : grantScope(containment);
+  // The command's scoping declaration, read once and only where the key needs
+  // it: an eligible, non-opted-in call. The key's scope and the offer's kind
+  // and values are all decided from this one value, so a declaration that
+  // changed or threw between reads cannot make the evidence disagree with the
+  // key. An opted-in call's scope is `["mode"]`, a fresh array, so it reads no
+  // declaration.
+  const declared = !optedIn && grants !== undefined && scope !== null
+    ? command.grantArguments
+    : undefined;
   // The arguments are read here, at the key, and only when there is a key to
   // build: an eligible call under a scope that admits one. A call with no
   // registry, or one whose containment has no scope to grant under, never
@@ -215,15 +250,21 @@ export function planToolCallDecision(
   // changed between reads, or a getter that threw on the second where the first
   // succeeded — so the evidence could disagree with the key it is evidence for,
   // or planning could refuse a call the operator could still have answered.
-  const selected = grants === undefined || scope === null
+  // The values are rendered once, into the text the key is built from, and the
+  // offer's digest is taken from that text rather than from the values again.
+  // A refused call offers nothing, and `invoke.ts` returns before acting on the
+  // plan, so a `deny` renders no arguments at all: this is the read the inline
+  // flow made too, and the one this planner must not add.
+  const argsText = grants === undefined || scope === null ||
+      policy.decision === "deny"
     ? undefined
-    : selectedArguments(
+    : JSON.stringify(selectedArguments(
       call.arguments,
-      optedIn ? ["mode"] : command.grantArguments,
-    );
-  const grantKey = selected === undefined || scope === null
+      optedIn ? ["mode"] : declared,
+    ));
+  const grantKey = argsText === undefined || scope === null
     ? undefined
-    : grantKeyOf(command.id, selected, scope);
+    : grantKeyOf(command.id, argsText, scope);
 
   if (policy.decision === "deny") {
     return {
@@ -258,11 +299,11 @@ export function planToolCallDecision(
   }
   // `null` is the unattested verdict, which produces no key at all, so a key
   // here means the scope is a string or absent (a native command).
-  // A key exists only where a selection does, so `selected` is the values the
-  // key compares, not a second reading of them.
-  const offer = selected === undefined || scope === null
+  // A key exists only where a rendered selection does, so the offer describes
+  // that text, not a second reading of the values behind it.
+  const offer = argsText === undefined || scope === null
     ? undefined
-    : grantOfferOf(command, selected, scope, optedIn);
+    : grantOfferOf(command, argsText, declared, scope, optedIn);
   return {
     outcome: "ask",
     authority: authorityForBasis(policy.authzBasis),
@@ -284,33 +325,40 @@ export function planToolCallDecision(
  * (`exact_call` digests them, `arguments` names them, `mode` is a gate mode's
  * opt-in), the values that scope it, and the containment it is made under.
  *
- * Built beside the key rather than from it, because the key is a comparison
- * token and this is evidence. Both read `selected`, the one capture the key was
- * built from, so the evidence cannot describe different values than the grant it
- * is evidence for. They are still not identical statements: `values` keeps only
- * those values that are strings matching `SCOPE_VALUE_PATTERN`, and
- * `exact_call`'s `argsDigest` is `""` when the canonical serializer cannot walk
- * them. Read the offer as the best available description of the grant, not as
- * proof of the call it covers; nothing here throws for arguments it cannot
- * digest, so an undescribable call still reaches the operator.
+ * Built beside the key from the text the key was rendered over, because the key
+ * is a comparison token and this is evidence. Nothing here reads the call's
+ * arguments or the command's declaration again: the values are parsed back from
+ * that one text, and `declared` is the declaration the key's scope was selected
+ * with (`undefined` for an opted-in call, whose scope is `["mode"]`).
+ *
+ * The two are still not identical statements. `values` keeps only those values
+ * that are strings matching `SCOPE_VALUE_PATTERN`, where the key compares every
+ * selected value verbatim, and an `exact_call` digest is `""` when the text
+ * cannot be canonically serialized. Read the offer as the best available
+ * description of the grant, not as proof of the call it covers; nothing here
+ * throws for arguments it cannot digest, so an undescribable call still reaches
+ * the operator.
  */
 function grantOfferOf(
   command: CommandDefinition,
-  selected: Record<string, unknown>,
+  argsText: string,
+  declared: readonly string[] | undefined,
   scope: string | undefined,
   optedIn: boolean,
 ): GrantScope {
-  const names = optedIn ? ["mode"] : command.grantArguments;
   const kind = optedIn
     ? "mode" as const
-    : command.grantArguments === undefined
+    : declared === undefined
     ? "exact_call" as const
     : "arguments" as const;
   return {
     kind,
     commandId: command.id,
-    values: scopeValues(selected, names),
-    ...(kind === "exact_call" ? { argsDigest: argumentsDigest(selected) } : {}),
+    values: scopeValues(
+      JSON.parse(argsText) as Record<string, unknown>,
+      optedIn ? ["mode"] : declared,
+    ),
+    ...(kind === "exact_call" ? { argsDigest: digestOfRendered(argsText) } : {}),
     ...(scope === undefined ? {} : { containment: scope }),
     expires: "session_end",
   };

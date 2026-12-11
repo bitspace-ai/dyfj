@@ -17,6 +17,7 @@ import {
 } from "./definition.ts";
 import type { CommandPolicyContext } from "./policy.ts";
 import { UNSANDBOXED_ASK_BASIS } from "./policy.ts";
+import { argumentsDigest } from "./policy-decision.ts";
 import { planToolCallDecision } from "./decide-tool-call.ts";
 
 /** A command carrying only what the planner reads. */
@@ -489,10 +490,11 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
     assert.equal(plan.grantOffer?.kind, "exact_call");
   });
 
-  it("carries the empty digest the contract states for an incomparable call", () => {
-    // `argsDigest: ""` is the contract's own value for arguments it cannot
-    // compare, so the offer says exactly that rather than dropping the field an
-    // `exact_call` grant is expected to carry (`contract/policy-decision.ts`).
+  it("digests the values the key compared, not the value the serializer refuses", () => {
+    // The key compares each argument as `JSON.stringify` rendered it, which for
+    // this payload is `"ok"`. The digest is taken from that rendered selection,
+    // so it is a real digest of what a grant of this call actually covers - not
+    // `""` and not a digest of the live object the key never compared.
     const plan = planToolCallDecision(
       command(),
       call(undigestable()),
@@ -500,6 +502,26 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
       undefined,
       session(),
     );
+    assert.ok(plan.grantKey !== undefined);
+    const compared = JSON.parse(plan.grantKey)[1] as unknown;
+    assert.equal(plan.grantOffer?.argsDigest, argumentsDigest(compared));
+    assert.equal(plan.grantOffer?.argsDigest?.length, 64);
+  });
+
+  it("carries the empty digest when the compared values are over the serializer's budget", () => {
+    // `argsDigest: ""` is the contract's own value for arguments it cannot
+    // compare, so the offer says exactly that rather than dropping the field an
+    // `exact_call` grant is expected to carry (`contract/policy-decision.ts`).
+    // The rendered text here is past `MAX_CANONICAL_JSON_CHARACTERS`, which is
+    // the one case where the compared values themselves are incomparable.
+    const plan = planToolCallDecision(
+      command(),
+      call({ command: "x".repeat(70_000) }),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.ok(plan.grantKey !== undefined, "the key still makes it grantable");
     assert.equal(
       plan.grantOffer?.argsDigest,
       "",
@@ -619,6 +641,59 @@ describe("planToolCallDecision: argument values read once", () => {
     assert.equal(plan.grantKey, '["bash",{"__proto__":"P","command":"ls"}]');
   });
 
+  /** A payload whose `inner` answers `answers` in order, one per read. */
+  function nestedGetter(answers: readonly unknown[]) {
+    let reads = 0;
+    const payload: Record<string, unknown> = {};
+    Object.defineProperty(payload, "inner", {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        const answer = answers[Math.min(reads, answers.length - 1)];
+        reads += 1;
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    });
+    return { arguments_: { command: "ls", payload }, reads: () => reads };
+  }
+
+  it("digests the values the key rendered, even when a nested accessor changes", () => {
+    // The digest is prepared after the key, so a nested accessor read again
+    // would answer for the digest what it did not answer for the key. The
+    // digest is taken from the text the key was built over instead: one render,
+    // and the evidence describes the grant the key names.
+    const nested = nestedGetter(["one", "two"]);
+    const plan = planToolCallDecision(
+      command(),
+      call(nested.arguments_),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.ok(plan.grantKey !== undefined);
+    const compared = JSON.parse(plan.grantKey)[1] as unknown;
+    assert.equal(plan.grantOffer?.argsDigest, argumentsDigest(compared));
+    assert.ok(plan.grantOffer?.argsDigest?.length === 64, "a real digest");
+  });
+
+  it("asks, and digests the key's values, when a nested read throws on the second", () => {
+    const nested = nestedGetter(["one", new RangeError("second read")]);
+    const plan = planToolCallDecision(
+      command(),
+      call(nested.arguments_),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(plan.outcome, "ask");
+    assert.ok(plan.grantKey !== undefined);
+    assert.equal(
+      plan.grantOffer?.argsDigest,
+      argumentsDigest(JSON.parse(plan.grantKey)[1]),
+    );
+  });
+
   it("reads no argument at all when there is no key to build", () => {
     // `mode` is the one read planning always made, for the opt-in check. With
     // no registry, and with an unattested containment under a registry, the
@@ -656,5 +731,69 @@ describe("planToolCallDecision: argument values read once", () => {
       assert.equal(plan.grantKey, undefined);
       assert.deepEqual(reads, [], "no argument value is read");
     }
+  });
+});
+
+describe("planToolCallDecision: one read of the command's scoping declaration", () => {
+  // The key's scope and the offer's kind and values both come from
+  // `grantArguments`. Reading it twice lets a declaration that changed, or threw
+  // on the second read, decide two different things about one grant - or refuse
+  // a call the operator could still have answered.
+  function commandWithDeclaration(
+    declaration: () => readonly string[] | undefined,
+  ): CommandDefinition {
+    let reads = 0;
+    const definition = command();
+    Object.defineProperty(definition, "grantArguments", {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return declaration instanceof Function ? declaration() : declaration;
+      },
+    });
+    Object.defineProperty(definition, "reads", { value: () => reads });
+    return definition;
+  }
+
+  it("reads the declaration once and uses it for the kind and values", () => {
+    let reads = 0;
+    const scoped = commandWithDeclaration(() => {
+      reads += 1;
+      if (reads > 1) throw new RangeError("declaration re-read");
+      return ["child"];
+    });
+    const plan = planToolCallDecision(
+      scoped,
+      call({ command: "ls", child: "BIT-1005" }),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(reads, 1, "the declaration is read once");
+    assert.equal(plan.grantOffer?.kind, "arguments");
+    assert.deepEqual(plan.grantOffer?.values, { child: "BIT-1005" });
+    assert.ok(plan.grantKey?.includes('"child":"BIT-1005"'));
+  });
+
+  it("reads no declaration when the call is opted in", () => {
+    // An opted-in call scopes on `mode`; its offer is a `mode` grant, so it
+    // never asks the command what its scoping arguments are.
+    const optedInCommand = command({
+      id: "gate/start",
+      sessionGrantModes: ["full"],
+      sessionGrantable: ["gate/start:full"],
+    });
+    assert.equal(optedInCommand.grantArguments, undefined);
+    const plan = planToolCallDecision(
+      optedInCommand,
+      call({ mode: "full", reason: "why" }, "gate/start"),
+      ask("policy:ask:default"),
+      undefined,
+      { ...session(), loopback: true },
+    );
+    assert.equal(plan.optedIn, true);
+    assert.equal(plan.grantOffer?.kind, "mode");
+    assert.deepEqual(plan.grantOffer?.values, { mode: "full" });
   });
 });

@@ -12,11 +12,15 @@
   record. `terminalAcpToolKind` is an existing display helper that moved into
   the mappings module and kept the caller it already had in
   `server/rpc/approval.ts`, which labels that module's approval prompt.
-  `planToolCallDecision` (`prototype/src/tools/decide-tool-call.ts`) plans every
+  `planToolCallDecision` (`prototype/src/tools/decide-tool-call.ts`) plans a
   tool call's pre-approval outcome - the grant lookup, its key, and the contract
-  form of the grant an approval would offer - and `invoke.ts` acts on it; it
-  writes nothing, and leaves the operator's answer and the final basis to the
-  approval path. The rest lands in later changes.
+  form of the grant an approval would offer - and `invoke.ts` acts on it. It
+  reaches every call that gets as far as the approval path: a known command
+  whose policy verdict is `allow` or `ask` and whose pre-flight check passed.
+  A denied call, an unknown command and a failed pre-check return before it, as
+  they did when the computation sat inline. It writes nothing, and leaves the
+  operator's answer and the final basis to the approval path. The rest lands in
+  later changes.
 - Tracker: BIT-1001
 
 ## Context
