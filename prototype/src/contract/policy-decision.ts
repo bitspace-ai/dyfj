@@ -10,14 +10,10 @@
  * here calls required, ordered or fixed text is an obligation on whatever builds
  * the value, and no part of this file verifies one.
  *
- * Nothing builds a request, a result or a record from these types yet, so no
- * obligation here has a producer and no decision is recorded in this shape. The
- * four-argument cap on a command's declared scoping arguments and which
- * commands may offer a grant are requirements on the declaration validation and
- * the grant consumers still to be written, not on anything that exists; the
- * helpers in `tools/policy-decision.ts` project audit evidence and, for a record
- * a caller already has, that record's `policy_decision` row. Neither decides a
- * decision.
+ * The ACP runner builds one record for each permission verdict. The helpers in
+ * `tools/policy-decision.ts` project audit evidence and the finished event row.
+ * Command declaration validation and grant eligibility remain the tool-call
+ * producer's responsibility.
  *
  * This file is policy, and stays separate from `contract/decision.ts`, which
  * describes the model-judgment seam. Neither re-exports the other. The
@@ -207,8 +203,7 @@ export interface GrantScope {
  * This is the projection into audit evidence: the type holds which fields an
  * outcome carries and which it requires, and holds nothing about what the
  * values say. Building the value, offering a grant, and acting on the outcome
- * stay with the code that decides; nothing in this change builds or reads one
- * of these.
+ * stay with the code that decides.
  */
 export type DecisionResult =
   | (DecisionResultCommon & {

@@ -11,6 +11,12 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- Each ACP permission verdict now produces a `policy_decision` event after
+  `agent_permission`. The record links the initial rule to the answer or
+  cancellation and the final outcome. It includes the agent-declared tool
+  kind and an argument digest when available. ACP option selection and grant
+  behavior are unchanged.
+
 - **The `policy_decision` event type and the helper that projects a decision
   record onto its columns.** Workbench decides whether an operation may run in
   three places - a native tool call, a tool call bridged from Codex, and an ACP
@@ -40,9 +46,7 @@ README are tracked separately in its Revision history section.
   `request.scope` empty and every other field kept, grant copies included. A
   fitted copy still over 16 KiB throws `DecisionRecordTooLargeError` carrying
   its byte count, and so does a whole record the shared canonical serializer
-  refuses, where `bytes` is undefined because nothing was measured. Nothing
-  truncates a record, and nothing writes one yet: no path builds a record, and
-  the contract's other requirements stay obligations on that producer.
+  refuses, where `bytes` is undefined because nothing was measured.
   Tests cover the builder's event type and a type pin that its `content` is
   required, the contract's four examples against their columns, the
   operator/policy principal split and the cancelled verdict, and the limit: a

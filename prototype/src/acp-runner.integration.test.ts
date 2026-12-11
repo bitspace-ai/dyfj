@@ -91,6 +91,7 @@ describe("external ACP runner persistence (integration)", () => {
           "session_start",
           "runner_selected",
           "agent_permission",
+          "policy_decision",
           "agent_response",
           "session_end",
         ]);

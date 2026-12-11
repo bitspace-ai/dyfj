@@ -27,7 +27,6 @@ import {
 import process from "node:process";
 import {
   type AcpExecutionProfile,
-  type AcpPermissionVerdict,
   type AcpProgressUpdate,
   AcpProtocolMessageLimitError,
   type AcpRouteEvidence,
@@ -79,7 +78,6 @@ import type {
   WorkbenchRoutingOptions,
 } from "./providers/mod.ts";
 import {
-  agentPermissionEvent,
   agentResponseEvent,
   buildWorkbenchSessionContent,
   errorEvent,
@@ -118,6 +116,7 @@ import {
 } from "./runners/acp/continuity-reconstruction.ts";
 export type { ReconstructedAcpContinuity };
 import { selectExternalAgentIdleTtlMs } from "./runners/acp/idle-limit.ts";
+import { createPermissionVerdictWriter } from "./runners/acp/permission-record.ts";
 import {
   CODEX_DISABLED_FEATURES,
   CODEX_HOME_CONFIG_TOML,
@@ -969,37 +968,18 @@ export async function runExternalAgentWorkbenchRuntime(
   const priorExternalSessionId = input.priorExternalSessionId === undefined
     ? undefined
     : sanitizeBoundaryText(input.priorExternalSessionId, 256);
-  const writePermissionVerdict = async (
-    verdict: AcpPermissionVerdict,
-    signal: AbortSignal,
-  ) => {
-    await writeEvent(
-      agentPermissionEvent({
-        event_id: generateULID(),
-        session_id: sessionId,
-        trace_id: traceId,
-        span_id: generateSpanId(),
-        parent_span_id: rootSpanId,
-        principal_id: verdict.source === "operator"
-          ? principalId
-          : "dyfj-workbench",
-        principal_type: verdict.source === "operator" ? "human" : "service",
-        action: verdict.source === "operator" ? "decide" : "enforce",
-        resource: verdict.toolCallId,
-        authz_basis: authContext.authzBasis,
-        ...authnFields,
-        permission_verdict: verdict.decision === "approve"
-          ? "approved"
-          : verdict.decision === "deny"
-          ? "denied"
-          : "cancelled",
-        runner_kind: "external_agent",
-        runner_profile: profile.slug,
-        runner_protocol: "acp",
-      }),
-      { signal },
-    );
-  };
+  const writePermissionVerdict = createPermissionVerdictWriter({
+    sessionId,
+    traceId,
+    rootSpanId,
+    principalId,
+    authzBasis: authContext.authzBasis,
+    authnFields,
+    profileSlug: profile.slug,
+    posture: input.permissionLevel ?? "strict",
+    approverPresent: input.approver?.confirmExternalAgentPermission !== undefined,
+    writeEvent,
+  });
 
   try {
     await emitRuntimeEvent(input.frames?.onRuntimeEvent, {

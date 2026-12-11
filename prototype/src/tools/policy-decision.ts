@@ -5,8 +5,7 @@
  * `authz_basis` string.
  *
  * Pure functions over their arguments. They record nothing, decide nothing and
- * read no configuration; the code that builds a request and a result from them
- * comes later. What they return is audit evidence: an effect list, a basis
+ * read no configuration. What they return is audit evidence: an effect list, a basis
  * string and a set of scoping values. These functions check none of the
  * requirements that evidence is later held to, and two belong to code still to
  * be written: the four-argument cap on a declared scoping list (declaration
@@ -25,9 +24,8 @@
  * record rather than a call, and it decides nothing either: it projects the
  * record onto the columns of the `policy_decision` event that would carry it,
  * following the contract's column conventions, and throws rather than
- * truncating a record that will not fit them. Recording a decision (building a
- * request and a result, then calling this) is the caller that does not exist
- * yet.
+ * truncating a record that will not fit them. The ACP runner calls this
+ * projection after recording the permission verdict.
  *
  * The contract's fields are the producer's obligations, and this module does
  * not check another of them: not that `request.effects` is sorted, deduplicated
@@ -275,11 +273,8 @@ export const ACP_TOOL_KINDS: ReadonlySet<string> = new Set([
  * unrecognised one. A kind outside the protocol's vocabulary is treated as no
  * label at all rather than passed through.
  *
- * Moved here from `server/rpc/approval.ts`, which still imports and re-exports
- * it, so its one caller is unchanged: that module's `approverOver`, which
- * passes `prompt.toolCall.kind` through it to label the "ACP kind" line of an
- * external-agent permission prompt. The contract's own use, as the source of
- * `OperationTarget.acpKind`, is the caller still to come.
+ * The approval prompt and the recorded OperationTarget.acpKind use the same
+ * label, including the fallback for an unrecognized kind.
  */
 export function terminalAcpToolKind(value: string | undefined): string {
   return value !== undefined && ACP_TOOL_KINDS.has(value)

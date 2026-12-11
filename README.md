@@ -311,9 +311,10 @@ plan (`specs/README.md`, decision D29).
   add a prompt; it never removes one.
   _Runtime status: the decision contract is adopted but not implemented in
   full. `dispatch/send` already scopes grants by `child`. The schema has the
-  `policy_decision` event type, the store has its builder, and
-  `tools/policy-decision.ts` projects a finished record onto its columns,
-  `content` included; no path builds a record or writes one yet. The 16 KiB
+  `policy_decision` event type. The ACP runner writes one after each
+  `agent_permission` verdict. It records the initial ask or denial, who
+  answered or whether the request was cancelled, and the final basis. Native
+  and bridged tool calls still record their basis in `tool_call`. The 16 KiB
   limit on that `content` is the projection's, not the column's: the helper
   returns the whole canonical JSON, retries past 16 KiB with `request.scope`
   empty and every other field kept, and throws rather than truncating when the
@@ -637,4 +638,6 @@ Reserved space for new questions as they accumulate.
 
 Document revisions only (code and behavior changes live in [CHANGELOG.md](CHANGELOG.md)). The complete history from 2026-04-26 onward is in [docs/revision-history.md](docs/revision-history.md).
 
+- 2026-12-10 - Updated Section 1 to identify ACP permission requests as the
+  first runtime producer of `policy_decision` events (BIT-1007).
 - 2026-12-08 - Split Section 5 operational reference and Section 12 revision history out of `README.md` into focused guides under `docs/` (`docs/setup-and-runtime.md`, `docs/configuration-and-security.md`, `docs/codex-tool-bridge.md`, `docs/testing-and-gate.md`, `docs/revision-history.md`) and added an Architecture at a glance section to the root README; Section 1 (Decisions) and Section 6 closure-claim markers remain intact in `README.md` (BIT-1049).

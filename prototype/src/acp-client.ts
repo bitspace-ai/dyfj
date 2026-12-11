@@ -36,6 +36,7 @@ import { Readable, Writable } from "node:stream";
 import { collectBoundedStderr, settlesWithin } from "./acp-child-io.ts";
 import { acpSessionBuilder, assertAbsoluteSessionRoots } from "./acp-session-roots.ts";
 import { acpTextDisplay, acpThoughtCapture } from "./runners/acp/message-display.ts";
+import { argumentsDigest, terminalAcpToolKind } from "./tools/policy-decision.ts";
 import {
   type AcpToolEvidence,
   applyAcpToolPatch,
@@ -122,6 +123,13 @@ export interface AcpPermissionVerdict {
   toolCallId: string;
   decision: AcpPermissionDecision | "cancel";
   source: "operator" | "policy";
+  /**
+   * What the request asked for, stamped by the client on every verdict it
+   * records for that request: the declared tool kind, and a digest of the
+   * arguments. The arguments themselves never leave this file.
+   */
+  kind?: string;
+  inputDigest?: string;
 }
 
 import { agentProgress, type AcpProgressUpdate, type AcpProgressState } from "./runners/acp/tool-progress.ts";
@@ -1971,14 +1979,26 @@ class LiveAcpSession implements AcpSessionHandle {
         optionIds.add(option.optionId);
       }
       const permissionRef = `acp-permission-${this.#permissionCount}`;
+      // The facts the request carried, so each verdict this call records says
+      // what was asked; a local, because the id is this call's alone.
+      const facts = {
+        kind: terminalAcpToolKind(params.toolCall.kind ?? undefined),
+        inputDigest: argumentsDigest(params.toolCall.rawInput),
+      };
+      const recordVerdict = (
+        decision: AcpPermissionVerdict["decision"],
+        source: AcpPermissionVerdict["source"],
+      ) =>
+        this.#recordPermissionVerdict({
+          toolCallId: permissionRef,
+          decision,
+          source,
+          ...facts,
+        });
       const offeredOptions = params.options;
       const input = this.#currentPrompt;
       if (this.#cancelRequested) {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
+        await recordVerdict("cancel", "policy");
         return { outcome: { outcome: "cancelled" as const } };
       }
       const source = input.confirmPermission === undefined
@@ -2043,20 +2063,8 @@ class LiveAcpSession implements AcpSessionHandle {
           this.#endPermissionConfirmation();
         }
       }
-      if (selectionOutcome.kind === "closed") {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
-        return { outcome: { outcome: "cancelled" as const } };
-      }
-      if (this.#cancelRequested) {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
+      if (selectionOutcome.kind === "closed" || this.#cancelRequested) {
+        await recordVerdict("cancel", "policy");
         return { outcome: { outcome: "cancelled" as const } };
       }
       const selectedOption = selectionOutcome.selection.optionId === null
@@ -2069,29 +2077,18 @@ class LiveAcpSession implements AcpSessionHandle {
       const recordedDecision = selectedOption === undefined
         ? optionId === null ? "cancel" : "deny"
         : permissionDecisionForKind(selectedOption.kind);
+      const recordedSource = optionId === null || selectedOption === undefined
+        ? "policy" as const
+        : selectionOutcome.selection.source ?? source;
       try {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: recordedDecision,
-          source: optionId === null || selectedOption === undefined
-            ? "policy"
-            : selectionOutcome.selection.source ?? source,
-        });
+        await recordVerdict(recordedDecision, recordedSource);
       } catch (error) {
         if (!this.#cancelRequested && !this.#permissionsClosed) throw error;
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
+        await recordVerdict("cancel", "policy");
         return { outcome: { outcome: "cancelled" as const } };
       }
       if (this.#cancelRequested || this.#permissionsClosed) {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
+        await recordVerdict("cancel", "policy");
         return { outcome: { outcome: "cancelled" as const } };
       }
       return optionId === null
