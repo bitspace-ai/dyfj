@@ -22,6 +22,7 @@ import { dirname, join } from "node:path";
 import {
   ACP_TOOL_OUTPUT_TRUNCATION_MARKER,
   type AcpExecutionProfile,
+  type AcpPermissionVerdict,
   type AcpProgressUpdate,
   type AcpRunInput,
   assertProcessGroupSignaler,
@@ -762,7 +763,7 @@ describe("runAcpAgent", () => {
     const controller = new AbortController();
     const prompted = Promise.withResolvers<void>();
     const decision = Promise.withResolvers<{ optionId: string }>();
-    const verdicts: string[] = [];
+    const verdicts: AcpPermissionVerdict[] = [];
     let confirmationCancelled = false;
     const resultPromise = runAcpAgent({
       profile: fixtureProfile(),
@@ -776,7 +777,7 @@ describe("runAcpAgent", () => {
         return decision.promise;
       },
       onPermissionVerdict: (verdict) => {
-        verdicts.push(verdict.decision);
+        verdicts.push(verdict);
       },
     });
     await prompted.promise;
@@ -786,7 +787,10 @@ describe("runAcpAgent", () => {
       stopReason: "aborted",
       acpStopReason: "cancelled",
     });
-    assert.deepStrictEqual(verdicts, ["cancel"]);
+    assert.equal(verdicts.length, 1);
+    assert.partialDeepStrictEqual(verdicts[0], {
+      decision: "cancel", source: "policy", origin: "cancellation",
+    });
     assert.strictEqual(confirmationCancelled, true);
   });
 
@@ -973,24 +977,20 @@ describe("runAcpAgent", () => {
     assert.partialDeepStrictEqual(await resultPromise, { stopReason: "stop" });
   });
 
-  it("attributes an unavailable operator choice to policy cancellation", async () => {
-    const verdicts: Array<{ decision: string; source: string }> = [];
+  it("reports a policy selection when an allow-only request has no usable answer", async () => {
+    const verdicts: AcpPermissionVerdict[] = [];
     const result = await runAcpAgent({
       profile: fixtureProfile(),
-      prompt: "FIXTURE_PERMISSION_ALLOW_ONLY",
+      prompt: "FIXTURE_PERMISSION_ALLOW_ONLY FIXTURE_PERMISSION_NO_RAW_INPUT",
       confirmPermission: async () => ({ optionId: "unavailable" }),
-      onPermissionVerdict: (verdict) => {
-        verdicts.push({
-          decision: verdict.decision,
-          source: verdict.source,
-        });
-      },
+      onPermissionVerdict: (verdict) => { verdicts.push(verdict); },
     });
     assert.strictEqual(result.text, "denied");
-    assert.deepStrictEqual(verdicts, [{
-      decision: "cancel",
-      source: "policy",
-    }]);
+    assert.equal(verdicts.length, 1);
+    assert.equal(verdicts[0]?.inputDigest, "");
+    assert.partialDeepStrictEqual(verdicts[0], {
+      decision: "cancel", source: "policy", origin: "selection",
+    });
   });
 
   it("rejects duplicate permission option identifiers", async () => {

@@ -131,9 +131,8 @@ export interface OperationRequest {
   readonly effectsSource: EffectsSource;
   readonly target: OperationTarget;
   /**
-   * sha256 hex of `canonicalJson` of the arguments (for an ACP request, of its
-   * `rawInput`); `""` when `canonicalJson` refuses the value. `argumentsDigest`
-   * produces it; the value is an obligation on the builder.
+   * SHA-256 hex digest of the canonical arguments (ACP `rawInput`). The
+   * producer uses `""` when ACP omits `rawInput` or serialization exceeds its budget.
    */
   readonly argsDigest: string;
   /**
@@ -275,10 +274,9 @@ export interface DecisionRecord {
    * The basis this decision ended on. For a tool call (`point: "tool_call"`) it
    * equals that call's `tool_call.authz_basis`, so the recorded event history
    * and the receipt key on the same string; keeping that equality is the
-   * builder's obligation, and nothing here checks it. An ACP permission request
-   * has no `tool_call` event to equal: its basis is the agent-permission value
-   * this record carries, and how it is constructed is settled where that path
-   * is recorded.
+   * builder's obligation. For ACP, an answered ask ends on
+   * `policy:allow:operator-approved` or `policy:deny:approval-denied`.
+   * A cancelled ask or a rule denial retains the initial result's basis.
    */
   readonly finalBasis: string;
   readonly durationMs: number;

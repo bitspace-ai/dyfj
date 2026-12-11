@@ -12,8 +12,10 @@ README are tracked separately in its Revision history section.
 ### Added
 
 - Each ACP permission verdict now produces a `policy_decision` event after
-  `agent_permission`. The record links the initial rule to the answer or
-  cancellation and the final outcome. It includes the agent-declared tool
+  `agent_permission`. A rule denial before asking records `none` and a NULL
+  verdict. After an ask, the record distinguishes a policy denial from an
+  interrupted request, including when both produce an ACP cancellation reply.
+  The record includes the final outcome, the agent-declared tool
   kind and an argument digest when available. ACP option selection and grant
   behavior are unchanged.
 

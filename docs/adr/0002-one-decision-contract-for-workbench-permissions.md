@@ -10,9 +10,13 @@
   baseline). The ACP runner writes a record for each permission verdict.
   An attached confirmation callback gives the initial result
   `policy:ask:agent-permission`. Without one the rule denies the request on
-  `policy:deny:agent-permission-no-approver`. The client’s verdict supplies the
-  resolution. The declared tool kind provides audit evidence only. Decision
-  records for native and bridged tool calls remain pending.
+  `policy:deny:agent-permission-no-approver`, with resolution `none` and a
+  NULL `permission_verdict`. A policy denial after an ask records
+  `answered`, `denied`, and `policy`, including when ACP has no reject
+  option. An answered ask ends on `policy:allow:operator-approved` or
+  `policy:deny:approval-denied`. Cancellation during the ask records
+  `cancelled` and retains the ask basis. The declared tool kind provides audit
+  evidence only. Decision records for native and bridged tool calls remain pending.
 - Tracker: BIT-1001
 
 ## Context

@@ -75,13 +75,11 @@ export function decideAgentPermission(
 
 /** Who was asked, and what they answered, from the verdict the client recorded. */
 function agentPermissionResolution(
+  result: DecisionResult,
   verdict: AcpPermissionVerdict,
 ): DecisionResolution {
-  // `source: "policy"` with a cancel is the turn being cancelled while the
-  // request was open: nobody answered, and nothing was allowed.
-  if (verdict.decision === "cancel" && verdict.source === "policy") {
-    return { kind: "cancelled" };
-  }
+  if (result.outcome !== "ask") return { kind: "none" };
+  if (verdict.origin === "cancellation") return { kind: "cancelled" };
   return {
     kind: "answered",
     verdict: verdict.decision === "approve" ? "approved" : "denied",
@@ -103,9 +101,7 @@ function finalBasisFor(
 ): string {
   // A rule that refused, a turn that was cancelled and a decision nobody was
   // asked about all end on the basis they started from.
-  if (result.outcome === "deny" || resolution.kind !== "answered") {
-    return result.basis;
-  }
+  if (resolution.kind !== "answered") return result.basis;
   return resolution.verdict === "approved"
     ? OPERATOR_APPROVED_BASIS
     : APPROVAL_DENIED_BASIS;
@@ -211,7 +207,7 @@ export function createPermissionVerdictWriter(
       scope: {},
     };
     const result = decideAgentPermission(request, input.approverPresent);
-    const resolution = agentPermissionResolution(verdict);
+    const resolution = agentPermissionResolution(result, verdict);
     const record: DecisionRecord = {
       version: POLICY_DECISION_VERSION,
       request,

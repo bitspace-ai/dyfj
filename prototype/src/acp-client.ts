@@ -123,6 +123,8 @@ export interface AcpPermissionVerdict {
   toolCallId: string;
   decision: AcpPermissionDecision | "cancel";
   source: "operator" | "policy";
+  /** An option selection can yield ACP cancel when no reject option exists. */
+  origin: "selection" | "cancellation";
   /**
    * What the request asked for, stamped by the client on every verdict it
    * records for that request: the declared tool kind, and a digest of the
@@ -1983,22 +1985,26 @@ class LiveAcpSession implements AcpSessionHandle {
       // what was asked; a local, because the id is this call's alone.
       const facts = {
         kind: terminalAcpToolKind(params.toolCall.kind ?? undefined),
-        inputDigest: argumentsDigest(params.toolCall.rawInput),
+        inputDigest: params.toolCall.rawInput === undefined
+          ? ""
+          : argumentsDigest(params.toolCall.rawInput),
       };
       const recordVerdict = (
         decision: AcpPermissionVerdict["decision"],
         source: AcpPermissionVerdict["source"],
+        origin: AcpPermissionVerdict["origin"],
       ) =>
         this.#recordPermissionVerdict({
           toolCallId: permissionRef,
           decision,
           source,
+          origin,
           ...facts,
         });
       const offeredOptions = params.options;
       const input = this.#currentPrompt;
       if (this.#cancelRequested) {
-        await recordVerdict("cancel", "policy");
+        await recordVerdict("cancel", "policy", "cancellation");
         return { outcome: { outcome: "cancelled" as const } };
       }
       const source = input.confirmPermission === undefined
@@ -2064,7 +2070,7 @@ class LiveAcpSession implements AcpSessionHandle {
         }
       }
       if (selectionOutcome.kind === "closed" || this.#cancelRequested) {
-        await recordVerdict("cancel", "policy");
+        await recordVerdict("cancel", "policy", "cancellation");
         return { outcome: { outcome: "cancelled" as const } };
       }
       const selectedOption = selectionOutcome.selection.optionId === null
@@ -2081,14 +2087,14 @@ class LiveAcpSession implements AcpSessionHandle {
         ? "policy" as const
         : selectionOutcome.selection.source ?? source;
       try {
-        await recordVerdict(recordedDecision, recordedSource);
+        await recordVerdict(recordedDecision, recordedSource, "selection");
       } catch (error) {
         if (!this.#cancelRequested && !this.#permissionsClosed) throw error;
-        await recordVerdict("cancel", "policy");
+        await recordVerdict("cancel", "policy", "cancellation");
         return { outcome: { outcome: "cancelled" as const } };
       }
       if (this.#cancelRequested || this.#permissionsClosed) {
-        await recordVerdict("cancel", "policy");
+        await recordVerdict("cancel", "policy", "cancellation");
         return { outcome: { outcome: "cancelled" as const } };
       }
       return optionId === null

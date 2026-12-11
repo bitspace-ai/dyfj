@@ -56,6 +56,7 @@ function verdict(
     toolCallId: "acp-permission-1",
     decision: "approve",
     source: "operator",
+    origin: "selection",
     kind: "execute",
     inputDigest: argumentsDigest({ command: "npm test" }),
     ...overrides,
@@ -183,54 +184,80 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
     assert.ok(record.durationMs >= 0);
   });
 
-  it("denies with no approver attached, and gives the fixed reason", async () => {
-    const h = harness(false);
-    await h.write(
-      verdict({ decision: "deny", source: "policy", kind: "execute" }),
-      SIGNAL,
-    );
+  for (const decision of ["deny", "cancel"] as const) {
+    it(`records no answer when the no-approver rule produces ACP ${decision}`, async () => {
+      const h = harness(false);
+      await h.write(verdict({ decision, source: "policy" }), SIGNAL);
 
-    const [legacy, decision] = h.events;
-    // The legacy event keeps recording the policy's own rejection.
-    assert.equal(legacy?.permission_verdict, "denied");
-    assert.equal(legacy?.principal_id, "dyfj-workbench");
-    assert.equal(legacy?.principal_type, "service");
-    assert.equal(legacy?.action, "enforce");
+      const [legacy, event] = h.events;
+      assert.equal(legacy?.permission_verdict, decision === "deny" ? "denied" : "cancelled");
+      assert.equal(legacy?.principal_id, "dyfj-workbench");
+      assert.equal(legacy?.principal_type, "service");
+      assert.equal(legacy?.action, "enforce");
 
-    const record = content(decision);
-    assert.equal(record.result.outcome, "deny");
-    assert.equal(record.result.outcome === "deny" ? record.result.basis : "", AGENT_PERMISSION_NO_APPROVER_BASIS);
-    assert.equal(
-      record.result.outcome === "deny" ? record.result.reason : undefined,
-      AGENT_PERMISSION_NO_APPROVER_REASON,
-    );
-    assert.deepEqual(record.resolution, {
-      kind: "answered",
-      verdict: "denied",
-      answeredBy: "policy",
+      const record = content(event);
+      assert.equal(record.result.outcome, "deny");
+      assert.equal(record.result.basis, AGENT_PERMISSION_NO_APPROVER_BASIS);
+      assert.equal(record.result.reason, AGENT_PERMISSION_NO_APPROVER_REASON);
+      assert.deepEqual(record.resolution, { kind: "none" });
+      assert.equal(record.finalOutcome, "deny");
+      assert.equal(record.finalBasis, AGENT_PERMISSION_NO_APPROVER_BASIS);
+      assert.equal(event?.permission_verdict, null);
+      assert.equal(event?.principal_id, "dyfj-workbench");
+      assert.equal(event?.principal_type, "service");
+      assert.equal(event?.action, "enforce");
     });
-    assert.equal(record.finalOutcome, "deny");
-    assert.equal(record.finalBasis, AGENT_PERMISSION_NO_APPROVER_BASIS);
-    assert.equal(decision?.permission_verdict, "denied");
-    assert.equal(decision?.principal_id, "dyfj-workbench");
-    assert.equal(decision?.principal_type, "service");
-    assert.equal(decision?.action, "enforce");
-  });
 
-  it("records a cancelled turn as cancelled, with no verdict recorded", async () => {
+    it(`records a policy answer when denial after an ask produces ACP ${decision}`, async () => {
+      const h = harness();
+      await h.write(verdict({ decision, source: "policy" }), SIGNAL);
+
+      const [legacy, event] = h.events;
+      assert.equal(legacy?.permission_verdict, decision === "deny" ? "denied" : "cancelled");
+      const record = content(event);
+      assert.equal(record.result.outcome, "ask");
+      assert.deepEqual(record.resolution, { kind: "answered", verdict: "denied", answeredBy: "policy" });
+      assert.equal(record.finalOutcome, "deny");
+      assert.equal(record.finalBasis, "policy:deny:approval-denied");
+      assert.equal(event?.permission_verdict, "denied");
+      assert.equal(event?.principal_type, "service");
+    });
+  }
+
+  it("records a cancellation while asking", async () => {
     const h = harness();
-    await h.write(
-      verdict({ decision: "cancel", source: "policy", kind: "execute" }),
-      SIGNAL,
-    );
+    await h.write(verdict({ decision: "cancel", source: "policy", origin: "cancellation" }), SIGNAL);
 
-    const record = content(h.events[1]);
+    const [legacy, event] = h.events;
+    const record = content(event);
+    assert.equal(legacy?.permission_verdict, "cancelled");
     assert.deepEqual(record.resolution, { kind: "cancelled" });
     assert.equal(record.finalOutcome, "deny");
     assert.equal(record.result.outcome, "ask");
     assert.equal(record.finalBasis, AGENT_PERMISSION_ASK_BASIS);
-    assert.equal(h.events[1]?.permission_verdict, "cancelled");
+    assert.equal(event?.permission_verdict, "cancelled");
   });
+
+  for (const failedWrite of ["agent_permission", "policy_decision"] as const) {
+    it(`propagates a failed ${failedWrite} write and preserves earlier writes`, async () => {
+      const attempts: string[] = [];
+      const persisted: string[] = [];
+      const failure = new Error("event write failed");
+      const write = createPermissionVerdictWriter({
+        ...RUN,
+        approverPresent: true,
+        writeEvent: async ({ event_type }, { signal }) => {
+          assert.equal(signal, SIGNAL);
+          attempts.push(event_type);
+          if (event_type === failedWrite) throw failure;
+          persisted.push(event_type);
+        },
+      });
+      await assert.rejects(write(verdict(), SIGNAL), (error) => error === failure);
+      assert.deepEqual(persisted, failedWrite === "agent_permission" ? [] : ["agent_permission"]);
+      assert.deepEqual(attempts, [...persisted, failedWrite]);
+    });
+  }
 
   it("records an operator's refusal under the operator", async () => {
     const h = harness();
