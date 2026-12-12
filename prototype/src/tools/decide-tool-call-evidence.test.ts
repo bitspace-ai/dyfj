@@ -85,24 +85,40 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
     // An `exact_call` digest of a slot the canonical serializer will refuse is
     // `""` whatever the slot says, so parsing the slot first buys nothing: it
     // materializes the whole argument tree only to have the digest decline it.
-    // A multi-megabyte argument is therefore refused without a parse, and the
-    // key - which is `JSON.stringify`'s own text, as main built it - still
-    // makes the call grantable.
-    const parses = mock.method(JSON, "parse");
-    try {
-      const plan = planToolCallDecision(
-        command(),
-        call({ command: "x".repeat(4_000_000) }),
-        ask("policy:ask:default"),
-        undefined,
-        session(),
+    // Both shapes of oversized content are covered, because the bound counts
+    // content rather than text: an argument written plainly, and one written
+    // with an escape per character, whose decoded length is what decides it.
+    // The key - `JSON.stringify`'s own text, as main built it - still makes the
+    // call grantable either way.
+    const payloads: ReadonlyArray<readonly [string, string]> = [
+      ["plain text", "x".repeat(4_000_000)],
+      ["an escaped newline per character", "\n".repeat(4_000_000)],
+    ];
+    for (const [label, payload] of payloads) {
+      assert.ok(
+        payload.length > MAX_CANONICAL_JSON_CHARACTERS,
+        `${label}: the content is past the budget`,
       );
-      assert.equal(plan.outcome, "ask");
-      assert.ok(plan.grantKey !== undefined, "the key still makes it grantable");
-      assert.equal(plan.grantOffer?.argsDigest, "");
-      assert.equal(parses.mock.callCount(), 0, "the oversized slot is not parsed");
-    } finally {
-      parses.mock.restore();
+      const parses = mock.method(JSON, "parse");
+      try {
+        const plan = planToolCallDecision(
+          command(),
+          call({ payload }),
+          ask("policy:ask:default"),
+          undefined,
+          session(),
+        );
+        assert.equal(plan.outcome, "ask");
+        assert.ok(plan.grantKey !== undefined, "the key still makes it grantable");
+        assert.equal(plan.grantOffer?.argsDigest, "");
+        assert.equal(
+          parses.mock.callCount(),
+          0,
+          `${label}: the oversized slot is not parsed`,
+        );
+      } finally {
+        parses.mock.restore();
+      }
     }
   });
 

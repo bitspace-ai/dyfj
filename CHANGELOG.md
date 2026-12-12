@@ -1356,14 +1356,13 @@ README are tracked separately in its Revision history section.
   rendering, and its `exact_call` digest is `""` whenever canonicalization
   produced no usable result - a value past the serializer's budget or one it
   refuses to walk - so an undescribable call still reaches the operator. An
-  `exact_call` slot whose quoted text is already past the canonical character
-  budget is not parsed at all, because its digest would be `""` regardless;
-  parsing it first would build a multi-megabyte tree only to discard it. That
-  bound counts decoded characters inside the slot's strings and skips escapes,
-  so a long slot that canonically renders short (a raw JSON number with
-  thousands of trailing zeros) is still parsed and digested, and so is a slot
-  made long by escapes. Every other slot is parsed at most once, and the offer
-  reads the value it produced.
+  `exact_call` slot whose quoted strings alone are past the canonical character
+  budget, counted in decoded code units, is not parsed: its digest would be `""`
+  regardless, and parsing it first would build a multi-megabyte tree only to
+  discard it. Because the bound counts content rather than text, a long slot
+  that canonically renders short - a raw JSON number with thousands of trailing
+  zeros, or a string written with an escape per character - is still parsed and
+  digested. A slot the bound clears is parsed at most once.
 
   A denial carries a plan too, and the planner returns it before reading
   anything else: a refused call's plan reads no argument value, no registry, no
@@ -1376,10 +1375,10 @@ README are tracked separately in its Revision history section.
   (inputs read once), `decide-tool-call-order.test.ts` (read order) and
   `invoke-denial.test.ts`, over builders in
   `prototype/testing/builders/tool-call.ts`; `invoke.test.ts` keeps its cases as
-  they are on `main`. The planner asks nobody and records nothing, and nothing
-  reads the plan or the verdict it carries yet. An executor that throws
-  `CommandExecutionError` still returns a recorded invocation; any other
-  exception propagates.
+  they are on `main`. The planner asks nobody and records nothing; `runApproved`
+  acts on the plan, and no producer writes a record from it or from the
+  approver's verdict yet. An executor that throws `CommandExecutionError` still
+  returns a recorded invocation; any other exception propagates.
 - **The Codex ChatGPT route runs on `@agentclientprotocol/codex-acp` 2.14.1
   (`BIT-1060`).** `prototype/package.json` and `CODEX_ACP_VERSION` move from
   `2.12.1` to `2.14.1`; `package-lock.json` resolves the adapter's

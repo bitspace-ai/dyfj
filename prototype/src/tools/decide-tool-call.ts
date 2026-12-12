@@ -173,13 +173,15 @@ function parseSlot(argsSlot: string): unknown {
  * Whether a rendered slot's quoted text alone is already past the canonical
  * character budget, and so cannot be canonically serialized however it parses.
  *
- * The bound is the characters inside quoted strings that are not part of an
- * escape sequence. Each is one decoded character, and `canonicalJson` writes at
- * least one character per decoded character, whether as a key or as a value, so
- * a slot whose strings alone exceed the budget is refused by the serializer
- * whatever else it holds. Escapes decode to one character or, for a surrogate
- * pair, two, and are skipped rather than counted, which keeps the bound on the
- * low side: a slot it clears is still parsed and digested.
+ * The bound counts decoded UTF-16 code units inside the slot's quoted strings.
+ * A literal character is one, and so is an escape sequence: `\uXXXX` is six
+ * characters of text for one code unit, and every other escape is two for one.
+ * `canonicalJson` writes at least one character per code unit, whether as a key
+ * or as a value, so a slot whose strings alone exceed the budget is refused by
+ * the serializer whatever else it holds. Counting an escape as one keeps the
+ * bound on the low side - a surrogate pair written as two `\uXXXX` escapes
+ * counts two, which is what it decodes to - so a slot the bound clears is still
+ * parsed and digested.
  *
  * Nothing here is parsed, unescaped or re-serialized; the scan stops the moment
  * the count passes the budget, so a multi-megabyte argument costs one linear
@@ -193,16 +195,13 @@ function quotedTextOverBudget(slot: string): boolean {
     if (!inString) {
       if (character === '"') inString = true;
       continue;
-    }
-    if (character === "\\") {
-      // `\uXXXX` is six characters of text and one decoded character; every
-      // other escape is two characters of text and one.
-      index += slot[index + 1] === "u" ? 5 : 1;
-      continue;
-    }
-    if (character === '"') {
+    } else if (character === '"') {
       inString = false;
       continue;
+    } else if (character === "\\") {
+      // Step past the escape's own characters, then count it as the one code
+      // unit it decodes to, through the same check as a literal character.
+      index += slot[index + 1] === "u" ? 5 : 1;
     }
     count += 1;
     if (count > MAX_CANONICAL_JSON_CHARACTERS) return true;
@@ -448,17 +447,17 @@ function grantOfferOf(
     ? "exact_call" as const
     : "arguments" as const;
   // An `exact_call` digest of a slot the canonical serializer will refuse is
-  // `""` whatever the slot says, so a slot whose quoted text alone is already
-  // past the budget is not parsed at all: parsing it first would materialize the
-  // whole argument tree only to have the digest decline the value it built,
-  // which for a multi-megabyte argument is the allocation this shortcut exists
-  // to avoid. The bound counts decoded characters inside the slot's strings
-  // rather than the slot's length, because the serializer works on decoded
-  // content: a raw JSON number written with thousands of trailing zeros is a
-  // long slot that canonically renders as `1`. The bound is conservative - a
-  // slot it clears is still parsed and digested, so a digest is never withheld
-  // by a guess. `arguments` and `mode` offers keep their values whatever the
-  // slot's size.
+  // `""` whatever the slot says, so a slot whose quoted strings alone are
+  // already past the budget is not parsed: parsing it first would materialize
+  // the whole argument tree only to have the digest decline the value it built,
+  // which for a multi-megabyte argument is the allocation this shortcut avoids.
+  // The bound counts decoded code units inside those strings rather than the
+  // slot's text, because the serializer works on content: a raw JSON number with
+  // thousands of trailing zeros, or a string written with an escape per
+  // character, is a long slot that canonically renders short. The bound is
+  // conservative - a slot it clears is still parsed and digested, so a digest is
+  // never withheld by a guess. `arguments` and `mode` offers keep their values
+  // whatever the slot's size.
   const overBudgetSlot = kind === "exact_call" &&
     quotedTextOverBudget(rendered.argsSlot);
   // Element 1 is parsed once, and both uses read that value: the scoping values
