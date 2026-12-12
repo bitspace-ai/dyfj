@@ -177,6 +177,18 @@ export function policyDecisionEvent(
 }
 
 /**
+ * Sets the event type and forwards the producer's fields. The signature
+ * requires both the hook point in `resource` and the evaluation record in
+ * `content`. The schema requires a non-NULL `resource` and allows NULL
+ * `content`. Hook names and payload shape are producer conventions.
+ */
+export function decisionEvaluatedEvent(
+  fields: EventFieldsWith<"resource" | "content">,
+): TypedEventInsert<"decision_evaluated"> {
+  return build("decision_evaluated", fields);
+}
+
+/**
  * One builder per event type. A new `event_type` in the DDL fails typecheck
  * here until it has a builder.
  */
@@ -200,4 +212,5 @@ export const EVENT_BUILDERS: {
   dispatch_started: dispatchStartedEvent,
   step_budget: stepBudgetEvent,
   policy_decision: policyDecisionEvent,
+  decision_evaluated: decisionEvaluatedEvent,
 };

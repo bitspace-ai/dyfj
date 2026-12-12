@@ -16,8 +16,10 @@ import { captureRejection } from "../assertions/captured.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  decisionEvaluatedEvent,
   type EventInsert,
   type EventType,
+  EVENT_TYPE_VALUES,
   MCP_STDIO_MEMORY_CLEARANCE,
   MEMORY_VISIBILITY_ALL,
   memoryClearanceFor,
@@ -64,6 +66,93 @@ export function event(fields: Partial<EventInsert> = {}): EventInsert {
     authz_basis: "test",
     ...fields,
   };
+}
+
+/** Example content for successful and failed shadow evaluations. */
+export const DECISION_EVALUATED_CONTENT = {
+  ok: {
+    mode: "shadow",
+    hook_point: "pre_turn",
+    question_versions: {
+      needs_frontier: "c".repeat(64),
+      blast_radius: "e".repeat(64),
+    },
+    state_sha256: "a".repeat(64),
+    state_bytes: 4120,
+    status: "ok",
+    answers: {
+      needs_frontier: { type: "predicate", probability: 0.31 },
+      blast_radius: {
+        type: "score",
+        score: 1.43,
+        probabilities: { "0": 0.3, "1": 0.4, "2": 0.3 },
+      },
+    },
+  },
+  error: {
+    mode: "shadow",
+    hook_point: "post_tool",
+    question_versions: { loop_stalled: "d".repeat(64) },
+    state_sha256: "b".repeat(64),
+    state_bytes: 900,
+    status: "error",
+    error_class: "timeout",
+  },
+} as const;
+
+export function decisionEvaluatedFixtureEvents(sessionId: string) {
+  const ok = decisionEvaluatedEvent({
+    event_id: id("EV"),
+    session_id: sessionId,
+    trace_id: "trace",
+    span_id: "span",
+    parent_span_id: "parent",
+    principal_id: "dyfj-workbench",
+    principal_type: "service",
+    action: "evaluate",
+    resource: "pre_turn",
+    authz_basis: "decision:shadow",
+    model_id: "jev-1.14.0",
+    provider: "typesafe-jev",
+    api: "systemone",
+    tokens_input: 4120,
+    tokens_output: 190,
+    cost_total: 0.000173,
+    duration_ms: 240,
+    content: JSON.stringify(DECISION_EVALUATED_CONTENT.ok),
+  });
+  const failed = decisionEvaluatedEvent({
+    event_id: id("EV"),
+    session_id: sessionId,
+    trace_id: "trace",
+    span_id: "span",
+    principal_id: "dyfj-workbench",
+    principal_type: "service",
+    action: "evaluate",
+    resource: "post_tool",
+    authz_basis: "decision:shadow",
+    model_id: "jev-latest",
+    provider: "typesafe-jev",
+    api: "systemone",
+    provider_error_class: "timeout",
+    content: JSON.stringify(DECISION_EVALUATED_CONTENT.error),
+  });
+  return { ok, failed };
+}
+
+/**
+ * Commit the two evaluation fixtures to `store` and hand them back: the
+ * conformance case reads them through the port, and the `DoltStore`
+ * integration case reads `resource` straight from the row because
+ * `events.bySession` omits it.
+ */
+export async function commitDecisionEvaluatedFixtures(
+  store: Store,
+  sessionId: string,
+) {
+  const { ok, failed } = decisionEvaluatedFixtureEvents(sessionId);
+  await store.journal.commit({ events: [ok, failed] });
+  return { ok, failed };
 }
 
 function sessionInsert(
@@ -318,6 +407,111 @@ export function storeConformance(subject: StoreConformanceSubject): void {
       assert.deepStrictEqual(row.model_id, "");
       assert.deepStrictEqual(row.trace_flags, "");
       assert.ok(!Number.isNaN(Date.parse(row.created_at!)));
+    },
+  );
+
+  run(
+    "a decision_evaluated event round-trips its typed columns and content",
+    async (store) => {
+      // These evaluations judge a turn, so their content omits the optional
+      // decisionId that links an evaluation to a permission request.
+      const okContent = DECISION_EVALUATED_CONTENT.ok;
+      const errorContent = DECISION_EVALUATED_CONTENT.error;
+      const { ok } = await commitDecisionEvaluatedFixtures(store, "S1");
+      const rows = await store.events.bySession({
+        sessionId: "S1",
+        limit: 10,
+        order: "asc",
+      });
+      const [first, second] = rows;
+      assert.deepStrictEqual(
+        [first!.event_type, second!.event_type],
+        ["decision_evaluated", "decision_evaluated"],
+      );
+      // The evaluation's own columns: the backend, what it answered with, what
+      // the call cost, and how long it took.
+      assert.deepStrictEqual(
+        [
+          first!.provider,
+          first!.api,
+          first!.model_id,
+          first!.tokens_input,
+          first!.tokens_output,
+          first!.cost_total,
+          first!.duration_ms,
+          first!.provider_error_class,
+        ],
+        [
+          "typesafe-jev",
+          "systemone",
+          "jev-1.14.0",
+          "4120",
+          "190",
+          "0.000173",
+          "240",
+          "",
+        ],
+      );
+      // A failed evaluation records no usage and no cost figure, and keeps the
+      // classified error instead of a provider's own message.
+      assert.deepStrictEqual(
+        [
+          second!.provider,
+          second!.api,
+          second!.model_id,
+          second!.provider_error_class,
+          second!.tokens_input,
+          second!.tokens_output,
+          second!.cost_total,
+          second!.duration_ms,
+        ],
+        ["typesafe-jev", "systemone", "jev-latest", "timeout", "", "", "", ""],
+      );
+      // `content` is the caller's JSON, stored whole: both records read back
+      // byte for byte, so every key a producer wrote is still there after the
+      // round trip - the completed evaluation's mode, question versions, state
+      // digest and size, and its full answer set, and the failed one's error
+      // class with no answers.
+      assert.deepStrictEqual(first!.content, JSON.stringify(okContent));
+      assert.deepStrictEqual(second!.content, JSON.stringify(errorContent));
+      // The answers are what a reader calibrates thresholds against, so pin
+      // them by value rather than only as part of the byte-for-byte text: the
+      // completed evaluation reads back the full answer set it wrote, each
+      // answer in its own shape, and the failed one holds no answer at all.
+      const { answers: storedAnswers, question_versions: versions } =
+        JSON.parse(first!.content!);
+      assert.deepStrictEqual(versions, {
+        needs_frontier: "c".repeat(64),
+        blast_radius: "e".repeat(64),
+      });
+      assert.deepStrictEqual(Object.keys(storedAnswers), [
+        "needs_frontier",
+        "blast_radius",
+      ]);
+      assert.deepStrictEqual(storedAnswers, {
+        needs_frontier: { type: "predicate", probability: 0.31 },
+        blast_radius: {
+          type: "score",
+          score: 1.43,
+          probabilities: { "0": 0.3, "1": 0.4, "2": 0.3 },
+        },
+      });
+      assert.ok(!("answers" in JSON.parse(second!.content!)));
+      // Retry the rejected insert with only resource restored to isolate the
+      // required-column constraint from other reasons a commit could fail.
+      const complete = { ...ok, event_id: id("EV") };
+      const { resource: _omitted, ...withoutResource } = complete;
+      await assert.rejects(
+        () => commitEvents(store, withoutResource as EventInsert),
+      );
+      assert.ok(!(await store.events.exists(complete.event_id)));
+      assert.strictEqual(await store.events.countBySession("S1"), 2);
+      await commitEvents(store, complete);
+      assert.ok(await store.events.exists(complete.event_id));
+      // The type is one the store accepts, so its own enum check passes.
+      assert.ok((EVENT_TYPE_VALUES as readonly string[]).includes(
+        "decision_evaluated",
+      ));
     },
   );
 

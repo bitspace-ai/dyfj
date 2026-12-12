@@ -58,6 +58,30 @@ whole canonical JSON, retries past the limit with `request.scope` empty, and
 throws rather than truncating when the fitted copy is still over or the
 serializer refuses the record. Nothing writes one yet.
 
+`decision_evaluated` (`033_events_decision_evaluated.sql`) records one shadow
+decision-gate evaluation: one forward pass over one hook point, in shadow mode
+recorded and changing nothing. Migration 033 permits the enum value in
+`events.event_type`. The existing `resource` column is NOT NULL with no
+default. The builder requires `content` at compile time, while the column is
+nullable. Producers follow these conventions when populating the row:
+
+- the hook point (`pre_turn` or `post_tool`) in `resource`;
+- the backend in `provider` and `api`, and the answering model in `model_id`;
+- on success the token, cost and duration figures, and on failure those left
+  NULL beside the classified error in `provider_error_class`;
+- `content` as the compact evaluation record, by convention the mode, the hook
+  point, a content-addressed version per question, the state packet's digest
+  and size, and the answers, or the error class instead of them - not a raw
+  prompt, a transcript, or an unredacted tool result;
+- an optional `decisionId` in that `content`, by convention the `requestId` of
+  the `policy_decision` the gate judged, added only where the evaluation judges
+  one permission request and left out of a `pre_turn` or `post_tool` evaluation
+  that judges a turn.
+
+The builder forwards these fields. The schema has no check for hook names or
+evaluation JSON and no foreign key for `decisionId`. Engine hooks for
+recording evaluations are follow-up work.
+
 The historical replay files are provenance and validation input. They include
 the earlier reflection/skills/capability experiments, authn metadata, model
 catalog refreshes, session workspace/project fields, prompt table work, and

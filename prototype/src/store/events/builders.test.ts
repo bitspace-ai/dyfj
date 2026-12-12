@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EVENT_TYPE_VALUES, type EventType } from "../generated/rows.ts";
 import {
+  decisionEvaluatedEvent,
   EVENT_BUILDERS,
   type EventFields,
   modelSelectedEvent,
@@ -87,6 +88,44 @@ test("policyDecisionEvent sets event_type = policy_decision", () => {
   assert.deepStrictEqual(built.event_type, "policy_decision");
   assert.deepStrictEqual(built.resource, "command:mcp.linear.save_comment");
   assert.deepStrictEqual(built.content, "{}");
+});
+
+test("decisionEvaluatedEvent sets event_type = decision_evaluated", () => {
+  const built = decisionEvaluatedEvent({
+    ...base,
+    content: "{}",
+    resource: "pre_turn",
+  });
+  assert.deepStrictEqual(built.event_type, "decision_evaluated");
+  assert.deepStrictEqual(built.resource, "pre_turn");
+  assert.deepStrictEqual(built.content, "{}");
+});
+
+test("decisionEvaluatedEvent requires content", () => {
+  // The row carries the evaluation in `content`: without it, it says a gate
+  // was asked and nothing about what it answered. The pin is on that one
+  // property, so `content` alone becoming optional fails it - `{}` is then
+  // assignable to the picked shape - and `typecheck.tsc` is what refuses it.
+  expectType<
+    Assignable<
+      Record<string, never>,
+      Pick<Parameters<typeof decisionEvaluatedEvent>[0], "content">
+    > extends false ? true
+      : false
+  >();
+});
+
+test("decisionEvaluatedEvent requires resource", () => {
+  // The row names the hook point in `resource`: without it, the evaluation
+  // cannot be told from one another hook point asked. Pinned separately from
+  // `content`, so either field becoming optional on its own fails a pin.
+  expectType<
+    Assignable<
+      Record<string, never>,
+      Pick<Parameters<typeof decisionEvaluatedEvent>[0], "resource">
+    > extends false ? true
+      : false
+  >();
 });
 
 /** `true` only when `Candidate` is assignable to `Target`. */

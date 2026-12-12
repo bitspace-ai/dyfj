@@ -11,6 +11,46 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **The `decision_evaluated` event type.** A decision gate asks a fast,
+  non-generative model a fixed set of typed questions about a turn and gets
+  calibrated numbers back; in shadow mode those answers are recorded and change
+  nothing, so thresholds can be calibrated against real session receipts before
+  an answer is allowed to route a turn. Engine hooks for recording evaluations
+  are follow-up work.
+  The schema change is one enum value and no new table
+  (`schema/migrations/033_events_decision_evaluated.sql`, folded into
+  `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`
+  regenerated). The ENUM list is copied from `031_events_policy_decision.sql`,
+  the preceding migration that altered `events.event_type`, so `policy_decision`
+  survives; no existing value or order changes, and no other table.
+  `decisionEvaluatedEvent` (`prototype/src/store/events/builders.ts`) requires
+  `resource` and `content` and joins `EVENT_BUILDERS`.
+  The migration permits `decision_evaluated` in `events.event_type`.
+  The existing `resource` column is NOT NULL with no default and accepts values
+  outside the configured hook names. The `content` column stays nullable.
+  The typed columns are meant to carry what a reader queries without
+  parsing `content`: the hook point in `resource` (`pre_turn` or `post_tool`),
+  the backend in `provider` and `api`, the answering model in `model_id`, and,
+  on success, the token, cost and duration figures; on failure those are meant
+  to be NULL with the classified error in `provider_error_class`. `content` is
+  meant to hold the compact evaluation record - the mode, the hook point, a
+  content-addressed version per question, the state packet's digest and size,
+  and the answers, or the error class instead of them - not a raw prompt, a
+  transcript or an unredacted tool result. An optional `decisionId` in that
+  `content` is meant to be the `requestId` of the `policy_decision` the gate
+  judged, added where the evaluation judges one permission request and left out
+  of a `pre_turn` or `post_tool` evaluation that judges a turn. The store
+  conformance case round-trips both evaluation shapes - a completed one carrying
+  usage, question versions and its full answer set, and a failed one carrying
+  backend identity and the error class with no usage figures, neither carrying `decisionId` - in both
+  `MemoryStore` and `DoltStore`, asserting each `content` comes back byte for
+  byte, that the completed one's answers and their question versions read back
+  by value, and that restoring an omitted `resource` lets the same row commit.
+  `resource` is outside the columns
+  `events.bySession` returns, so the stored hook point is pinned where it is
+  durable: a `DoltStore` integration case reads the row back with one direct
+  `SELECT` and asserts its `resource` is the value the evaluation wrote.
+
 - **The `policy_decision` event type and the helper that projects a decision
   record onto its columns.** Workbench decides whether an operation may run in
   three places - a native tool call, a tool call bridged from Codex, and an ACP
