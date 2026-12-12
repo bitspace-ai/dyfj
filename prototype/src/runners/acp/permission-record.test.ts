@@ -35,17 +35,23 @@ const RUN = {
   posture: "operator",
 } as const;
 
-/** One writer and the events it wrote, in the order it wrote them. */
+/** One writer, the batches it committed, and those batches' events in order. */
 function harness(approverPresent = true) {
-  const events: EventInsert[] = [];
+  const batches: EventInsert[][] = [];
   const write = createPermissionVerdictWriter({
     ...RUN,
     approverPresent,
-    writeEvent: async (event) => {
-      events.push(event);
+    writeEvents: async (events) => {
+      batches.push([...events]);
     },
   });
-  return { events, write };
+  return {
+    batches,
+    get events() {
+      return batches.flat();
+    },
+    write,
+  };
 }
 
 /** A verdict as the client records one, with the facts it collected. */
@@ -238,26 +244,36 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
     assert.equal(event?.permission_verdict, "cancelled");
   });
 
-  for (const failedWrite of ["agent_permission", "policy_decision"] as const) {
-    it(`propagates a failed ${failedWrite} write and preserves earlier writes`, async () => {
-      const attempts: string[] = [];
-      const persisted: string[] = [];
-      const failure = new Error("event write failed");
-      const write = createPermissionVerdictWriter({
-        ...RUN,
-        approverPresent: true,
-        writeEvent: async ({ event_type }, { signal }) => {
-          assert.equal(signal, SIGNAL);
-          attempts.push(event_type);
-          if (event_type === failedWrite) throw failure;
-          persisted.push(event_type);
-        },
-      });
-      await assert.rejects(write(verdict(), SIGNAL), (error) => error === failure);
-      assert.deepEqual(persisted, failedWrite === "agent_permission" ? [] : ["agent_permission"]);
-      assert.deepEqual(attempts, [...persisted, failedWrite]);
+  it("commits both events in one batch, so neither can outlive the other", async () => {
+    const h = harness();
+    await h.write(verdict(), SIGNAL);
+
+    assert.deepEqual(
+      h.batches.map((batch) => batch.map((event) => event.event_type)),
+      [["agent_permission", "policy_decision"]],
+    );
+  });
+
+  it("writes nothing when the batch fails", async () => {
+    const batches: EventInsert[][] = [];
+    const failure = new Error("event write failed");
+    const write = createPermissionVerdictWriter({
+      ...RUN,
+      approverPresent: true,
+      writeEvents: async (events, { signal }) => {
+        assert.equal(signal, SIGNAL);
+        batches.push([...events]);
+        throw failure;
+      },
     });
-  }
+    await assert.rejects(write(verdict(), SIGNAL), (error) => error === failure);
+    // The batch reached the port intact; the store's transaction is what keeps
+    // a failure from leaving only its first event.
+    assert.deepEqual(
+      batches.map((batch) => batch.map((event) => event.event_type)),
+      [["agent_permission", "policy_decision"]],
+    );
+  });
 
   it("records an operator's refusal under the operator", async () => {
     const h = harness();

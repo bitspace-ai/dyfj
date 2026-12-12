@@ -125,8 +125,14 @@ export interface AcpPermissionRecordWriterInput {
   readonly posture: "strict" | "operator";
   /** Whether an approver is attached: `input.confirmPermission !== undefined`. */
   readonly approverPresent: boolean;
-  readonly writeEvent: (
-    event: EventInsert,
+  /**
+   * Appends the request's two events in one journalled batch, so a failure or
+   * an abort leaves neither behind: a row that says a decision was asked and
+   * nothing about how it ended is the half-record this pairing exists to
+   * prevent.
+   */
+  readonly writeEvents: (
+    events: readonly EventInsert[],
     options: { signal: AbortSignal },
   ) => Promise<void>;
 }
@@ -136,8 +142,8 @@ export interface AcpPermissionRecordWriterInput {
  *
  * Each call writes the `agent_permission` event exactly as the runtime wrote it
  * before this module existed, then the `policy_decision` event describing the
- * decision behind it, in that order: a reader that sees the record also sees
- * the verdict it explains.
+ * decision behind it, in that order and in one batch: a reader that sees the
+ * record also sees the verdict it explains, and never one without the other.
  *
  * The record's `durationMs` measures the recording, from this call to the
  * record's build. The operator's ask window is not visible here - the client
@@ -149,32 +155,29 @@ export function createPermissionVerdictWriter(
 ): (verdict: AcpPermissionVerdict, signal: AbortSignal) => Promise<void> {
   return async (verdict, signal) => {
     const startedAt = Date.now();
-    await input.writeEvent(
-      agentPermissionEvent({
-        event_id: generateULID(),
-        session_id: input.sessionId,
-        trace_id: input.traceId,
-        span_id: generateSpanId(),
-        parent_span_id: input.rootSpanId,
-        principal_id: verdict.source === "operator"
-          ? input.principalId
-          : "dyfj-workbench",
-        principal_type: verdict.source === "operator" ? "human" : "service",
-        action: verdict.source === "operator" ? "decide" : "enforce",
-        resource: verdict.toolCallId,
-        authz_basis: input.authzBasis,
-        ...input.authnFields,
-        permission_verdict: verdict.decision === "approve"
-          ? "approved"
-          : verdict.decision === "deny"
-          ? "denied"
-          : "cancelled",
-        runner_kind: "external_agent",
-        runner_profile: input.profileSlug,
-        runner_protocol: "acp",
-      }),
-      { signal },
-    );
+    const verdictEvent = agentPermissionEvent({
+      event_id: generateULID(),
+      session_id: input.sessionId,
+      trace_id: input.traceId,
+      span_id: generateSpanId(),
+      parent_span_id: input.rootSpanId,
+      principal_id: verdict.source === "operator"
+        ? input.principalId
+        : "dyfj-workbench",
+      principal_type: verdict.source === "operator" ? "human" : "service",
+      action: verdict.source === "operator" ? "decide" : "enforce",
+      resource: verdict.toolCallId,
+      authz_basis: input.authzBasis,
+      ...input.authnFields,
+      permission_verdict: verdict.decision === "approve"
+        ? "approved"
+        : verdict.decision === "deny"
+        ? "denied"
+        : "cancelled",
+      runner_kind: "external_agent",
+      runner_profile: input.profileSlug,
+      runner_protocol: "acp",
+    });
 
     // The agent's own label, from the kind it declared: a hint, so a kind this
     // runtime does not know is an unknown effect rather than a guess. The
@@ -220,21 +223,21 @@ export function createPermissionVerdictWriter(
       finalBasis: finalBasisFor(result, resolution),
       durationMs: Date.now() - startedAt,
     };
-    await input.writeEvent(
-      policyDecisionEvent({
-        ...policyDecisionEventFields(record, {
-          eventId: generateULID(),
-          sessionId: input.sessionId,
-          traceId: input.traceId,
-          spanId: generateSpanId(),
-          parentSpanId: input.rootSpanId,
-          operatorPrincipalId: input.principalId,
-          runner: { profile: input.profileSlug },
-        }),
-        // The same caller evidence the verdict's own row carries.
-        ...input.authnFields,
+    const decisionEvent = policyDecisionEvent({
+      ...policyDecisionEventFields(record, {
+        eventId: generateULID(),
+        sessionId: input.sessionId,
+        traceId: input.traceId,
+        spanId: generateSpanId(),
+        parentSpanId: input.rootSpanId,
+        operatorPrincipalId: input.principalId,
+        runner: { profile: input.profileSlug },
       }),
-      { signal },
-    );
+      // The same caller evidence the verdict's own row carries.
+      ...input.authnFields,
+    });
+    // One batch: the verdict and the record explaining it land together or not
+    // at all, so no failure leaves a bare `agent_permission` behind.
+    await input.writeEvents([verdictEvent, decisionEvent], { signal });
   };
 }

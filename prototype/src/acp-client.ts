@@ -1989,18 +1989,21 @@ class LiveAcpSession implements AcpSessionHandle {
           ? ""
           : argumentsDigest(params.toolCall.rawInput),
       };
-      const recordVerdict = (
+      let recorded = false;
+      const recordVerdict = async (
         decision: AcpPermissionVerdict["decision"],
         source: AcpPermissionVerdict["source"],
         origin: AcpPermissionVerdict["origin"],
-      ) =>
-        this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision,
-          source,
-          origin,
-          ...facts,
+      ) => {
+        // One request, one recorded pair: an answer that reached the record
+        // stands, so a later cancellation changes the reply to the agent only,
+        // and a failed write leaves the record to the next verdict.
+        if (recorded) return;
+        await this.#recordPermissionVerdict({
+          toolCallId: permissionRef, decision, source, origin, ...facts,
         });
+        recorded = true;
+      };
       const offeredOptions = params.options;
       const input = this.#currentPrompt;
       if (this.#cancelRequested) {

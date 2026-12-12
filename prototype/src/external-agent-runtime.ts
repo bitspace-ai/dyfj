@@ -978,7 +978,10 @@ export async function runExternalAgentWorkbenchRuntime(
     profileSlug: profile.slug,
     posture: input.permissionLevel ?? "strict",
     approverPresent: input.approver?.confirmExternalAgentPermission !== undefined,
-    writeEvent,
+    // The pair is one journalled batch: a single transaction, all or nothing.
+    writeEvents: async (events, options) => {
+      await store.journal.commit({ events }, options);
+    },
   });
 
   try {

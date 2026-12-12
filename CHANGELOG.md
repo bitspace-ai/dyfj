@@ -16,8 +16,12 @@ README are tracked separately in its Revision history section.
   verdict. After an ask, the record distinguishes a policy denial from an
   interrupted request, including when both produce an ACP cancellation reply.
   The record includes the final outcome, the agent-declared tool
-  kind and an argument digest when available. ACP option selection and grant
-  behavior are unchanged.
+  kind and an argument digest when available. The two events are written in one
+  journalled batch, so a failed or aborted write leaves neither behind rather
+  than a bare `agent_permission`. One request records at most one pair: an
+  answer that reached the record stands, and a cancellation after it changes
+  only the reply to the agent. ACP option selection and grant behavior are
+  unchanged.
 - **GPT-6.3 Astra on the Codex ChatGPT subscription catalog (`BIT-1059`).**
   Migration `schema/migrations/034_models_codex_gpt63_astra.sql` and
   `schema/catalog/001_models.sql` add `codex-chatgpt/gpt-6.3-astra` (272,000

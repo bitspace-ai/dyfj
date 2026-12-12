@@ -855,7 +855,7 @@ describe("runAcpAgent", () => {
     });
   });
 
-  it("does not approve after cancellation while the verdict is being recorded", async () => {
+  it("keeps one recorded verdict when cancellation interrupts its write", async () => {
     const controller = new AbortController();
     const verdictStarted = Promise.withResolvers<void>();
     const releaseVerdict = Promise.withResolvers<void>();
@@ -880,7 +880,44 @@ describe("runAcpAgent", () => {
       stopReason: "aborted",
       acpStopReason: "cancelled",
     });
-    assert.deepStrictEqual(verdicts, ["approve", "cancel"]);
+    // The answer that reached the record stands as the ask's one record; the
+    // cancellation changed the reply to the agent, not what was answered.
+    assert.deepStrictEqual(verdicts, ["approve"]);
+  });
+
+  it("records the cancellation alone when the answer's write is aborted", async () => {
+    const controller = new AbortController();
+    const verdictStarted = Promise.withResolvers<void>();
+    const recorded: string[] = [];
+    const resultPromise = runAcpAgent({
+      profile: fixtureProfile(),
+      prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
+      abortSignal: controller.signal,
+      confirmPermission: async () => ({ optionId: "allow" }),
+      onPermissionVerdict: async (verdict, signal) => {
+        if (verdict.decision !== "approve") {
+          recorded.push(verdict.decision);
+          return;
+        }
+        verdictStarted.resolve();
+        // The write the abort interrupts leaves nothing behind, so exactly one
+        // verdict for this request is recorded: the cancellation.
+        await new Promise<never>((_resolve, reject) => {
+          signal.addEventListener(
+            "abort",
+            () => reject(new DOMException("aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      },
+    });
+    await verdictStarted.promise;
+    controller.abort();
+    assert.partialDeepStrictEqual(await resultPromise, {
+      stopReason: "aborted",
+      acpStopReason: "cancelled",
+    });
+    assert.deepStrictEqual(recorded, ["cancel"]);
   });
 
   it("bounds permission verdict recording and closes its write signal", async () => {

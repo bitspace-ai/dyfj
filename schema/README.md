@@ -56,11 +56,12 @@ KiB limit on that `content` belongs to the projection helper in
 `prototype/src/tools/policy-decision.ts`, not to the column: it returns the
 whole canonical JSON, retries past the limit with `request.scope` empty, and
 throws rather than truncating when the fitted copy is still over or the
-serializer refuses the record. The ACP runner writes this row after the
-`agent_permission` verdict. Within the same session and trace, its
-`tool_call_id` matches the verdict row's `resource`. Its own `resource` is
-`acp:<kind>`, and `tool_name` is NULL. Native and bridged tool-call decision
-records are pending.
+serializer refuses the record. The ACP runner writes this row in the same
+journalled batch as the `agent_permission` verdict, so the two land together
+or not at all. Within the same session and trace, its `tool_call_id` matches
+the verdict row's `resource`. Its own `resource` is `acp:<kind>`, and
+`tool_name` is NULL. Native and bridged tool-call decision records are
+pending.
 
 `decision_evaluated` is the event type for storing one shadow decision-gate
 evaluation at one hook point. Migration 033 permits the enum value in

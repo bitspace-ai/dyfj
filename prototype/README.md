@@ -515,6 +515,12 @@ available, the resolution, and the final basis. A denial before asking records
 `none` and a NULL verdict. Policy denial after asking records a denied policy
 answer, even when ACP must reply with cancellation because it lacks a reject
 option. Interrupting the ask records `cancelled`.
+Both events go in one journalled batch, so a failed or aborted write leaves
+neither: no row reports a decision asked and nothing about how it ended. One
+request records at most one pair. An answer that reached the record stands;
+a cancellation after it, including one that interrupts the write, changes the
+reply to the agent rather than the record, and a write that fails leaves the
+pair to the next verdict the call makes.
 The tool kind and its mapped effect come from the agent. The record stores a
 SHA-256 digest of the canonical arguments, or an empty string when the agent
 omits them or serialization exceeds its budget. Its duration measures recording
