@@ -376,7 +376,7 @@ async function installCodexPackage(
   await mkdir(`${packageRoot}/dist`, { recursive: true });
   await writeFile(
     `${packageRoot}/package.json`,
-    JSON.stringify({ version: "2.12.1" }),
+    JSON.stringify({ version: "2.14.1" }),
   );
   await writeFile(`${packageRoot}/dist/index.js`, "");
   const codexPath = `${root}/node_modules/@openai/codex/bin/codex.js`;
@@ -916,7 +916,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       await mkdir(`${packageRoot}/dist`, { recursive: true });
       await writeFile(
         `${packageRoot}/package.json`,
-        JSON.stringify({ version: "2.12.1" }),
+        JSON.stringify({ version: "2.14.1" }),
       );
       await writeFile(`${packageRoot}/dist/index.js`, "");
       const codexPath = `${root}/node_modules/@openai/codex/bin/codex.js`;
@@ -1221,7 +1221,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       await mkdir(`${packageRoot}/dist`, { recursive: true });
       await writeFile(
         `${packageRoot}/package.json`,
-        JSON.stringify({ version: "2.12.1" }),
+        JSON.stringify({ version: "2.14.1" }),
       );
       await writeFile(`${packageRoot}/dist/index.js`, "");
       const codexPath = `${root}/node_modules/@openai/codex/bin/codex.js`;
@@ -2075,7 +2075,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
           "utf8",
         ),
       );
-      assert.strictEqual(packageMetadata.version, "0.172.0");
+      assert.strictEqual(packageMetadata.version, "0.177.3");
     } finally {
       await rm(nodeDirectory, { recursive: true });
       await rm(home, { recursive: true });
@@ -2113,7 +2113,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       await mkdir(planted, { recursive: true });
       await writeFile(
         `${planted}/package.json`,
-        JSON.stringify({ version: "2.12.1" }),
+        JSON.stringify({ version: "2.14.1" }),
       );
       await assert.rejects(
         () => codexAcpPackageRoot(prototypeRoot),

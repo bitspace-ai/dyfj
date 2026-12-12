@@ -291,8 +291,9 @@ export const ACP_MCP_REDACTED = "[redacted]";
 
 /**
  * Whether `value` matches the raw input shape inspected in the codex-acp
- * 2.12.1 bundle for an MCP tool call: `{server, tool, arguments}` (title
- * `mcp.<server>.<tool>`).
+ * 2.14.1 bundle for an MCP tool call: `{server, tool, arguments}` (title
+ * `<server>: <tool>` in 2.14.1; `mcp.<server>.<tool>` in the inspected 2.5.0
+ * and 2.12.1 bundles).
  */
 function isMcpRawInput(
   value: unknown,

@@ -1071,3 +1071,300 @@ test("migration 030 transfers predecessor deactivation for Astra and Sol, keeps 
     },
   );
 });
+
+// ── Codex ChatGPT GPT-6.3 Astra: migration 034 ───────────────────────────────
+
+const codexGpt63Migration = "migrations/034_models_codex_gpt63_astra.sql";
+const codexGpt63Slug = "codex-chatgpt/gpt-6.3-astra";
+const codexGpt63Retained = [
+  "codex-chatgpt/gpt-6.2-astra",
+  "codex-chatgpt/gpt-6.2-sol",
+  "codex-chatgpt/gpt-6.1-terra",
+  "codex-chatgpt/gpt-6-luna",
+] as const;
+
+function asNumberOrNull(value: unknown): number | null {
+  return value === null || value === undefined ? null : Number(value);
+}
+
+async function assertCodexGpt63State(
+  repository: string,
+  active: number,
+): Promise<void> {
+  const rows = await queryRows(
+    repository,
+    `SELECT slug, display_name, provider, api, base_url, tier, context_window,
+            max_output_tokens, cost_input, cost_output, cost_cache_read,
+            cost_cache_write, reasoning, capabilities, architecture,
+            total_params_b, active_params_b, recommended_quant,
+            resident_ram_gib, reasoning_effort_control, active
+     FROM models WHERE slug = '${codexGpt63Slug}'`,
+    undefined,
+  );
+  const actual = rows.map((row) => [
+    row.slug,
+    row.display_name,
+    row.provider,
+    row.api,
+    row.base_url,
+    Number(row.tier),
+    Number(row.context_window),
+    Number(row.max_output_tokens),
+    row.cost_input === null || row.cost_input === undefined
+      ? null
+      : Number(row.cost_input),
+    row.cost_output === null || row.cost_output === undefined
+      ? null
+      : Number(row.cost_output),
+    row.cost_cache_read === null || row.cost_cache_read === undefined
+      ? null
+      : Number(row.cost_cache_read),
+    row.cost_cache_write === null || row.cost_cache_write === undefined
+      ? null
+      : Number(row.cost_cache_write),
+    row.reasoning === null || row.reasoning === undefined
+      ? null
+      : Number(row.reasoning),
+    typeof row.capabilities === "string"
+      ? JSON.parse(row.capabilities)
+      : row.capabilities,
+    row.architecture ?? null,
+    row.total_params_b ?? null,
+    row.active_params_b ?? null,
+    row.recommended_quant ?? null,
+    row.resident_ram_gib ?? null,
+    row.reasoning_effort_control === null ||
+      row.reasoning_effort_control === undefined
+      ? null
+      : Number(row.reasoning_effort_control),
+    row.active === null || row.active === undefined
+      ? null
+      : Number(row.active),
+  ]);
+  assert.deepEqual(actual, [[
+    codexGpt63Slug,
+    "GPT-6.3 Astra (Codex)",
+    "codex-chatgpt",
+    "acp",
+    "acp",
+    2,
+    272000,
+    128000,
+    0,
+    0,
+    0,
+    0,
+    1,
+    codexExpectedCapabilities,
+    null,
+    null,
+    null,
+    null,
+    null,
+    1,
+    active,
+  ]]);
+  const retained = await queryRows(
+    repository,
+    `SELECT slug FROM models WHERE slug IN (${
+      codexGpt63Retained.map((s) => `'${s}'`).join(", ")
+    }) ORDER BY slug`,
+    undefined,
+  );
+  assert.deepEqual(
+    retained.map((r) => r.slug),
+    [...codexGpt63Retained].sort(),
+  );
+}
+
+test("fresh catalog carries Codex GPT-6.3 Astra alongside GPT-6.2 Astra and existing Codex rows", async () => {
+  const plan = await readSchemaApplyPlan(schemaDir);
+  assertSchemaApplyPlan(plan);
+  const retainedSql = `SELECT slug, display_name, provider, api, base_url, tier,
+    context_window, max_output_tokens, cost_input, cost_output, cost_cache_read,
+    cost_cache_write, reasoning, capabilities, architecture, total_params_b,
+    active_params_b, recommended_quant, resident_ram_gib,
+    reasoning_effort_control, active
+    FROM models WHERE slug IN (${
+    codexGpt63Retained.map((s) => `'${s}'`).join(", ")
+  }) ORDER BY slug`;
+  let migratedRetained: Record<string, unknown>[] = [];
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.history, ...plan.migrations],
+    "fully migrated Codex catalog for fresh comparison",
+    undefined,
+    async (repository) => {
+      migratedRetained = await queryRows(repository, retainedSql, undefined);
+    },
+  );
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.current, ...plan.catalog],
+    "fresh Codex GPT-6.3 Astra catalog",
+    undefined,
+    async (repository) => {
+      await assertCodexGpt63State(repository, 1);
+      const freshRetained = await queryRows(repository, retainedSql, undefined);
+      assert.deepEqual(freshRetained, migratedRetained);
+      assert.equal(freshRetained.length, codexGpt63Retained.length);
+      for (const row of freshRetained) {
+        assert.equal(row.provider, "codex-chatgpt");
+        assert.equal(row.api, "acp");
+        assert.equal(row.base_url, "acp");
+        assert.equal(asNumberOrNull(row.cost_input), 0);
+        assert.equal(asNumberOrNull(row.cost_output), 0);
+        assert.equal(asNumberOrNull(row.cost_cache_read), 0);
+        assert.equal(asNumberOrNull(row.cost_cache_write), 0);
+        assert.equal(asNumberOrNull(row.active), 1);
+      }
+    },
+  );
+});
+
+test("migration 034 adds Codex GPT-6.3 Astra, keeps existing Codex rows unchanged, and preserves operator deactivation on reapply", async () => {
+  const plan = await readSchemaApplyPlan(schemaDir);
+  assertSchemaApplyPlan(plan);
+  const migrationIndex = plan.migrations.indexOf(codexGpt63Migration);
+  assert.ok(migrationIndex >= 0, `Missing ${codexGpt63Migration}`);
+  const migrationSql = await readFile(
+    new URL(codexGpt63Migration, schemaDir),
+    "utf8",
+  );
+  const retainedSql = `SELECT slug, display_name, provider, api, base_url, tier,
+    context_window, max_output_tokens, cost_input, cost_output, cost_cache_read,
+    cost_cache_write, reasoning, capabilities, architecture, total_params_b,
+    active_params_b, recommended_quant, resident_ram_gib,
+    reasoning_effort_control, active
+    FROM models WHERE slug IN (${
+    codexGpt63Retained.map((s) => `'${s}'`).join(", ")
+  }) ORDER BY slug`;
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.history, ...plan.migrations.slice(0, migrationIndex)],
+    "migrated Codex GPT-6.3 Astra catalog",
+    undefined,
+    async (repository) => {
+      await assertSlugAbsent(repository, codexGpt63Slug);
+      await runChecked("dolt", [
+        "sql",
+        "-q",
+        "UPDATE models SET active = FALSE WHERE slug = 'codex-chatgpt/gpt-6-luna'",
+      ], {
+        cwd: repository,
+        label: "disable one retained Codex row before migration 034 while keeping GPT-6.2 Astra active",
+      });
+      const beforeRetained = await queryRows(repository, retainedSql, undefined);
+      assert.equal(
+        asNumberOrNull(
+          beforeRetained.find((r) => r.slug === "codex-chatgpt/gpt-6.2-astra")
+            ?.active,
+        ),
+        1,
+      );
+      assert.equal(
+        asNumberOrNull(
+          beforeRetained.find((r) => r.slug === "codex-chatgpt/gpt-6-luna")
+            ?.active,
+        ),
+        0,
+      );
+      await runChecked("dolt", ["sql"], {
+        cwd: repository,
+        input: migrationSql,
+        label: `apply schema/${codexGpt63Migration}`,
+      });
+      await assertCodexGpt63State(repository, 1);
+      assert.deepEqual(
+        await queryRows(repository, retainedSql, undefined),
+        beforeRetained,
+      );
+      const driftSetClause = `display_name = 'stale',
+        provider = 'stale-provider',
+        api = 'stale-api',
+        base_url = 'https://stale.invalid',
+        tier = 0,
+        context_window = 1000,
+        max_output_tokens = 100,
+        cost_input = 9.99,
+        cost_output = 9.99,
+        cost_cache_read = 9.99,
+        cost_cache_write = 9.99,
+        reasoning = FALSE,
+        capabilities = '["text"]',
+        architecture = 'dense',
+        total_params_b = 7.0,
+        active_params_b = 7.0,
+        recommended_quant = 'Q4',
+        resident_ram_gib = 8.0,
+        reasoning_effort_control = FALSE`;
+      await runChecked("dolt", [
+        "sql",
+        "-q",
+        `UPDATE models SET ${driftSetClause} WHERE slug = '${codexGpt63Slug}'`,
+      ], {
+        cwd: repository,
+        label: "drift all metadata on active Codex GPT-6.3 Astra row in disposable catalog",
+      });
+      await runChecked("dolt", ["sql"], {
+        cwd: repository,
+        input: migrationSql,
+        label: `reapply schema/${codexGpt63Migration} while active`,
+      });
+      await assertCodexGpt63State(repository, 1);
+      assert.deepEqual(
+        await queryRows(repository, retainedSql, undefined),
+        beforeRetained,
+      );
+      await runChecked("dolt", [
+        "sql",
+        "-q",
+        `UPDATE models SET ${driftSetClause}, active = FALSE WHERE slug = '${codexGpt63Slug}'`,
+      ], {
+        cwd: repository,
+        label: "drift all metadata and disable Codex GPT-6.3 Astra while GPT-6.2 Astra remains active",
+      });
+      await runChecked("dolt", ["sql"], {
+        cwd: repository,
+        input: migrationSql,
+        label: `reapply schema/${codexGpt63Migration} while GPT-6.3 Astra is inactive and GPT-6.2 Astra is active`,
+      });
+      await assertCodexGpt63State(repository, 0);
+      assert.deepEqual(
+        await queryRows(repository, retainedSql, undefined),
+        beforeRetained,
+      );
+      await runChecked("dolt", [
+        "sql",
+        "-q",
+        `UPDATE models SET active = FALSE WHERE slug = 'codex-chatgpt/gpt-6.2-astra'; UPDATE models SET active = TRUE WHERE slug = '${codexGpt63Slug}'`,
+      ], {
+        cwd: repository,
+        label: "disable GPT-6.2 Astra while GPT-6.3 Astra is active",
+      });
+      const beforePredecessorDisabledRetained = await queryRows(
+        repository,
+        retainedSql,
+        undefined,
+      );
+      assert.equal(
+        asNumberOrNull(
+          beforePredecessorDisabledRetained.find(
+            (r) => r.slug === "codex-chatgpt/gpt-6.2-astra",
+          )?.active,
+        ),
+        0,
+      );
+      await runChecked("dolt", ["sql"], {
+        cwd: repository,
+        input: migrationSql,
+        label: `reapply schema/${codexGpt63Migration} while GPT-6.3 Astra is active and GPT-6.2 Astra is inactive`,
+      });
+      await assertCodexGpt63State(repository, 1);
+      assert.deepEqual(
+        await queryRows(repository, retainedSql, undefined),
+        beforePredecessorDisabledRetained,
+      );
+    },
+  );
+});
