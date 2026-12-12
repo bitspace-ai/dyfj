@@ -11,6 +11,25 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **GPT-6.3 Astra on the Codex ChatGPT subscription catalog (`BIT-1059`).**
+  Migration `schema/migrations/034_models_codex_gpt63_astra.sql` and
+  `schema/catalog/001_models.sql` add `codex-chatgpt/gpt-6.3-astra` (272,000
+  Codex context window and Fast mode service tier observed from the live Codex
+  backend on `0.177.1` and represented as `fast-speed`, with a passing live ACP
+  canary on `@agentclientprotocol/codex-acp`
+  `2.14.1` / `@openai/codex` `0.177.3` reporting `258,400` usable context;
+  128,000 max output inferred from the GPT-6.3 Astra API model card;
+  `reasoning_effort_control` enabled; zero cost columns for subscription
+  billing). Existing `codex-chatgpt/*` rows (`gpt-6.2-astra`, `gpt-6.2-sol`,
+  `gpt-6.1-terra`, `gpt-6-luna`) remain in the catalog unchanged and runner
+  selection code is untouched; in observed testing,
+  live turns were rejected on `@agentclientprotocol/codex-acp` `2.12.1` and
+  `2.14.0` (`@openai/codex` `0.172.0` / `0.176.1`) and passed on `2.14.1`
+  (`@openai/codex` `0.177.3`).
+  Re-applying migration `034` preserves any operator `models.active = FALSE`
+  flag. Source verification and caveats are recorded in
+  `schema/catalog/VERIFICATION-2026-12-11.md`.
+
 - **The `decision_evaluated` event type.** The store can persist the outcome
   of a decision gate's typed questions about a turn. The intended use is to
   calibrate thresholds against recorded answers before using them to route
