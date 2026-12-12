@@ -1352,23 +1352,35 @@ README are tracked separately in its Revision history section.
   second read of it. Every basis string, every outcome, every grant key and
   every grant the runtime decides is the one it decided before; what this change
   adds is evidence prepared beside that decision, and never a reason to refuse
-  one. The arguments are rendered once, into the text the key is built from, and
-  the offer's digest is taken from that text rather than from the live values:
-  a nested accessor cannot answer for the digest what it did not answer for the
-  key, a `BigInt` behind a `toJSON` - which `JSON.stringify` renders and the
-  key therefore compares - is digested as the value compared instead of throwing
-  or reading as incomparable, and `""` is reported only when the compared values
-  are themselves past the serializer's budget. The command's scoping declaration
-  is read once, for the key's scope and the offer's kind and values alike, so a
-  declaration that changed or threw between reads cannot describe two grants.
+  one. The grant tuple is rendered once, by `JSON.stringify` itself, and the
+  offer's values and digest are read back out of element 1 of that render
+  rather than from the live values: a nested accessor cannot answer for the
+  digest what it did not answer for the key, a `BigInt` behind a `toJSON` -
+  which `JSON.stringify` renders and the key therefore compares - is digested
+  as the value compared instead of throwing or reading as incomparable, and
+  `""` is reported only when the compared values are themselves past the
+  serializer's budget. Rendering the tuple rather than the selected arguments
+  alone also keeps the key's own slot semantics: a record whose `toJSON`
+  declines to answer is `null` in that element, where the same value rendered
+  at the root would be the text `undefined`, and `sessionGrantKey` reaches the
+  identical bytes through the same render. The command's scoping declaration is
+  read once, for the key's scope and the offer's kind and values alike, and its
+  names are copied once and both uses read that copy, so a declaration - or a
+  name inside one - that changed or threw between reads cannot describe two
+  grants or refuse a call the operator could still have answered.
   A call that reached the prompt before still reaches it, and the tests that pin
   that (`invoke.test.ts`, `invoke-grants.test.ts`, `policy.test.ts` and the
   bridge tests) pass, with new `invoke-grants.test.ts` and
   `decide-tool-call.test.ts` cases pinning the inherited context field, the
-  single registry read, one argument render serving both the key and the offer,
+  single registry read, one tuple render serving both the key and the offer,
   a nested accessor that changes or throws on a second read, one read of the
-  scoping declaration, and the digest's `""` only for compared values over the
-  serializer's budget. The planner asks nobody and
+  scoping declaration and of the names inside it, the key's own slot rendering
+  for a record whose `toJSON` declines, and the digest's `""` only for compared
+  values over the serializer's budget. The planner's cases are split by subject
+  across `decide-tool-call.test.ts` (the decision),
+  `decide-tool-call-evidence.test.ts` (the offer's contract form) and
+  `decide-tool-call-once.test.ts` (the inputs read once), over shared builders
+  in `prototype/testing/builders/tool-call.ts`. The planner asks nobody and
   decides nothing past the pre-approval outcome: `runApproved` still resolves an
   `ask` through the approver and chooses the final basis from the answer's
   scope. The plan and the approver's verdict ride on the internal per-invocation
