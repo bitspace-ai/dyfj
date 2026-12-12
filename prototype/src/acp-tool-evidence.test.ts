@@ -280,10 +280,11 @@ describe("ACP tool evidence capture", () => {
   });
 });
 
-// Fixture modeled on codex-acp's McpToolReporter output (written against 2.5.0
-// and inspected unchanged in the 2.12.1 bundle): a start with the
-// `mcp.<server>.<tool>` title and the raw input, then an update with the raw
-// input again and the opaque result.
+// Fixture modeled on codex-acp's McpToolReporter output (originally 2.5.0 /
+// 2.12.1 with `mcp.<server>.<tool>` title, and 2.14.1 with `<server>: <tool>`
+// title and the same `{server, tool, arguments}` raw input): a start with the
+// title and raw input, then an update with the raw input again and the opaque
+// result.
 describe("ACP evidence of an MCP tool call", () => {
   const canary = "Private comment for Dana about the Q3 layoffs";
   const start = {
@@ -347,5 +348,60 @@ describe("ACP evidence of an MCP tool call", () => {
     assert.ok(
       !JSON.stringify(finishAcpToolEvidence(accumulator)).includes(canary),
     );
+  });
+
+  it("redacts codex-acp 2.14.1 `<server>: <tool>` MCP fixtures via rawInput, not title prefix", () => {
+    const sharedOutput = {
+      result: { content: [{ type: "text", text: `posted: ${canary}` }] },
+      error: null,
+    };
+    const mcpRawInput = {
+      server: "external",
+      tool: "save_comment",
+      arguments: { issueId: "BIT-1", body: canary },
+    };
+    const controlRawInput = { command: "echo ok" };
+
+    const runPair = (rawInput: Record<string, unknown>) => {
+      const accumulator = newAcpToolEvidenceAccumulator();
+      applyAcpToolPatch(accumulator, {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-1",
+        title: "external: save_comment",
+        kind: "execute",
+        status: "in_progress",
+        rawInput,
+      });
+      applyAcpToolPatch(accumulator, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-1",
+        title: "external: save_comment",
+        status: "completed",
+        rawInput,
+        rawOutput: sharedOutput,
+      });
+      return finishAcpToolEvidence(accumulator);
+    };
+
+    const mcpEvidence = runPair(mcpRawInput);
+    assert.ok(!JSON.stringify(mcpEvidence).includes(canary));
+    const [call] = mcpEvidence.calls;
+    assert.equal(call.title, "external: save_comment");
+    assert.equal(
+      call.rawInputJson,
+      JSON.stringify({
+        server: "external",
+        tool: "save_comment",
+        arguments: "[redacted]",
+      }),
+    );
+    assert.equal(call.rawOutputJson, JSON.stringify("[redacted]"));
+    assert.deepEqual(call.problems, []);
+
+    const [control] = runPair(controlRawInput).calls;
+    assert.equal(control.title, "external: save_comment");
+    assert.equal(control.rawInputJson, JSON.stringify(controlRawInput));
+    assert.equal(control.rawOutputJson, JSON.stringify(sharedOutput));
+    assert.deepEqual(control.problems, []);
   });
 });

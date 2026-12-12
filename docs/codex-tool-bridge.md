@@ -235,10 +235,10 @@ resolve and run without a `PATH` set by hand, and that `RUSTUP_HOME` is the
 operator's. `extra_path`, `env_allow`, minimal mode and the receipt lines are
 covered by tests with temporary directories only.
 
-The project configuration pins adapter version `2.12.1` exactly, and the root
+The project configuration pins adapter version `2.14.1` exactly, and the root
 `package-lock.json` records its transitive graph and registry integrity. The runtime reads
 the installed package metadata and rejects metadata that does not declare
-version `2.12.1`.
+version `2.14.1`.
 
 On start and autostart routes, the launcher considers `DYFJ_NODE_PATH` first and
 otherwise asks ambient `PATH` for Node. It projects the optional executable

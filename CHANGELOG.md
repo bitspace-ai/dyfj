@@ -11,6 +11,63 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **GPT-6.3 Astra on the Codex ChatGPT subscription catalog (`BIT-1059`).**
+  Migration `schema/migrations/034_models_codex_gpt63_astra.sql` and
+  `schema/catalog/001_models.sql` add `codex-chatgpt/gpt-6.3-astra` (272,000
+  Codex context window and Fast mode service tier observed from the live Codex
+  backend on `0.177.1` and represented as `fast-speed`, with a passing live ACP
+  canary on `@agentclientprotocol/codex-acp`
+  `2.14.1` / `@openai/codex` `0.177.3` reporting `258,400` usable context;
+  128,000 max output inferred from the GPT-6.3 Astra API model card;
+  `reasoning_effort_control` enabled; zero cost columns for subscription
+  billing). Existing `codex-chatgpt/*` rows (`gpt-6.2-astra`, `gpt-6.2-sol`,
+  `gpt-6.1-terra`, `gpt-6-luna`) remain in the catalog unchanged and runner
+  selection code is untouched; in observed testing,
+  live turns were rejected on `@agentclientprotocol/codex-acp` `2.12.1` and
+  `2.14.0` (`@openai/codex` `0.172.0` / `0.176.1`) and passed on `2.14.1`
+  (`@openai/codex` `0.177.3`).
+  Re-applying migration `034` preserves any operator `models.active = FALSE`
+  flag. Source verification and caveats are recorded in
+  `schema/catalog/VERIFICATION-2026-12-11.md`.
+
+- **The `decision_evaluated` event type.** The store can persist the outcome
+  of a decision gate's typed questions about a turn. The intended use is to
+  calibrate thresholds against recorded answers before using them to route
+  turns. Engine hooks for recording evaluations are follow-up work.
+  The schema change is one enum value and no new table
+  (`schema/migrations/033_events_decision_evaluated.sql`, folded into
+  `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`
+  regenerated). The ENUM list is copied from `031_events_policy_decision.sql`,
+  the preceding migration that altered `events.event_type`, so `policy_decision`
+  survives; no existing value or order changes, and no other table.
+  `decisionEvaluatedEvent` (`prototype/src/store/events/builders.ts`) requires
+  `resource` and `content` and joins `EVENT_BUILDERS`.
+  The migration permits `decision_evaluated` in `events.event_type`.
+  The existing `resource` column is NOT NULL with no default and accepts values
+  outside the configured hook names. The `content` column stays nullable.
+  The typed columns are meant to carry what a reader queries without
+  parsing `content`: the hook point in `resource` (`pre_turn` or `post_tool`),
+  the backend in `provider` and `api`, the answering model in `model_id`, and,
+  on success, the token, cost and duration figures; on failure those are meant
+  to be NULL with the classified error in `provider_error_class`. `content` is
+  meant to hold the compact evaluation record - the mode, the hook point, a
+  content-addressed version per question, the state packet's digest and size,
+  and the answers, or the error class instead of them - not a raw prompt, a
+  transcript or an unredacted tool result. An optional `decisionId` in that
+  `content` is meant to be the `requestId` of the `policy_decision` the gate
+  judged, added where the evaluation judges one permission request and left out
+  of a `pre_turn` or `post_tool` evaluation that judges a turn. The store
+  conformance case round-trips both evaluation shapes - a completed one carrying
+  usage, question versions and its full answer set, and a failed one carrying
+  backend identity and the error class with no usage figures, neither carrying `decisionId` - in both
+  `MemoryStore` and `DoltStore`, asserting each `content` comes back byte for
+  byte, that the completed one's answers and their question versions read back
+  by value, and that restoring an omitted `resource` lets the same row commit.
+  `resource` is outside the columns
+  `events.bySession` returns, so the stored hook point is pinned where it is
+  durable: a `DoltStore` integration case reads the row back with one direct
+  `SELECT` and asserts its `resource` is the value the evaluation wrote.
+
 - **The `policy_decision` event type and the helper that projects a decision
   record onto its columns.** Workbench decides whether an operation may run in
   three places - a native tool call, a tool call bridged from Codex, and an ACP
@@ -1317,6 +1374,23 @@ README are tracked separately in its Revision history section.
   scope. The plan and the approver's verdict ride on the internal per-invocation
   record, which nothing reads yet; a call whose executor throws rethrows and
   returns no record.
+- **The Codex ChatGPT route runs on `@agentclientprotocol/codex-acp` 2.14.1
+  (`BIT-1060`).** `prototype/package.json` and `CODEX_ACP_VERSION` move from
+  `2.12.1` to `2.14.1`; `package-lock.json` resolves the adapter's
+  `@openai/codex` `^0.177.3` range to `0.177.3` (up from `0.172.0`) and its
+  `@agentclientprotocol/sdk` `~2.14.0` range to `2.14.0` (up from `2.9.1`),
+  while the runtime's own `@agentclientprotocol/sdk` pin stays at `2.12.0`.
+  Manual inspection of the `2.14.1` `dist/index.js` bundle confirmed unchanged
+  ACP v1, `session/load`, and `sessionCapabilities.systemPrompt` advertisement,
+  `INITIAL_AGENT_MODE` (`workspace-write`), `authentication/status` (`chat-gpt`),
+  `_meta.terminal_output_delta` / `_meta.terminal_exit` metadata keys,
+  `CODEX_CONFIG` `mcp_servers` projection, `CODEX_SAVED_APPROVAL_OPTION_IDS`,
+  and `McpToolReporter`'s `{server, tool, arguments}` raw-input shape.
+  `McpToolReporter` changed its emitted title from `mcp.<server>.<tool>` to
+  `<server>: <tool>`; `acp-tool-evidence.ts` retains that title while redacting
+  arguments and results when `rawInput` carries `{server, tool, arguments}`
+  (covered with an arbitrary server name and a non-MCP control in
+  `prototype/src/acp-tool-evidence.test.ts`).
 
 - **The Tier 0 local default moves from `llama.cpp` to oMLX (`BIT-1047`).**
   Added `"omlx"` to `openAICompatibleLocalProviders`
