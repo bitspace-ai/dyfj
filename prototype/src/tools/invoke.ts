@@ -166,7 +166,20 @@ async function runCommand<TResult>(
     containment === undefined ? policyContext : { ...policyContext, containment },
   );
   if (policy.decision === "deny") {
+    // The plan is attached to a denial too, so the decision a later change
+    // records exists on every path the policy decided. Planning a denial reads
+    // nothing past the verdict - no argument value, no registry, no containment
+    // scope, no scoping declaration - so attaching it adds no read the inline
+    // flow did not make, and the refusal and its basis are the ones it always
+    // returned.
     return {
+      plan: planToolCallDecision(
+        command,
+        call,
+        policy,
+        containment,
+        policyContext,
+      ),
       result: {
         decision: "deny",
         authzBasis: policy.authzBasis,

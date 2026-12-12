@@ -154,36 +154,6 @@ function parseSlot(argsSlot: string): unknown {
 }
 
 /**
- * Element 1's value when it rendered as an object, `undefined` otherwise.
- *
- * `scopeValues` reads own properties, so a slot that rendered as `null`, a
- * string or a number has no scoping values to state - which is a fact about the
- * evidence, not a reason to refuse the call.
- */
-function slotRecord(argsSlot: string): Record<string, unknown> | undefined {
-  const parsed = parseSlot(argsSlot);
-  return typeof parsed === "object" && parsed !== null
-    ? parsed as Record<string, unknown>
-    : undefined;
-}
-
-/**
- * The digest of the values a key compared, from element 1's own text.
- *
- * `argumentsDigest` reads the value it is given, so handing it the live
- * selection would read nested properties again - after the tuple already
- * rendered them, and possibly to a different answer or a throw. The slot's text
- * is the stable representation of what the key compared; digesting that
- * describes the same values with no second read of the call's arguments.
- *
- * Its answer is `""` - the contract's "not comparable" - exactly when that text
- * cannot be digested, which is the same budget the raw values were held to.
- */
-function digestOfRendered(argsSlot: string): string {
-  return argumentsDigest(parseSlot(argsSlot));
-}
-
-/**
  * The key a session grant matches: the command id and every argument (or only
  * `grantArguments` when the command scopes grants to specific parameters), with
  * object keys sorted so argument order does not matter. Values must match
@@ -298,6 +268,21 @@ export function planToolCallDecision(
   containment: ContainmentVerdict | undefined,
   policyContext: CommandPolicyContext,
 ): ToolCallPlan {
+  // A `deny` stands on the policy's own verdict, so nothing else is read for
+  // one: not the `mode` the opt-in check would read, not the registry, not the
+  // containment scope, not the scoping declaration, and no argument value. The
+  // command's inline flow returned the policy's refusal before it computed any
+  // of it, and a deny that could throw on an argument or a declaration would
+  // refuse a call the inline flow simply refused.
+  if (policy.decision === "deny") {
+    return {
+      outcome: "deny",
+      authority: authorityForBasis(policy.authzBasis),
+      basis: policy.authzBasis,
+      reason: policy.reason,
+      optedIn: false,
+    };
+  }
   // Host execution needs both a declared eligible mode and the operator's
   // explicit opt-in. The opt-in permits an offer; it never creates a grant.
   const mode = call.arguments.mode;
@@ -320,29 +305,23 @@ export function planToolCallDecision(
   // scoping declaration is copied once for both uses. Reading either a second
   // time is what let a value or a name answer differently between the key and
   // its evidence - or throw where the first read succeeded, refusing a call the
-  // operator could still have answered. A refused call offers nothing, and
-  // `invoke.ts` returns before acting on the plan, so a `deny` renders no
-  // arguments at all: this is the read the inline flow made too.
-  const rendered = grants === undefined || scope === null ||
-      policy.decision === "deny"
+  // operator could still have answered.
+  //
+  // The key names the call's id, not the registry's copy of it: an approval is
+  // stored under the id the caller sent, and the runtime's own `sessionGrantKey`
+  // has always been built from it. A registry that answers a lookup with a
+  // command carrying another id (an alias, a projection) must not let a grant
+  // recorded for one id cover the other.
+  const rendered = grants === undefined || scope === null
     ? undefined
     : renderGrant(
-      command.id,
+      call.commandId,
       call.arguments,
       optedIn ? undefined : command.grantArguments,
       optedIn,
       scope,
     );
 
-  if (policy.decision === "deny") {
-    return {
-      outcome: "deny",
-      authority: authorityForBasis(policy.authzBasis),
-      basis: policy.authzBasis,
-      reason: policy.reason,
-      optedIn,
-    };
-  }
   if (policy.decision === "allow") {
     return {
       outcome: "allow",
@@ -370,7 +349,7 @@ export function planToolCallDecision(
   // that scope is a string or absent, which is why this narrows it once.
   const offered = rendered === undefined || scope === null
     ? undefined
-    : grantOfferOf(command, rendered, scope, optedIn);
+    : grantOfferOf(call.commandId, rendered, scope, optedIn);
   return {
     outcome: "ask",
     authority: authorityForBasis(policy.authzBasis),
@@ -407,7 +386,7 @@ export function planToolCallDecision(
  * an undescribable call still reaches the operator.
  */
 function grantOfferOf(
-  command: CommandDefinition,
+  commandId: string,
   rendered: RenderedGrant,
   scope: string | undefined,
   optedIn: boolean,
@@ -417,16 +396,23 @@ function grantOfferOf(
     : rendered.names === undefined
     ? "exact_call" as const
     : "arguments" as const;
-  const record = slotRecord(rendered.argsSlot);
+  // Element 1 is parsed once, and both uses read that value: the scoping values
+  // from it, and an `exact_call` digest of it. Parsing the slot again for the
+  // digest would read nothing new - the text is fixed - so it would only pay to
+  // walk the same value twice. `argumentsDigest` treats the parsed value exactly
+  // as it treated the parse it was given before, including its `""` answer for
+  // a value past the canonical serializer's budget.
+  const slot = parseSlot(rendered.argsSlot);
+  const record = typeof slot === "object" && slot !== null
+    ? slot as Record<string, unknown>
+    : undefined;
   return {
     kind,
-    commandId: command.id,
+    commandId,
     values: record === undefined
       ? {}
       : scopeValues(record, rendered.names),
-    ...(kind === "exact_call"
-      ? { argsDigest: digestOfRendered(rendered.argsSlot) }
-      : {}),
+    ...(kind === "exact_call" ? { argsDigest: argumentsDigest(slot) } : {}),
     ...(scope === undefined ? {} : { containment: scope }),
     expires: "session_end",
   };

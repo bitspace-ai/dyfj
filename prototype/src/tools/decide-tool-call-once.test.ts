@@ -15,6 +15,7 @@ import {
   ask,
   call,
   command,
+  deny,
   session,
   UNATTESTED,
 } from "../../testing/builders/tool-call.ts";
@@ -301,5 +302,123 @@ describe("planToolCallDecision: one read of the declaration's names", () => {
     assert.equal(counted.reads(), 0, "an ineligible call reads no name");
     assert.equal(plan.grantKey, undefined);
     assert.equal(plan.grantOffer, undefined);
+  });
+});
+
+describe("planToolCallDecision: the key names the id the call declared", () => {
+  // The runtime's own key is built from `call.commandId`, the id the caller
+  // sent and the registry resolved. A registry may answer a lookup with a
+  // command that carries another id - an alias, a projection, a future
+  // dispatcher - and building the key from `command.id` then names a different
+  // call than the one to be run: the grant recorded for the alias would match
+  // the aliased id, and two different calls would share one approval.
+  const aliased = command({ id: "bash" });
+  const aliasCall = call({ command: "ls" }, "run-shell");
+
+  it("builds the key and the offer from the id the call declared", () => {
+    const plan = planToolCallDecision(
+      aliased,
+      aliasCall,
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(plan.grantKey, '["run-shell",{"command":"ls"}]');
+    assert.equal(plan.grantOffer?.commandId, "run-shell");
+  });
+
+  it("does not let an alias's grant cover the id it aliases", () => {
+    const context = session();
+    const aliasPlan = planToolCallDecision(
+      aliased,
+      aliasCall,
+      ask("policy:ask:default"),
+      undefined,
+      context,
+    );
+    assert.ok(aliasPlan.grantKey !== undefined);
+    context.held.add(aliasPlan.grantKey);
+
+    const named = planToolCallDecision(
+      aliased,
+      call({ command: "ls" }, "bash"),
+      ask("policy:ask:default"),
+      undefined,
+      context,
+    );
+    assert.equal(named.outcome, "ask", "the aliased id asks on its own");
+    assert.equal(named.grantKey, '["bash",{"command":"ls"}]');
+  });
+});
+
+describe("planToolCallDecision: a denied call reads nothing else", () => {
+  // A `deny` stands on the policy's verdict, so the plan has nothing to look
+  // up: no argument value (the opt-in check reads `mode`), no registry, no
+  // containment scope and no scoping declaration. A deny that reached for any
+  // of them could throw where the inline flow simply refused the call.
+  it("reads no argument, registry, containment scope or declaration", () => {
+    let argumentReads = 0;
+    const watchedArguments = new Proxy({} as Record<string, unknown>, {
+      get: (_target, key) => {
+        argumentReads += 1;
+        throw new Error(`argument ${String(key)} was read`);
+      },
+      ownKeys: () => {
+        argumentReads += 1;
+        throw new Error("the argument keys were read");
+      },
+      getOwnPropertyDescriptor: () => {
+        argumentReads += 1;
+        throw new Error("an argument descriptor was read");
+      },
+    });
+    const consulted: string[] = [];
+    const context = session({
+      held: {
+        has: (key) => {
+          consulted.push(key);
+          return true;
+        },
+        add: (key) => void consulted.push(key),
+      },
+    });
+    let declarationReads = 0;
+    const declared = command();
+    Object.defineProperty(declared, "grantArguments", {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        declarationReads += 1;
+        throw new Error("the scoping declaration was read");
+      },
+    });
+    const escapingContainment = new Proxy(
+      { status: "sandboxed", backend: "srt" } as Record<string, unknown>,
+      {
+        get: () => {
+          throw new Error("the containment verdict was read");
+        },
+      },
+    );
+
+    const plan = planToolCallDecision(
+      declared,
+      call(watchedArguments),
+      deny("policy:deny:invalid-arguments", "the arguments are invalid"),
+      escapingContainment as never,
+      context,
+    );
+
+    assert.equal(plan.outcome, "deny");
+    assert.equal(plan.basis, "policy:deny:invalid-arguments");
+    assert.equal(plan.reason, "the arguments are invalid");
+    assert.equal(plan.authority, "rule");
+    assert.equal(plan.optedIn, false);
+    assert.equal(plan.grantKey, undefined);
+    assert.equal(plan.grantOffer, undefined);
+    assert.equal(plan.grantRegistry, undefined);
+    assert.equal(argumentReads, 0, "no argument value is read for a deny");
+    assert.deepEqual(consulted, [], "the registry is never read for a deny");
+    assert.equal(declarationReads, 0, "no declaration is read for a deny");
   });
 });

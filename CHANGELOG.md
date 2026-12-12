@@ -1367,7 +1367,17 @@ README are tracked separately in its Revision history section.
   read once, for the key's scope and the offer's kind and values alike, and its
   names are copied once and both uses read that copy, so a declaration - or a
   name inside one - that changed or threw between reads cannot describe two
-  grants or refuse a call the operator could still have answered.
+  grants or refuse a call the operator could still have answered. The key and
+  the offer name the id the call declared (`call.commandId`), which is the id the
+  runtime's own key has always used, so a registry that answers a lookup with a
+  command carrying another id - an alias, a projection - cannot make one call's
+  grant cover another. A denial carries a plan too, so the decision exists on
+  every path the policy decided: the planner returns that plan before reading
+  anything else, so a denied call reads no argument value, no session registry,
+  no containment scope and no scoping declaration, and its refusal, basis and
+  reason are unchanged. Attaching a denial's plan in `invoke.ts` therefore adds
+  no read the inline flow did not make, and a pre-flight refusal and an unknown
+  command still return before the planner runs.
   A call that reached the prompt before still reaches it, and the tests that pin
   that (`invoke.test.ts`, `invoke-grants.test.ts`, `policy.test.ts` and the
   bridge tests) pass, with new `invoke-grants.test.ts` and
@@ -1375,8 +1385,12 @@ README are tracked separately in its Revision history section.
   single registry read, one tuple render serving both the key and the offer,
   a nested accessor that changes or throws on a second read, one read of the
   scoping declaration and of the names inside it, the key's own slot rendering
-  for a record whose `toJSON` declines, and the digest's `""` only for compared
-  values over the serializer's budget. The planner's cases are split by subject
+  for a record whose `toJSON` declines, the key and offer naming the declared
+  id so an alias's grant covers nothing else, a denial that reads nothing, and
+  the digest's `""` only for compared values over the serializer's budget. An
+  `exact_call` offer parses element 1 once and both its scoping values and its
+  digest read that value, so the offer walks the slot once. The planner's cases
+  are split by subject
   across `decide-tool-call.test.ts` (the decision),
   `decide-tool-call-evidence.test.ts` (the offer's contract form) and
   `decide-tool-call-once.test.ts` (the inputs read once), over shared builders

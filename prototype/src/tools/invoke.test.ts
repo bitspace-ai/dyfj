@@ -6,7 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { EventInsert } from "../store/mod.ts";
-import type { CommandCall, CommandDefinition } from "./definition.ts";
+import type {
+  CommandCall,
+  CommandDefinition,
+  SessionGrants,
+} from "./definition.ts";
 import { createCommandRegistry } from "./registry.ts";
 import {
   approvalDeniedReason,
@@ -563,6 +567,57 @@ describe("invokeCommand", () => {
       authzBasis: "policy:deny:invalid-arguments",
     });
     assert.strictEqual(executed, false);
+  });
+
+  it("a denied call carries a plan, and is still refused for the same reason", async () => {
+    // The decision a later change records exists on the denied path too, so the
+    // plan is attached there as well. Attaching it must add no read the inline
+    // flow did not make: a deny stands on the policy's verdict, so the planner
+    // reads no session registry and no scoping declaration for one (the
+    // planner's own case pins that it reads no argument value either - the
+    // durable failure reason below is the pre-existing redaction path, which
+    // does read the call's arguments). The refusal, its basis and the fact that
+    // the executor never runs are unchanged.
+    let executed = false;
+    const denied = readCommand({
+      permission: { effects: [], defaultDecision: "deny", resources: [] },
+      executor: () => {
+        executed = true;
+        return Promise.resolve("should not happen");
+      },
+    });
+    Object.defineProperty(denied, "grantArguments", {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        throw new Error("the scoping declaration was read");
+      },
+    });
+    const registry = createCommandRegistry([denied]);
+    const consulted: string[] = [];
+    const context: {
+      readonly sessionGrants: SessionGrants;
+    } = {
+      get sessionGrants(): SessionGrants {
+        consulted.push("registry");
+        throw new Error("the session registry was read");
+      },
+    };
+
+    const result = await invokeCommand(
+      registry,
+      call({ slug: "project_dyfj" }),
+      () => Promise.resolve({ decision: "approve" }),
+      context,
+    );
+
+    assert.partialDeepStrictEqual(result, {
+      decision: "deny",
+      authzBasis: "policy:deny:default",
+      isError: true,
+    });
+    assert.equal(executed, false, "the executor never runs");
+    assert.deepEqual(consulted, [], "the registry is never read");
   });
 });
 

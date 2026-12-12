@@ -15,12 +15,14 @@
   `planToolCallDecision` (`prototype/src/tools/decide-tool-call.ts`) plans a
   tool call's pre-approval outcome - the grant lookup, its key, and the contract
   form of the grant an approval would offer - and `invoke.ts` acts on it. It
-  reaches every call that gets as far as the approval path: a known command
-  whose policy verdict is `allow` or `ask` and whose pre-flight check passed.
-  A denied call, an unknown command and a failed pre-check return before it, as
-  they did when the computation sat inline. It writes nothing, and leaves the
-  operator's answer and the final basis to the approval path. The rest lands in
-  later changes.
+  reaches every call the policy has decided: a known command whose verdict is
+  `allow`, `ask` or `deny` now carries a plan, and a denial's plan stands on the
+  policy's own verdict with nothing else read for it. A pre-flight check still
+  runs before the plan on an `allow` or `ask`, and a failed pre-check and an
+  unknown command still return before the planner runs at all, as they did when
+  the computation sat inline. It writes nothing, and leaves the operator's
+  answer and the final basis to the approval path. The rest lands in later
+  changes.
 - Tracker: BIT-1001
 
 ## Context
