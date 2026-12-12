@@ -1371,10 +1371,12 @@ README are tracked separately in its Revision history section.
   the offer name the id the call declared (`call.commandId`), which is the id the
   runtime's own key has always used, so a registry that answers a lookup with a
   command carrying another id - an alias, a projection - cannot make one call's
-  grant cover another. The id is read once, at the render, and the offer reads
-  the value carried beside the key, so an accessor that answered differently for
-  a second read could neither describe another call nor throw after the key was
-  built. A denial carries a plan too, so the decision exists on
+  grant cover another. The reads happen in the order the inline flow made them -
+  the opt-in mode, the scoping declaration, the selection over
+  `call.arguments`, then the call's id - and the id is read once, after the
+  selection and before the tuple is serialized, with the offer reusing that
+  value, so an accessor that answered differently for a later read could neither
+  describe another call nor throw after the key was built. A denial carries a plan too, so the decision exists on
   every path the policy decided: the planner returns that plan before reading
   anything else, so a denied call reads no argument value, no session registry,
   no containment scope and no scoping declaration, and its refusal, basis and
@@ -1397,9 +1399,11 @@ README are tracked separately in its Revision history section.
   digest read that value, so the offer walks the slot once. The planner's cases
   are split by subject
   across `decide-tool-call.test.ts` (the decision),
-  `decide-tool-call-evidence.test.ts` (the offer's contract form) and
-  `decide-tool-call-once.test.ts` (the inputs read once), over shared builders
-  in `prototype/testing/builders/tool-call.ts`. The planner asks nobody and
+  `decide-tool-call-evidence.test.ts` (the offer's contract form),
+  `decide-tool-call-once.test.ts` (the inputs read once) and
+  `decide-tool-call-order.test.ts` (the order of the reads, compared with the
+  helper's own sequence), over shared builders in
+  `prototype/testing/builders/tool-call.ts`. The planner asks nobody and
   decides nothing past the pre-approval outcome: `runApproved` still resolves an
   `ask` through the approver and chooses the final basis from the answer's
   scope. The plan and the approver's verdict ride on the internal per-invocation

@@ -51,23 +51,22 @@ import {
  * defines own data properties, which is also what keeps a `__proto__` argument
  * an ordinary entry rather than the result's prototype.
  *
- * It is selected once, into the tuple the key is rendered from: the offer's
- * values are read back out of that render rather than from the call's arguments
- * again, so a second read cannot make the evidence disagree with the key it is
- * evidence for, and cannot throw where the first read did not and so refuse a
- * call the operator could still have answered.
+ * It is main's own expression taking the call, so the reads of `call.arguments`
+ * - which key set, which names are present, which values - happen in main's
+ * order and count. The offer's values come back out of the render this
+ * selection is serialized in, never from a second read.
  */
 function selectedArguments(
-  arguments_: Record<string, unknown>,
-  grantArguments: readonly string[] | undefined,
+  call: CommandCall,
+  names: readonly string[] | undefined,
 ): Record<string, unknown> {
-  const keys = grantArguments === undefined
-    ? Object.keys(arguments_).sort()
-    : [...grantArguments].sort();
+  const keys = names === undefined
+    ? Object.keys(call.arguments).sort()
+    : names;
   return Object.fromEntries(
-    keys.filter((key) => Object.hasOwn(arguments_, key)).map((key) => [
+    keys.filter((key) => Object.hasOwn(call.arguments, key)).map((key) => [
       key,
-      arguments_[key],
+      call.arguments[key],
     ]),
   );
 }
@@ -112,24 +111,33 @@ interface RenderedGrant {
  * begins after the first comma and ends at the closing bracket, or at the last
  * comma before the scope's own text.
  *
- * The scoping declaration is read once, here, and copied: both the selection
- * and the offer's values read that copy, so a name that answered once and threw
- * or changed afterwards cannot make the evidence disagree with the key, nor
- * refuse a call the operator could still have answered.
+ * The scoping declaration is read once, here, and copied, so a name that
+ * answered once and threw or changed afterwards cannot make the evidence
+ * disagree with the key nor refuse a call the operator could still have
+ * answered. The call's id is read here too, after the selection and before the
+ * serialization, which is where main's `JSON.stringify([call.commandId, ...])`
+ * read it: one read, and the offer reuses the value.
  */
 function renderGrant(
-  commandId: string,
-  arguments_: Record<string, unknown>,
+  call: CommandCall,
   declared: readonly string[] | undefined,
   optedIn: boolean,
   scope: string | undefined,
 ): RenderedGrant {
+  // Main's `[...grantArguments].sort()`: the declaration's names are copied and
+  // sorted once, here, and that one snapshot is what the selection and the
+  // offer's values both read.
   const names = optedIn
     ? ["mode"] as readonly string[]
     : declared === undefined
     ? undefined
-    : [...declared];
-  const selection = selectedArguments(arguments_, names);
+    : [...declared].sort();
+  const selection = selectedArguments(call, names);
+  // Main read the call's id here: after the selection was built, inside the
+  // tuple it serialized. Reading it once at this point keeps that order, and the
+  // offer beside the key reuses this value rather than reading the property
+  // again.
+  const commandId = call.commandId;
   const idText = JSON.stringify(commandId);
   const scopeText = scope === undefined ? undefined : JSON.stringify(scope);
   const key = JSON.stringify(
@@ -165,24 +173,18 @@ function parseSlot(argsSlot: string): unknown {
  * object keys sorted so argument order does not matter. Values must match
  * exactly, so `npm test` does not cover `npm test; rm x`.
  *
- * Bytes are unchanged from the flow that computed this inline in `invoke.ts`.
- * It is the planner's own render without the opt-in scope and without the
- * evidence: the exporter renders the same tuple through the same function the
- * plan does, so a key the runtime matches and a key the plan offers cannot
- * disagree.
+ * Bytes are unchanged from the flow that computed this inline in `invoke.ts`,
+ * and so is the order of the reads that build them. It is the planner's own
+ * render without the opt-in scope and without the evidence: the exporter
+ * renders the same tuple through the same function the plan does, so a key the
+ * runtime matches and a key the plan offers cannot disagree.
  */
 export function sessionGrantKey(
   call: CommandCall,
   scope?: string,
   grantArguments?: readonly string[],
 ): string {
-  return renderGrant(
-    call.commandId,
-    call.arguments,
-    grantArguments,
-    false,
-    scope,
-  ).key;
+  return renderGrant(call, grantArguments, false, scope).key;
 }
 
 /**
@@ -265,7 +267,8 @@ export interface ToolCallPlan {
  * key and the offer, and one snapshot of the scoping names serves the selection
  * and the evidence alike, so neither can disagree with the key it describes and
  * neither can throw on a second read and refuse a call the operator could still
- * have answered.
+ * have answered. The reads happen in main's order: the call's arguments for the
+ * opt-in check, the scoping declaration, the selection, then the call's id.
  */
 export function planToolCallDecision(
   command: CommandDefinition,
@@ -321,8 +324,7 @@ export function planToolCallDecision(
   const rendered = grants === undefined || scope === null
     ? undefined
     : renderGrant(
-      call.commandId,
-      call.arguments,
+      call,
       optedIn ? undefined : command.grantArguments,
       optedIn,
       scope,
