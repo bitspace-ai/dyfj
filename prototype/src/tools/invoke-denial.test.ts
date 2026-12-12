@@ -1,7 +1,7 @@
 // The caller's view of a denied tool call (`invoke.ts`): the refusal is the one
-// the inline flow returned, and deciding it reads no session grant. The plan the
-// denial carries is the planner's own concern and is pinned there
-// (`decide-tool-call-once.test.ts`); this file pins what a caller observes.
+// the inline flow returned, and the caller sees no session grant read. The
+// planner's own reading for a denial is pinned in `decide-tool-call-once.test.ts`;
+// this file pins what a caller observes.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

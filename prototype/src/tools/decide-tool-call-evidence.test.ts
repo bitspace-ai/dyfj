@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
 import { ask, call, command, session } from "../../testing/builders/tool-call.ts";
 import { MAX_CANONICAL_JSON_CHARACTERS } from "../kernel/mod.ts";
+import { canonicalJson } from "../kernel/canonical-json.ts";
 import { argumentsDigest } from "./policy-decision.ts";
 import { planToolCallDecision, sessionGrantKey } from "./decide-tool-call.ts";
 
@@ -105,6 +106,76 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
     }
   });
 
+  it("digests the values when a long slot's own text is not its content", () => {
+    // The slot's length is not the size the canonical serializer works on:
+    // `JSON.stringify` renders a raw JSON number verbatim, so a number written
+    // as `1.` followed by thousands of zeros is a long slot that parses to the
+    // number 1 and canonically renders as `1`. A guard that measured the slot's
+    // length alone would call this over budget and report `""` where a real
+    // digest exists, so the guard measures the slot's string content instead.
+    const raw = (text: string): unknown =>
+      (JSON as unknown as { rawJSON(value: string): unknown }).rawJSON(text);
+    const arguments_ = { payload: raw(`1.${"0".repeat(65_536)}`) };
+    const parsed = { payload: 1 };
+    assert.equal(argumentsDigest(parsed).length, 64, "the fixture can be digested");
+    assert.ok(
+      JSON.stringify(arguments_).length > MAX_CANONICAL_JSON_CHARACTERS,
+      "the slot's own text is past the budget",
+    );
+
+    const plan = planToolCallDecision(
+      command(),
+      call(arguments_),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(plan.outcome, "ask");
+    assert.equal(
+      plan.grantOffer?.argsDigest,
+      argumentsDigest(parsed),
+      "the digest of the values, not of the slot's text",
+    );
+    assert.ok(
+      plan.grantKey?.includes('"payload":1.000'),
+      "the key still compares the text main compared",
+    );
+  });
+
+  it("still digests a slot made long by escapes rather than by content", () => {
+    // The other direction of the same distinction: a string can be written with
+    // an escape for every character, so its slot is six times its content and
+    // past the budget in text while its decoded content is far under it. The
+    // bound counts decoded characters and skips escapes, so this slot is parsed
+    // and digested normally instead of being reported as `""`.
+    const raw = (text: string): unknown =>
+      (JSON as unknown as { rawJSON(value: string): unknown }).rawJSON(text);
+    const arguments_ = { payload: raw(`"${"\\u0041".repeat(20_000)}"`) };
+    const parsed = JSON.parse(JSON.stringify(arguments_)) as unknown;
+    assert.ok(
+      JSON.stringify(arguments_).length > MAX_CANONICAL_JSON_CHARACTERS,
+      "the slot's own text is past the budget",
+    );
+    assert.ok(
+      canonicalJson(parsed) !== undefined,
+      "the values themselves are within the budget",
+    );
+
+    const plan = planToolCallDecision(
+      command(),
+      call(arguments_),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(
+      plan.grantOffer?.argsDigest,
+      argumentsDigest(parsed),
+      "a real digest of the values the key compared",
+    );
+    assert.equal(plan.grantOffer?.argsDigest?.length, 64);
+  });
+
   it("parses an exact call's slot that is exactly the canonical budget", () => {
     // The budget is a ceiling, not a limit to stay under: a slot of exactly
     // `MAX_CANONICAL_JSON_CHARACTERS` characters is one the canonical
@@ -137,18 +208,28 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
   });
 
   it("still keeps a scoped grant's values when its slot is over the budget", () => {
-    // The guard is an `exact_call` one. An `arguments` offer states the
+    // The shortcut is an `exact_call` one. An `arguments` offer states the
     // declared values it covers, so its slot is read whatever its size: a large
-    // argument the command does not scope on cannot empty the offer.
+    // argument the command does not scope on cannot empty the offer. Both names
+    // are declared, so the oversized value is inside the selection and the slot
+    // really is over the budget - asserted, not assumed - while the small
+    // declared value comes through beside it.
+    const arguments_ = { child: "BIT-1005", payload: "x".repeat(70_000) };
     const plan = planToolCallDecision(
-      command({ grantArguments: ["child"] }),
-      call({ child: "BIT-1005", payload: "x".repeat(70_000) }),
+      command({ grantArguments: ["child", "payload"] }),
+      call(arguments_),
       ask("policy:ask:default"),
       undefined,
       session(),
     );
     assert.equal(plan.grantOffer?.kind, "arguments");
-    assert.deepEqual(plan.grantOffer?.values, { child: "BIT-1005" });
+    assert.ok(
+      (plan.grantKey?.length ?? 0) > MAX_CANONICAL_JSON_CHARACTERS,
+      "the selected slot is over the budget",
+    );
+    assert.equal(plan.grantOffer?.values.child, "BIT-1005");
+    assert.equal(plan.grantOffer?.values.payload, undefined);
+    assert.equal(plan.grantOffer?.argsDigest, undefined);
   });
 
   it("still matches a held grant and still asks without one", () => {

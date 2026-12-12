@@ -9,17 +9,15 @@
  * and so a later change can record that plan without re-deriving it. Every basis
  * string, every outcome and every grant key it reports is the one the runtime
  * produced before this module existed. The grant an approval would *offer* is
- * new: evidence beside the key, prepared here so a later recorder has it. Audit
- * evidence is not authority: where it cannot be produced the plan states what it
- * can rather than throwing, because nobody is asked before the planner runs and
- * the operator could still answer.
+ * new: evidence beside the key, prepared here for a later recorder. Audit
+ * evidence is not authority, and nothing here throws for a value it cannot
+ * describe: the operator could still answer.
  *
  * The plan is a decision point, not a decision: an `ask` becomes an `allow` or
  * a `deny` only once an approver answers (`runApproved`), and this module never
  * asks anyone or writes anything. The registry the plan read travels back on the
- * plan so the approval path writes an approved grant to that store rather than
- * to a second read of it; that field is live state, not evidence, and never
- * belongs to the contract form of a grant.
+ * plan so the approval path writes an approved grant to that store; that field
+ * is live state, not evidence, and has no part in the contract form of a grant.
  */
 
 import type {
@@ -115,16 +113,12 @@ interface RenderedGrant {
  * comma before the scope's own text.
  *
  * The scoping declaration is read here, once, and its names copied: the
- * selection and the offer both read that copy, so a name that answered once and
- * threw afterwards cannot stop a call the operator could still have answered.
- * The call's id is read here too, after the selection and before the
- * serialization, which is where main's `JSON.stringify([call.commandId, ...])`
- * read it; the offer reuses that value.
- *
- * This is the whole of planning's once-only reading. It does not cover duplicate
- * declared names, which are still read once per occurrence, a shared nested
- * object whose accessors run once per occurrence, or `invoke.ts`'s own later
- * reads of the call's id.
+ * selection and the offer both read that copy. The call's id is read here too,
+ * after the selection and before the serialization, which is where main's
+ * `JSON.stringify([call.commandId, ...])` read it; the offer reuses that value.
+ * Duplicate declared names are still read once per occurrence, a shared nested
+ * object still has its accessors evaluated once per occurrence, and
+ * `invoke.ts` still reads the call's id again for the prompt.
  */
 function renderGrant(
   call: CommandCall,
@@ -173,6 +167,47 @@ function parseSlot(argsSlot: string): unknown {
   } catch {
     return argsSlot;
   }
+}
+
+/**
+ * Whether a rendered slot's quoted text alone is already past the canonical
+ * character budget, and so cannot be canonically serialized however it parses.
+ *
+ * The bound is the characters inside quoted strings that are not part of an
+ * escape sequence. Each is one decoded character, and `canonicalJson` writes at
+ * least one character per decoded character, whether as a key or as a value, so
+ * a slot whose strings alone exceed the budget is refused by the serializer
+ * whatever else it holds. Escapes decode to one character or, for a surrogate
+ * pair, two, and are skipped rather than counted, which keeps the bound on the
+ * low side: a slot it clears is still parsed and digested.
+ *
+ * Nothing here is parsed, unescaped or re-serialized; the scan stops the moment
+ * the count passes the budget, so a multi-megabyte argument costs one linear
+ * pass and no allocation of its content.
+ */
+function quotedTextOverBudget(slot: string): boolean {
+  let count = 0;
+  let inString = false;
+  for (let index = 0; index < slot.length; index += 1) {
+    const character = slot[index];
+    if (!inString) {
+      if (character === '"') inString = true;
+      continue;
+    }
+    if (character === "\\") {
+      // `\uXXXX` is six characters of text and one decoded character; every
+      // other escape is two characters of text and one.
+      index += slot[index + 1] === "u" ? 5 : 1;
+      continue;
+    }
+    if (character === '"') {
+      inString = false;
+      continue;
+    }
+    count += 1;
+    if (count > MAX_CANONICAL_JSON_CHARACTERS) return true;
+  }
+  return false;
 }
 
 /**
@@ -270,20 +305,16 @@ export interface ToolCallPlan {
  * Eligibility decides whether the registry and the key are read at all; the
  * containment scope decides what an ordinary grant is scoped to. A gate mode's
  * opt-in skips both the scope and the `grantArguments` declaration: its grant is
- * scoped to `"operator-opt-in"` whatever the containment says, and its key
- * selects the mode. An ordinary grant under an unattested containment has no
- * scope, so it is neither looked up nor offered.
+ * scoped to `"operator-opt-in"` and its key selects the mode. An ordinary grant
+ * under an unattested containment has no scope, so it is neither looked up nor
+ * offered.
  *
  * `command.grantArguments` narrows both the key and the offer to the declared
- * arguments, so an approval covers later calls whose selected arguments render
- * the same; an undeclared list means the whole selected argument set must match.
+ * arguments; an undeclared list means the whole selected set must match.
  *
- * The argument values are read at the key, and only where a key is built. The
- * `mode` the opt-in check reads is read for every call that is not denied, even
- * one that turns out to have no key. One render of the grant tuple serves both
- * the key and the offer, and one snapshot of the scoping names serves the
- * selection and the evidence alike, so the evidence describes the key's own
- * render and one read of a name cannot disagree with another. The reads happen
+ * The argument values are read at the key, and only where a key is built; the
+ * `mode` the opt-in check reads is read for every call that is not denied. One
+ * render of the grant tuple serves both the key and the offer. The reads happen
  * in main's order: the call's arguments for the opt-in check, the scoping
  * declaration, the selection, then the call's id.
  */
@@ -294,12 +325,11 @@ export function planToolCallDecision(
   containment: ContainmentVerdict | undefined,
   policyContext: CommandPolicyContext,
 ): ToolCallPlan {
-  // A `deny` stands on the policy's own verdict, so nothing else is read for
-  // one: not the `mode` the opt-in check would read, not the registry, not the
-  // containment scope, not the scoping declaration, and no argument value. The
-  // command's inline flow returned the policy's refusal before it computed any
-  // of it, and a deny that could throw on an argument or a declaration would
-  // refuse a call the inline flow simply refused.
+  // A `deny` stands on the policy's own verdict, so the plan returns here and
+  // this function reads nothing else for it: not the `mode` the opt-in check
+  // would read, not the registry, not the containment scope, not the scoping
+  // declaration, and no argument value. The inline flow returned the policy's
+  // refusal before it computed any of it.
   if (policy.decision === "deny") {
     return {
       outcome: "deny",
@@ -321,15 +351,12 @@ export function planToolCallDecision(
     : undefined;
   const scope = optedIn ? "operator-opt-in" : grantScope(containment);
   // The arguments are read here, at the key, and only when there is a key to
-  // build: an eligible call under a scope that admits one. Eligibility is
-  // decided above, so a call with no registry, or one whose ordinary grant has
-  // no scope to be made under, selects no argument value at all. The `mode`
-  // above is the one argument read every non-denied call makes.
+  // build: an eligible call under a scope that admits one. The `mode` above is
+  // the one argument read every non-denied call makes.
   //
   // One render serves the key and every statement derived from it: the tuple is
   // rendered once as the array the runtime has always compared, and the offer's
-  // values and digest are read out of element 1 of that render. Reading a value
-  // or a name a second time is what let the key and its evidence disagree.
+  // values and digest are read out of element 1 of that render.
   //
   // The key names the call's id, not the registry's copy of it: an approval is
   // stored under the id the caller sent, and the runtime's own `sessionGrantKey`
@@ -356,8 +383,7 @@ export function planToolCallDecision(
   if (rendered !== undefined && grants?.has(rendered.key) === true) {
     // A grant the operator made covers this call: its whole selected argument
     // set for an ordinary key, or only the declared names when the command
-    // scopes its grants, so a scoped grant can cover a call with other
-    // arguments alongside them.
+    // scopes its grants.
     const basis = optedIn
       ? "policy:allow:operator-opt-in-session-grant"
       : "policy:allow:session-grant";
@@ -370,9 +396,8 @@ export function planToolCallDecision(
       grantRegistry: grants,
     };
   }
-  // `null` is the unattested verdict's scope, and it produces no render at all,
-  // so an offer here is made under a real scope. `rendered` exists only where
-  // that scope is a string or absent, which is why this narrows it once.
+  // `null` is the unattested verdict's scope, and it produces no render, so an
+  // offer here is made under a real scope.
   const offered = rendered === undefined || scope === null
     ? undefined
     : grantOfferOf(rendered, scope, optedIn);
@@ -422,18 +447,20 @@ function grantOfferOf(
     : rendered.names === undefined
     ? "exact_call" as const
     : "arguments" as const;
-  // An `exact_call` digest of a slot past the canonical character budget is
-  // `""` whatever the slot says, so that slot is not parsed at all: parsing it
-  // first would materialize the whole argument tree only to have the digest
-  // decline the value it built, which for a multi-megabyte argument is the
-  // allocation this guard exists to avoid. The rendered slot's own length is
-  // the comparison: a compact tuple's slot is the text the serializer walks,
-  // because `JSON.stringify` writes no whitespace, and the selection's keys are
-  // already sorted, so canonicalizing it reorders nothing. A slot at the budget
-  // exactly is still parsed; the serializer refuses only what is over it.
-  // `arguments` and `mode` offers keep their values whatever the slot's size.
+  // An `exact_call` digest of a slot the canonical serializer will refuse is
+  // `""` whatever the slot says, so a slot whose quoted text alone is already
+  // past the budget is not parsed at all: parsing it first would materialize the
+  // whole argument tree only to have the digest decline the value it built,
+  // which for a multi-megabyte argument is the allocation this shortcut exists
+  // to avoid. The bound counts decoded characters inside the slot's strings
+  // rather than the slot's length, because the serializer works on decoded
+  // content: a raw JSON number written with thousands of trailing zeros is a
+  // long slot that canonically renders as `1`. The bound is conservative - a
+  // slot it clears is still parsed and digested, so a digest is never withheld
+  // by a guess. `arguments` and `mode` offers keep their values whatever the
+  // slot's size.
   const overBudgetSlot = kind === "exact_call" &&
-    rendered.argsSlot.length > MAX_CANONICAL_JSON_CHARACTERS;
+    quotedTextOverBudget(rendered.argsSlot);
   // Element 1 is parsed once, and both uses read that value: the scoping values
   // from it, and an `exact_call` digest of it. Parsing the slot again for the
   // digest would read nothing new - the text is fixed - so it would only pay to

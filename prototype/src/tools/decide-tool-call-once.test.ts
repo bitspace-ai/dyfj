@@ -1,8 +1,10 @@
-// The stateful inputs a plan reads exactly once (`decide-tool-call.ts`): the
-// call's argument values, the command's scoping declaration, the names inside
-// that declaration, and the render of the grant tuple that carries them all.
-// A second read is what lets the evidence disagree with the key it is evidence
-// for, or refuse a call the operator could still have answered.
+// The stateful inputs a plan reads once (`decide-tool-call.ts`): the command's
+// scoping declaration, the names inside it, the call's id, and the render of the
+// grant tuple that carries them all. A second read is what lets the evidence
+// describe a different value than the key it is evidence for. What is pinned
+// here is planning's own reading of those; a declaration naming an argument
+// twice, or two arguments sharing a nested object, is still read once per
+// occurrence.
 //
 // The decision itself is in `decide-tool-call.test.ts`, and the offer's
 // contract form in `decide-tool-call-evidence.test.ts`.
