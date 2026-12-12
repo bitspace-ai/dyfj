@@ -474,12 +474,15 @@ export function storeConformance(subject: StoreConformanceSubject): void {
       // class with no answers.
       assert.deepStrictEqual(first!.content, JSON.stringify(okContent));
       assert.deepStrictEqual(second!.content, JSON.stringify(errorContent));
+      const storedOk = JSON.parse(first!.content!);
+      const storedError = JSON.parse(second!.content!);
+      assert.ok(!Object.hasOwn(storedOk, "decisionId"));
+      assert.ok(!Object.hasOwn(storedError, "decisionId"));
       // The answers are what a reader calibrates thresholds against, so pin
       // them by value rather than only as part of the byte-for-byte text: the
       // completed evaluation reads back the full answer set it wrote, each
       // answer in its own shape, and the failed one holds no answer at all.
-      const { answers: storedAnswers, question_versions: versions } =
-        JSON.parse(first!.content!);
+      const { answers: storedAnswers, question_versions: versions } = storedOk;
       assert.deepStrictEqual(versions, {
         needs_frontier: "c".repeat(64),
         blast_radius: "e".repeat(64),
@@ -496,7 +499,7 @@ export function storeConformance(subject: StoreConformanceSubject): void {
           probabilities: { "0": 0.3, "1": 0.4, "2": 0.3 },
         },
       });
-      assert.ok(!("answers" in JSON.parse(second!.content!)));
+      assert.ok(!("answers" in storedError));
       // Both backends name the missing field in the diagnostic.
       const complete = { ...ok, event_id: id("EV") };
       const { resource: _omitted, ...withoutResource } = complete;

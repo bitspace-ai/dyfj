@@ -116,9 +116,8 @@ test("decisionEvaluatedEvent requires content", () => {
 });
 
 test("decisionEvaluatedEvent requires resource", () => {
-  // The row names the hook point in `resource`: without it, the evaluation
-  // cannot be told from one another hook point asked. Pinned separately from
-  // `content`, so either field becoming optional on its own fails a pin.
+  // The resource column exposes the hook point without parsing the JSON payload.
+  // Pin it separately so making either resource or content optional fails a test.
   expectType<
     Assignable<
       Record<string, never>,

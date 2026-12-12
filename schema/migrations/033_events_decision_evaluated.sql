@@ -5,9 +5,7 @@
 -- is missing, how far a change reaches. This event type supports storing the
 -- answers for threshold calibration before they are used to route a turn.
 --
--- This adds the event type that records one evaluation, which is one forward
--- pass over one hook point. One enum value, no new table: a table is a
--- projection of this log.
+-- Each event is intended to represent one evaluation at a hook point.
 --
 -- This migration permits 'decision_evaluated' in events.event_type.
 -- The existing resource column requires a non-NULL value and has no default.
