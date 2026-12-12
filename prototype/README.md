@@ -520,8 +520,10 @@ neither: no row reports a decision asked and nothing about how it ended. One
 request records at most one pair. An answer that reached the record stands;
 a cancellation after it, including one that interrupts the write, changes the
 reply to the agent rather than the record. The write of an answer a cancelled
-turn revoked is retried with a signal of its own, since the turn's signals are
-aborted by then, and no cancellation is recorded for a request someone answered.
+turn revoked is retried once with a signal of its own, since the turn's signals
+are aborted by then. No cancellation is ever recorded for a request someone
+answered: a retry that cannot be reconciled, or that the writer cannot reconcile
+against the stored pair, ends the permission exchange with an error instead.
 A request's two event identities come from the request's own ids and are reused
 by every attempt, and a retry first asks `EventReader.exists` whether the earlier
 attempt's pair is stored. That is the read-back `CommitOptions.signal` prescribes

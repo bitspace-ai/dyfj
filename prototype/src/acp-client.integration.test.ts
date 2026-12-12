@@ -926,6 +926,54 @@ describe("runAcpAgent", () => {
     });
   });
 
+  it("surfaces an unreconciled answer write instead of recording a cancellation", async () => {
+    // The first write is revoked by the ending turn and the retry rejects too.
+    // A cancellation write would succeed here, and must never be made: the
+    // operator answered, so only the answer may be recorded, and a failure that
+    // cannot be reconciled is surfaced rather than written as a cancellation.
+    const controller = new AbortController();
+    const firstWrite = Promise.withResolvers<void>();
+    const attempts: AcpPermissionVerdict[] = [];
+    const resultPromise = runAcpAgent({
+      profile: fixtureProfile(),
+      prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
+      abortSignal: controller.signal,
+      confirmPermission: async () => ({ optionId: "allow" }),
+      onPermissionVerdict: async (verdict, signal) => {
+        attempts.push(verdict);
+        if (attempts.length === 1) {
+          firstWrite.resolve();
+          await new Promise<never>((_resolve, reject) => {
+            signal.addEventListener(
+              "abort",
+              () => reject(new DOMException("revoked", "AbortError")),
+              { once: true },
+            );
+          });
+        }
+        // The retry fails on its own merits; a cancellation write would pass.
+        if (verdict.decision === "approve") {
+          throw new Error("persistence refused");
+        }
+      },
+    });
+    await firstWrite.promise;
+    controller.abort();
+    await assertRejectsWithFields(resultPromise, { phase: "permission" });
+    assert.equal(attempts.length, 2);
+    assert.deepStrictEqual(
+      attempts.map((verdict) => ({
+        decision: verdict.decision,
+        source: verdict.source,
+        origin: verdict.origin,
+      })),
+      [
+        { decision: "approve", source: "operator", origin: "selection" },
+        { decision: "approve", source: "operator", origin: "selection" },
+      ],
+    );
+  });
+
   it("keeps an unanswered cancellation a cancellation", async () => {
     // The one case that is genuinely unanswered: nobody selected an option
     // before the turn was cancelled.

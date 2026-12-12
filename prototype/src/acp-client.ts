@@ -2092,10 +2092,10 @@ class LiveAcpSession implements AcpSessionHandle {
         if (!this.#cancelRequested && !this.#permissionsClosed) throw error;
         // An operator answered, so the record says so: retry that answer once,
         // on the live signal #recordPermissionVerdict gives a cancelled turn.
-        // A retry that also fails leaves the cancellation as the only writable
-        // fact, and the agent is told cancelled either way.
-        await recordVerdict(recordedDecision, recordedSource, "selection")
-          .catch(() => recordVerdict("cancel", "policy", "cancellation"));
+        // A retry that cannot be reconciled propagates instead of being
+        // recorded as a cancellation: nobody is asked, so nothing may say the
+        // request went unanswered.
+        await recordVerdict(recordedDecision, recordedSource, "selection");
         return { outcome: { outcome: "cancelled" as const } };
       }
       if (this.#cancelRequested || this.#permissionsClosed) {

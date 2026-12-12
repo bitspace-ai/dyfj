@@ -21,8 +21,9 @@ README are tracked separately in its Revision history section.
   than a bare `agent_permission`. One request records at most one pair: an
   answer that reached the record stands, and a cancellation after it changes
   only the reply to the agent. A cancelled turn retries an answer whose write it
-  revoked, on a signal of the turn's own making, rather than recording a
-  cancellation that says nobody was asked. A request's two event identities are
+  revoked once, on a signal of the turn's own making; it never records a
+  cancellation saying nobody was asked, so a retry that cannot be reconciled
+  ends the permission exchange with an error. A request's two event identities are
   derived from the request's own ids, so a retry after a commit whose
   acknowledgement was lost reconciles against the rows already stored instead of
   appending a contradicting pair, and a retry whose insert loses a race with the
