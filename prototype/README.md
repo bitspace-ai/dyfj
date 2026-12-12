@@ -519,8 +519,24 @@ Both events go in one journalled batch, so a failed or aborted write leaves
 neither: no row reports a decision asked and nothing about how it ended. One
 request records at most one pair. An answer that reached the record stands;
 a cancellation after it, including one that interrupts the write, changes the
-reply to the agent rather than the record, and a write that fails leaves the
-pair to the next verdict the call makes.
+reply to the agent rather than the record.
+A request's two event identities come from the request's own ids and are reused
+by every attempt, and a retry first asks `EventReader.exists` whether the earlier
+attempt's pair is stored. That is the read-back `CommitOptions.signal` prescribes
+for an ambiguous commit: a promise can reject after its COMMIT was acknowledged,
+and a write can fail before committing anything, and only the store can say
+which. A stored pair ends the attempt; an absent one records this attempt's pair
+under the same ids, so the store's own primary key still refuses a second copy of
+either row. Any other write failure is propagated unchanged. Because a selected
+allow is a completed decision, the cancelled turn that follows records no second
+verdict for that request.
+A dispatched child's record names the coordinator session it sits under in
+`request.actor.parentSessionId`, for every ACP profile rather than the Codex
+route alone: the dispatch record's parent on the turn that creates the child,
+and the session's recorded lineage when it resumes. Both come from the session
+setup the turn already performs, so no extra lineage read is made. It says where
+the session sits, never that the child may use the parent's grants: a grant
+lives in one session and never reaches a child.
 The tool kind and its mapped effect come from the agent. The record stores a
 SHA-256 digest of the canonical arguments, or an empty string when the agent
 omits them or serialization exceeds its budget. Its duration measures recording

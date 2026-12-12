@@ -121,6 +121,13 @@ export interface AcpPermissionRecordWriterInput {
     "authn_status" | "authn_mechanism" | "authn_issuer_ref"
   >;
   readonly profileSlug: string;
+  /**
+   * The coordinator session that dispatched this one, for a dispatched child.
+   * Absent on a root session. It is recorded on the actor and read by nothing:
+   * a grant lives in one session and never reaches a child
+   * (`OperationActor.parentSessionId`), and this writer creates no grant.
+   */
+  readonly parentSessionId?: string;
   /** The operator permission posture the turn ran under (config). */
   readonly posture: "strict" | "operator";
   /** Whether an approver is attached: `input.confirmPermission !== undefined`. */
@@ -135,6 +142,13 @@ export interface AcpPermissionRecordWriterInput {
     events: readonly EventInsert[],
     options: { signal: AbortSignal },
   ) => Promise<void>;
+  /**
+   * Whether a row is stored (`EventReader.exists`). Read only when a request's
+   * pair is attempted again, to learn which side of a lost acknowledgement the
+   * store is on: a COMMIT can be acknowledged after the caller's promise is
+   * already rejected, or can fail before writing anything.
+   */
+  readonly eventExists: (eventId: string) => Promise<boolean>;
 }
 
 /**
@@ -145,6 +159,18 @@ export interface AcpPermissionRecordWriterInput {
  * decision behind it, in that order and in one batch: a reader that sees the
  * record also sees the verdict it explains, and never one without the other.
  *
+ * A request's two event identities are derived from the request's own ids, not
+ * generated per call, and a second attempt asks the store whether the first
+ * one's rows are there before writing. That read-back is the one
+ * `CommitOptions.signal` prescribes for an ambiguous commit: a promise can
+ * reject after its COMMIT was acknowledged, and a write can fail before
+ * committing anything, and only the store can say which. A stored pair ends the
+ * attempt, so a caller's cancellation cannot append a verdict contradicting the
+ * one already recorded for the same request; an absent pair records this
+ * attempt's events under the same ids, which the primary key still protects
+ * against a second copy of. Any other failure propagates unchanged: this
+ * reconciles one request's own retry, not a collision with someone else's rows.
+ *
  * The record's `durationMs` measures the recording, from this call to the
  * record's build. The operator's ask window is not visible here - the client
  * owns it, and the verdict carries no timestamp - so nothing in this module
@@ -153,10 +179,31 @@ export interface AcpPermissionRecordWriterInput {
 export function createPermissionVerdictWriter(
   input: AcpPermissionRecordWriterInput,
 ): (verdict: AcpPermissionVerdict, signal: AbortSignal) => Promise<void> {
+  // A request's two event identities, fixed the first time this writer sees the
+  // request and reused by every later attempt, so a second attempt writes the
+  // rows the first one may already have committed instead of new ones beside
+  // them. Scoped to this writer: one writer serves one turn, and an ACP
+  // permission reference is unique only within a prompt.
+  const issued = new Map<
+    string,
+    { verdictEventId: string; decisionEventId: string }
+  >();
   return async (verdict, signal) => {
     const startedAt = Date.now();
+    const known = issued.get(verdict.toolCallId);
+    if (known !== undefined && await input.eventExists(known.verdictEventId)) {
+      // The pair is stored: an earlier attempt committed it and its caller saw
+      // the promise reject anyway. Appending this verdict would contradict the
+      // one already recorded for the same request.
+      return;
+    }
+    const ids = known ?? {
+      verdictEventId: generateULID(),
+      decisionEventId: generateULID(),
+    };
+    issued.set(verdict.toolCallId, ids);
     const verdictEvent = agentPermissionEvent({
-      event_id: generateULID(),
+      event_id: ids.verdictEventId,
       session_id: input.sessionId,
       trace_id: input.traceId,
       span_id: generateSpanId(),
@@ -194,6 +241,11 @@ export function createPermissionVerdictWriter(
         principalId: input.profileSlug,
         principalType: "agent",
         sessionId: input.sessionId,
+        // Only a dispatched child has one. Recording it says where the session
+        // sits, never that the child may use the parent's authority.
+        ...(input.parentSessionId === undefined
+          ? {}
+          : { parentSessionId: input.parentSessionId }),
         route: "acp",
         runnerProfile: input.profileSlug,
         // The external-agent route serves loopback callers only: a run on any
@@ -225,7 +277,7 @@ export function createPermissionVerdictWriter(
     };
     const decisionEvent = policyDecisionEvent({
       ...policyDecisionEventFields(record, {
-        eventId: generateULID(),
+        eventId: ids.decisionEventId,
         sessionId: input.sessionId,
         traceId: input.traceId,
         spanId: generateSpanId(),

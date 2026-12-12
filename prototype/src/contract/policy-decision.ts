@@ -268,7 +268,18 @@ export interface DecisionRecord {
   readonly request: OperationRequest;
   readonly result: DecisionResult;
   readonly resolution: DecisionResolution;
-  /** What happened: allow when the call ran (or the ACP option selected was an allow), deny otherwise. */
+  /**
+   * What happened: allow when the call ran (or the ACP option selected was an
+   * allow), deny otherwise.
+   *
+   * On an ACP request this records the option selected, not how the agent then
+   * behaved: a selected allow is `allow` even when the agent's turn is
+   * cancelled before it uses it, and the cancellation is the ACP reply to that
+   * request, not a second decision about it. One request has one record, so a
+   * later cancellation never appends a `deny` beside the `allow` already
+   * recorded. A cancellation of a request that was never answered is its own
+   * record, with `resolution.kind` `"cancelled"`.
+   */
   readonly finalOutcome: "allow" | "deny";
   /**
    * The basis this decision ended on. For a tool call (`point: "tool_call"`) it

@@ -131,16 +131,29 @@ export async function openExternalAgentSession(input: {
   onSessionStartWritten?: () => void;
   onSessionRecorded?: (sessionId: string) => void | Promise<void>;
   writeEvent: (event: EventInsert) => Promise<void>;
-}): Promise<{ isDispatchedChild: boolean; sessionCreated: boolean }> {
+}): Promise<{
+  isDispatchedChild: boolean;
+  sessionCreated: boolean;
+  /**
+   * The coordinator a dispatched child sits under, for a decision record's
+   * actor: the dispatch record's parent on the turn that creates the child, and
+   * otherwise what the session's `session_start` recorded, so a resumed child
+   * keeps it whatever profile it runs on. Undefined for a root session. It is
+   * read once here, from the lineage this function already needs: a second
+   * read would be another store round trip for the same rows.
+   */
+  parentSessionId?: string;
+}> {
   const dispatchRecord = input.isNewSession ? input.dispatchRecord : undefined;
-  const isDispatchedChild = dispatchRecord !== undefined
-    ? true
-    : !input.isNewSession
-    ? ((await fetchWorkbenchSessionLineage({
+  const lineage = !input.isNewSession && dispatchRecord === undefined
+    ? await fetchWorkbenchSessionLineage({
       sessionId: input.sessionId,
       events: input.store.events,
-    })).depth ?? 0) >= 1
-    : false;
+    })
+    : undefined;
+  const isDispatchedChild = dispatchRecord !== undefined
+    ? true
+    : (lineage?.depth ?? 0) >= 1;
 
   await input.writeEvent(sessionStartEvent({
     event_id: generateULID(),
@@ -190,5 +203,11 @@ export async function openExternalAgentSession(input: {
   }
 
   await input.onSessionRecorded?.(input.sessionId);
-  return { isDispatchedChild, sessionCreated };
+  const parentSessionId = dispatchRecord?.parentSessionId ??
+    lineage?.parentSessionId ?? undefined;
+  return {
+    isDispatchedChild,
+    sessionCreated,
+    ...(parentSessionId === undefined ? {} : { parentSessionId }),
+  };
 }

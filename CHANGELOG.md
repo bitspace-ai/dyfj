@@ -20,7 +20,13 @@ README are tracked separately in its Revision history section.
   journalled batch, so a failed or aborted write leaves neither behind rather
   than a bare `agent_permission`. One request records at most one pair: an
   answer that reached the record stands, and a cancellation after it changes
-  only the reply to the agent. ACP option selection and grant behavior are
+  only the reply to the agent. A request's two event identities are derived
+  from the request's own ids, so a retry after a commit whose acknowledgement
+  was lost reconciles against the rows already stored instead of appending a
+  contradicting pair; any other write failure still propagates. For a
+  dispatched child, the record's actor carries the coordinator session it sits
+  under, from the dispatch record or the session's recorded lineage: where it
+  sits, not authority it may use. ACP option selection and grant behavior are
   unchanged.
 - **GPT-6.3 Astra on the Codex ChatGPT subscription catalog (`BIT-1059`).**
   Migration `schema/migrations/034_models_codex_gpt63_astra.sql` and

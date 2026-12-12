@@ -9,7 +9,7 @@ import {
   type DecisionRecord,
   POLICY_DECISION_VERSION,
 } from "../../contract/policy-decision.ts";
-import type { EventInsert } from "../../store/mod.ts";
+import { type EventInsert, MemoryStore } from "../../store/mod.ts";
 import { argumentsDigest } from "../../tools/policy-decision.ts";
 import {
   AGENT_PERMISSION_ASK_BASIS,
@@ -36,14 +36,19 @@ const RUN = {
 } as const;
 
 /** One writer, the batches it committed, and those batches' events in order. */
-function harness(approverPresent = true) {
+function harness(
+  approverPresent = true,
+  lineage: { parentSessionId?: string } = {},
+) {
   const batches: EventInsert[][] = [];
   const write = createPermissionVerdictWriter({
     ...RUN,
     approverPresent,
+    ...lineage,
     writeEvents: async (events) => {
       batches.push([...events]);
     },
+    eventExists: async () => false,
   });
   return {
     batches,
@@ -265,6 +270,7 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
         batches.push([...events]);
         throw failure;
       },
+      eventExists: async () => false,
     });
     await assert.rejects(write(verdict(), SIGNAL), (error) => error === failure);
     // The batch reached the port intact; the store's transaction is what keeps
@@ -272,6 +278,147 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
     assert.deepEqual(
       batches.map((batch) => batch.map((event) => event.event_type)),
       [["agent_permission", "policy_decision"]],
+    );
+  });
+
+  it("does not append a second pair when a committed write rejects and the client retries", async () => {
+    // The store's guarantees, not a mock of them: the pair is committed for
+    // real, then the promise rejects as a lost acknowledgement would. The
+    // cancellation the client makes next must reconcile with what landed.
+    const store = new MemoryStore();
+    let acknowledged = false;
+    const write = createPermissionVerdictWriter({
+      ...RUN,
+      approverPresent: true,
+      writeEvents: async (events, options) => {
+        const receipt = await store.journal.commit({ events }, options);
+        if (!acknowledged) {
+          acknowledged = true;
+          // Committed, then the caller's promise is lost the way a dropped
+          // acknowledgement loses it.
+          void receipt;
+          throw new Error("commit acknowledged, promise rejected");
+        }
+      },
+      eventExists: (eventId) => store.events.exists(eventId),
+    });
+
+    await assert.rejects(write(verdict(), SIGNAL), /commit acknowledged/);
+    // The client answers a cancelled turn by recording cancellation; its
+    // identity is the request's, so the store refuses the contradiction.
+    await write(
+      verdict({ decision: "cancel", source: "policy", origin: "cancellation" }),
+      SIGNAL,
+    );
+
+    const types: string[] = [];
+    const records: DecisionRecord[] = [];
+    for (const row of await store.events.bySession({
+      sessionId: RUN.sessionId,
+      limit: 10,
+      order: "asc",
+    })) {
+      types.push(row.event_type);
+      if (row.event_type === "policy_decision") {
+        records.push(JSON.parse(row.content) as DecisionRecord);
+      }
+    }
+    assert.deepEqual(types, ["agent_permission", "policy_decision"]);
+    assert.deepEqual(records[0]?.resolution, {
+      kind: "answered",
+      verdict: "approved",
+      answeredBy: "operator",
+    });
+  });
+
+  it("records the cancellation when the earlier attempt wrote nothing", async () => {
+    const store = new MemoryStore();
+    let attempts = 0;
+    const write = createPermissionVerdictWriter({
+      ...RUN,
+      approverPresent: true,
+      writeEvents: async (events, options) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("write aborted before commit");
+        await store.journal.commit({ events }, options);
+      },
+      eventExists: (eventId) => store.events.exists(eventId),
+    });
+
+    await assert.rejects(write(verdict(), SIGNAL), /aborted before commit/);
+    await write(
+      verdict({ decision: "cancel", source: "policy", origin: "cancellation" }),
+      SIGNAL,
+    );
+
+    const records: DecisionRecord[] = [];
+    for (const row of await store.events.bySession({
+      sessionId: RUN.sessionId,
+      limit: 10,
+      order: "asc",
+    })) {
+      if (row.event_type === "policy_decision") {
+        records.push(JSON.parse(row.content) as DecisionRecord);
+      }
+    }
+    assert.equal(records.length, 1);
+    assert.deepEqual(records[0]?.resolution, { kind: "cancelled" });
+  });
+
+  it("propagates a duplicate-key failure on a request's first attempt", async () => {
+    // An identity collision that is not this request's own earlier commit is
+    // an error: only a retry of a pair this writer already attempted is
+    // reconciled against the store.
+    const duplicate = Object.assign(new Error("duplicate primary key"), {
+      code: "ER_DUP_ENTRY",
+    });
+    const write = createPermissionVerdictWriter({
+      ...RUN,
+      approverPresent: true,
+      writeEvents: async () => {
+        throw duplicate;
+      },
+      eventExists: async () => false,
+    });
+    await assert.rejects(write(verdict(), SIGNAL), (error) => error === duplicate);
+  });
+
+  it("propagates a retry's failure that is not a duplicate key", async () => {
+    const failure = new Error("connection lost");
+    let attempts = 0;
+    const write = createPermissionVerdictWriter({
+      ...RUN,
+      approverPresent: true,
+      writeEvents: async () => {
+        attempts += 1;
+        throw attempts === 1 ? new Error("first failure") : failure;
+      },
+      eventExists: async () => false,
+    });
+    await assert.rejects(write(verdict(), SIGNAL), /first failure/);
+    await assert.rejects(
+      write(verdict({ decision: "cancel", source: "policy" }), SIGNAL),
+      (error) => error === failure,
+    );
+  });
+
+  it("records the dispatched child's parent session on the actor", async () => {
+    const h = harness(true, { parentSessionId: "01PARENT000000000000000001" });
+    await h.write(verdict(), SIGNAL);
+
+    assert.equal(
+      content(h.events[1]).request.actor.parentSessionId,
+      "01PARENT000000000000000001",
+    );
+  });
+
+  it("omits the parent session for a root session", async () => {
+    const h = harness();
+    await h.write(verdict(), SIGNAL);
+
+    assert.equal(
+      "parentSessionId" in content(h.events[1]).request.actor,
+      false,
     );
   });
 

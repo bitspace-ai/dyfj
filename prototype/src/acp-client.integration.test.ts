@@ -1030,6 +1030,34 @@ describe("runAcpAgent", () => {
     });
   });
 
+  it("keeps the selected allow when the turn is then cancelled", async () => {
+    const controller = new AbortController();
+    const verdictStarted = Promise.withResolvers<void>();
+    const verdicts: AcpPermissionVerdict[] = [];
+    const resultPromise = runAcpAgent({
+      profile: fixtureProfile(),
+      prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
+      abortSignal: controller.signal,
+      confirmPermission: async () => ({ optionId: "allow" }),
+      onPermissionVerdict: (verdict) => {
+        verdicts.push(verdict);
+        if (verdict.decision === "approve") verdictStarted.resolve();
+      },
+    });
+    await verdictStarted.promise;
+    controller.abort();
+    assert.partialDeepStrictEqual(await resultPromise, {
+      stopReason: "aborted",
+      acpStopReason: "cancelled",
+    });
+    // The allow was selected and recorded; the cancellation is the reply to
+    // the agent, not a second decision about the same request.
+    assert.equal(verdicts.length, 1);
+    assert.partialDeepStrictEqual(verdicts[0], {
+      decision: "approve", source: "operator", origin: "selection",
+    });
+  });
+
   it("rejects duplicate permission option identifiers", async () => {
     await expectContainedFailure({
       prompt: "FIXTURE_PERMISSION_DUPLICATE_IDS",

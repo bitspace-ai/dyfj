@@ -968,22 +968,6 @@ export async function runExternalAgentWorkbenchRuntime(
   const priorExternalSessionId = input.priorExternalSessionId === undefined
     ? undefined
     : sanitizeBoundaryText(input.priorExternalSessionId, 256);
-  const writePermissionVerdict = createPermissionVerdictWriter({
-    sessionId,
-    traceId,
-    rootSpanId,
-    principalId,
-    authzBasis: authContext.authzBasis,
-    authnFields,
-    profileSlug: profile.slug,
-    posture: input.permissionLevel ?? "strict",
-    approverPresent: input.approver?.confirmExternalAgentPermission !== undefined,
-    // The pair is one journalled batch: a single transaction, all or nothing.
-    writeEvents: async (events, options) => {
-      await store.journal.commit({ events }, options);
-    },
-  });
-
   try {
     await emitRuntimeEvent(input.frames?.onRuntimeEvent, {
       type: "sessionStart",
@@ -996,26 +980,50 @@ export async function runExternalAgentWorkbenchRuntime(
       sessionId,
       promptLength: input.prompt.length,
     });
-    const { isDispatchedChild, sessionCreated: createdSession } =
-      await openExternalAgentSession({
-        store,
-        sessionId,
-        isNewSession: input.sessionId === undefined,
-        traceId,
-        rootSpanId,
-        principalId,
-        authContext,
-        mode: input.mode,
-        prompt: input.prompt,
-        workspace,
-        dispatchRecord: input.dispatchRecord,
-        onSessionStartWritten: () => {
-          sessionStartWritten = true;
-        },
-        onSessionRecorded: input.onSessionRecorded,
-        writeEvent,
-      });
+    const {
+      isDispatchedChild,
+      sessionCreated: createdSession,
+      parentSessionId,
+    } = await openExternalAgentSession({
+      store,
+      sessionId,
+      isNewSession: input.sessionId === undefined,
+      traceId,
+      rootSpanId,
+      principalId,
+      authContext,
+      mode: input.mode,
+      prompt: input.prompt,
+      workspace,
+      dispatchRecord: input.dispatchRecord,
+      onSessionStartWritten: () => {
+        sessionStartWritten = true;
+      },
+      onSessionRecorded: input.onSessionRecorded,
+      writeEvent,
+    });
     sessionCreated = createdSession;
+    const writePermissionVerdict = createPermissionVerdictWriter({
+      sessionId,
+      traceId,
+      rootSpanId,
+      principalId,
+      authzBasis: authContext.authzBasis,
+      authnFields,
+      profileSlug: profile.slug,
+      posture: input.permissionLevel ?? "strict",
+      approverPresent:
+        input.approver?.confirmExternalAgentPermission !== undefined,
+      // Where a dispatched child sits, from this session's own setup; absent on
+      // a root session, and read by nothing as authority.
+      ...(parentSessionId === undefined ? {} : { parentSessionId }),
+      // The pair is one journalled batch: all of it, or none.
+      writeEvents: async (events, options) => {
+        await store.journal.commit({ events }, options);
+      },
+      // A retried request asks whether its pair is already stored.
+      eventExists: (eventId) => store.events.exists(eventId),
+    });
 
     const onProgress = (progress: AcpProgressUpdate) =>
       emitRuntimeEvent(input.frames?.onRuntimeEvent, {
