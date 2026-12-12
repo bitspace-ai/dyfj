@@ -927,19 +927,8 @@ Full revision history of the root `README.md` operating context. Code and behavi
   worktree, and delete its local branch; deleting unmerged branches, unmerged
   or active worktrees, data, daemons, and out-of-scope files remains
   maintainer-only (BIT-1052).
-- 2026-12-10 - Document the `decision_evaluated` event type: the schema gains
-  the enum value (`033_events_decision_evaluated.sql`, folded into the current
-  baseline, with the generated row types regenerated) and
-  `store/events/builders.ts` gains `decisionEvaluatedEvent`. State what the
-  schema and store actually enforce - the type is one of `events.event_type`
-  and every required column is present and non-NULL, `resource` among them -
-  and distinguish the builder's compile-time requirement on `content` from the
-  nullable column that still accepts a row without it. Record the column and
-  payload conventions as the producer's to keep: the hook point in `resource`, the backend in `provider` and `api`,
-  the answering model in `model_id`, usage and duration on a success with NULL
-  figures and a classified `provider_error_class` on a failure, and a compact
-  `content` record whose optional `decisionId` is the `requestId` of the
-  `policy_decision` a gate judged, left out of an evaluation that judges a
-  turn. Says plainly that no column check rejects a producer that breaks them.
-  The configuration guide states that the event type exists and that no path
-  builds or writes one yet, with the engine hooks still to come.
+- 2026-12-10 - The configuration guide and schema README document migration
+  033, the `decisionEvaluatedEvent` builder, and the producer conventions for
+  completed and failed evaluations. The schema requires a non-NULL `resource`
+  and permits NULL `content`. Engine hooks for recording evaluations are
+  follow-up work.

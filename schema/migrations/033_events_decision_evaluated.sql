@@ -11,15 +11,11 @@
 -- pass over one hook point. One enum value, no new table: a table is a
 -- projection of this log.
 --
--- What this migration enforces is that a row of this type exists at all: the
--- enum value, and nothing else. Every `events` column the table already
--- requires stays required, `resource` among them, so a row that cannot say
--- where a gate was asked is refused. `content` is not one of those columns: it
--- stays nullable here, and only the builder requires it, at compile time, so a
--- caller that gets past the type and omits it stores a row with no evaluation
--- record. The column and payload conventions below are not checked here or by
--- the store. They are what a producer owes, and a caller that breaks one gets a
--- row the log keeps.
+-- This migration permits 'decision_evaluated' in events.event_type.
+-- The existing resource column requires a non-NULL value and has no default.
+-- It accepts values outside the configured hook names. The builder requires
+-- content at compile time, while the column is nullable. The producer owns
+-- the following column and payload conventions.
 --
 -- By convention the typed columns carry what a reader queries without parsing
 -- `content`: the hook point as `resource` (`pre_turn` or `post_tool`), the
@@ -42,8 +38,7 @@
 -- migration that alters `events.event_type`, and `'decision_evaluated'` is
 -- appended. Copying an older list would drop `policy_decision`.
 --
--- Nothing writes one yet; the engine hooks that evaluate a gate land
--- separately.
+-- Engine hooks for recording evaluations are follow-up work.
 
 ALTER TABLE events
   MODIFY COLUMN event_type ENUM(

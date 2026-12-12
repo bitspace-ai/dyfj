@@ -60,14 +60,10 @@ serializer refuses the record. Nothing writes one yet.
 
 `decision_evaluated` (`033_events_decision_evaluated.sql`) records one shadow
 decision-gate evaluation: one forward pass over one hook point, in shadow mode
-recorded and changing nothing. The schema and the store enforce that the row is
-an event of that type and that every required `events` column is present and
-non-NULL; `resource` is one of them. `content` is not a required column - the
-builder requires it at compile time and the column stays nullable, so a caller
-that gets past the type and omits it gets a row the log keeps. Everything else
-about the row is a convention the producer owns, which no column check and no
-builder can enforce, because `decisionEvaluatedEvent` forwards the fields a
-caller passes and `content` is free text:
+recorded and changing nothing. Migration 033 permits the enum value in
+`events.event_type`. The existing `resource` column is NOT NULL with no
+default. The builder requires `content` at compile time, while the column is
+nullable. Producers follow these conventions when populating the row:
 
 - the hook point (`pre_turn` or `post_tool`) in `resource`;
 - the backend in `provider` and `api`, and the answering model in `model_id`;
@@ -82,10 +78,9 @@ caller passes and `content` is free text:
   one permission request and left out of a `pre_turn` or `post_tool` evaluation
   that judges a turn.
 
-The store checks none of these. A producer that writes a raw prompt into
-`content`, a non-hook-point `resource`, or a `decisionId` with no matching
-`policy_decision` gets a row the log will keep. A row can even omit `content`
-entirely, since the column is nullable. Nothing writes one yet.
+The builder forwards these fields. The schema has no check for hook names or
+evaluation JSON and no foreign key for `decisionId`. Engine hooks for
+recording evaluations are follow-up work.
 
 The historical replay files are provenance and validation input. They include
 the earlier reflection/skills/capability experiments, authn metadata, model

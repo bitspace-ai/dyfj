@@ -302,9 +302,9 @@ fixed order (`pre_turn`, then `post_tool`) whatever order the file lists.
 The section is still configuration only: parsing it builds no gate, makes no
 call and records no event. The adapter below exists and is tested against
 scripted transport, and the schema has the `decision_evaluated` event type with
-its store builder (`schema/migrations/033_events_decision_evaluated.sql`); no
-path builds an evaluation or writes one, and the engine hooks that evaluate a
-gate at `pre_turn` and `post_tool` land in later changes.
+its store builder (`schema/migrations/033_events_decision_evaluated.sql`).
+Engine hooks for recording evaluations at `pre_turn` and `post_tool` are
+follow-up work.
 
 The backend's credential is a declared secret pointer, `TYPESAFE_API_KEY`
 (`CONFIG_SCHEMA` in `prototype/src/config/schema.ts`). A `[secrets.pointers]`
@@ -452,21 +452,15 @@ request the adapter refuses to send. All of these are `DomainError`s, so a
 shadow caller can record a class and continue instead of relaying a foreign
 message; a caller's own cancellation is the exception above.
 
-Nothing constructs a gate yet. The `[decisions]` table stays configuration
-only, no engine hook calls a gate, and no `decision_evaluated` event is written;
-that wiring and its shadow-mode recording are later changes. The event type is
-already in the schema and the store (`schema/migrations/033_events_decision_evaluated.sql`,
-`decisionEvaluatedEvent`), and what they enforce stops at the row's existence:
-the type is a valid `events.event_type` and every required column is present
-and non-NULL, `resource` among them. `content` is required by the builder's
-type and not by the column, which stays nullable. The column and payload
-conventions are the producer's to keep -
-the hook point in `resource`, the backend in `provider` and `api`, the answering
-model in `model_id`, usage and duration on a success with NULL figures and a
-classified `provider_error_class` on a failure, and a compact `content` record
-with an optional `decisionId` for the `policy_decision` a gate judged. Neither
-the builder nor a column check rejects a producer that breaks them, so the
-shadow hooks that write this row are what will owe the convention.
+No engine hook invokes the gate yet. Migration 033 permits
+`decision_evaluated` in `events.event_type`. The schema requires a non-NULL
+`resource` and allows NULL `content`. The `decisionEvaluatedEvent` builder
+requires both fields at compile time. By convention the producer puts the hook
+point in `resource`, the backend in `provider` and `api`, and the model in
+`model_id`. A success carries usage and duration. A failure leaves those
+figures NULL and carries a classified `provider_error_class`. The compact
+`content` record may include a `decisionId` for the `policy_decision` a gate
+judged. The builder and schema leave hook names and payload shape to the producer.
 
 The adapter's tests run against the scripted `HttpTransport` fake, `MapEnv` and
 `ManualClock`, and never reach the network. The response fixtures carry one

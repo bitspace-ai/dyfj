@@ -231,10 +231,7 @@ test("DoltStore: the boot-time column check names a column a migration added", a
   }
 });
 
-// `resource` is outside `SESSION_EVENT_COLUMNS`, so no port read returns it and
-// the conformance case cannot show what an evaluation stored there. Read the
-// column straight from the row: the hook point a producer wrote is the value a
-// reader finds, not a default or an empty string.
+// events.bySession omits resource, so read the stored hook points directly.
 test("DoltStore: a decision_evaluated row keeps its stored hook point in `resource`", async () => {
   const store = await subject.make({});
   try {

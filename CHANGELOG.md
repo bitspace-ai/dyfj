@@ -15,26 +15,20 @@ README are tracked separately in its Revision history section.
   non-generative model a fixed set of typed questions about a turn and gets
   calibrated numbers back; in shadow mode those answers are recorded and change
   nothing, so thresholds can be calibrated against real session receipts before
-  an answer is allowed to route a turn. Nothing writes one yet - the engine
-  hooks that evaluate a gate land separately - so this is the row's shape, not a
-  producer.
+  an answer is allowed to route a turn. Engine hooks for recording evaluations
+  are follow-up work.
   The schema change is one enum value and no new table
   (`schema/migrations/033_events_decision_evaluated.sql`, folded into
   `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`
   regenerated). The ENUM list is copied from `031_events_policy_decision.sql`,
-  the newest migration that alters `events.event_type`, so `policy_decision`
+  the preceding migration that altered `events.event_type`, so `policy_decision`
   survives; no existing value or order changes, and no other table.
   `decisionEvaluatedEvent` (`prototype/src/store/events/builders.ts`) requires
   `resource` and `content` and joins `EVENT_BUILDERS`.
-  What the schema and store enforce is narrow: the row is an event of that type
-  and every required `events` column is present and non-NULL. `resource` is one
-  of those columns (NOT NULL, no default), so the store refuses a row that does
-  not carry it. `content` is not: the builder requires it at compile time, while
-  the column stays nullable, so a caller that gets past the type and omits it
-  stores a row with no evaluation record and the store keeps it. The rest is a
-  convention the producer owns, which no column check and no builder enforces,
-  because the builder forwards the fields it is given and `content` is free
-  text. The typed columns are meant to carry what a reader queries without
+  The migration permits `decision_evaluated` in `events.event_type`.
+  The existing `resource` column is NOT NULL with no default and accepts values
+  outside the configured hook names. The `content` column stays nullable.
+  The typed columns are meant to carry what a reader queries without
   parsing `content`: the hook point in `resource` (`pre_turn` or `post_tool`),
   the backend in `provider` and `api`, the answering model in `model_id`, and,
   on success, the token, cost and duration figures; on failure those are meant
@@ -45,14 +39,14 @@ README are tracked separately in its Revision history section.
   transcript or an unredacted tool result. An optional `decisionId` in that
   `content` is meant to be the `requestId` of the `policy_decision` the gate
   judged, added where the evaluation judges one permission request and left out
-  of a `pre_turn` or `post_tool` evaluation that judges a turn. A caller can
-  break any of it and the log keeps the row. The store conformance case
-  round-trips both shapes an evaluation writes - a completed one carrying
+  of a `pre_turn` or `post_tool` evaluation that judges a turn. The store
+  conformance case round-trips both evaluation shapes - a completed one carrying
   usage, question versions and its full answer set, and a failed one carrying
-  the error class and no figures, neither carrying `decisionId` - in both
+  backend identity and the error class with no usage figures, neither carrying `decisionId` - in both
   `MemoryStore` and `DoltStore`, asserting each `content` comes back byte for
-  byte, that the completed one's answers read back by value, and that a row
-  without `resource` is refused. `resource` is outside the columns
+  byte, that the completed one's answers and their question versions read back
+  by value, and that restoring an omitted `resource` lets the same row commit.
+  `resource` is outside the columns
   `events.bySession` returns, so the stored hook point is pinned where it is
   durable: a `DoltStore` integration case reads the row back with one direct
   `SELECT` and asserts its `resource` is the value the evaluation wrote.
