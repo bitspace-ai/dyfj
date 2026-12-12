@@ -36,7 +36,7 @@ async function codexProfileFixture() {
   await mkdir(dirname(operatorAgents), { recursive: true, mode: 0o700 });
   await writeFile(operatorAgents, "operator-only instructions\n", { mode: 0o600 });
   for (const [name, content] of [
-    ["node_modules/@agentclientprotocol/codex-acp/package.json", '{"version":"2.12.1"}'],
+    ["node_modules/@agentclientprotocol/codex-acp/package.json", '{"version":"2.14.1"}'],
     ["node_modules/@agentclientprotocol/codex-acp/dist/index.js", ""],
     ["node_modules/@openai/codex/bin/codex.js", ""],
     ["node", ""],

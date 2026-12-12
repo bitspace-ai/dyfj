@@ -61,7 +61,7 @@ export async function refuseCodexCommandRules(codexHome: string) {
 
 /**
  * The codex-acp saved-approval permission option IDs (originally from 2.5.0,
- * inspected unchanged in the 2.12.1 bundle) that save an approval for later
+ * inspected unchanged in the 2.14.1 bundle) that save an approval for later
  * sessions: as a Codex command rule, as a network policy (`…:<n>`), or as an
  * MCP tool's "always allow". Workbench withholds these on the Codex route. An
  * option whose ID neither equals a listed ID nor starts with one followed by
