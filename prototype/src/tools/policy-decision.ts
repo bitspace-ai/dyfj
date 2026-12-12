@@ -211,13 +211,9 @@ export function authorityForBasis(
  * "Refuses" covers both forms. The serializer returns `undefined` for a value
  * past its depth, entry or character budget, and it throws for a value it
  * cannot walk at all, such as one holding a `BigInt` or a getter that throws.
- * The second is not hypothetical: `JSON.stringify` renders a `BigInt` hidden
- * behind a `toJSON` method, so a value the runtime's own grant key compares and
- * a provider request carries is reachable here and is one this function cannot
- * digest. A digest is audit metadata, so failing to produce one must not throw:
- * this function answers `""` and the caller decides what evidence it can state.
- * Every caller runs on the tool-call path before an operator is asked, and a
- * call that reaches the prompt today must keep reaching it.
+ * This fallback covers canonicalization of the value passed here. The
+ * planner passes the selected arguments from a successfully rendered key,
+ * so a payload with a toJSON method contributes its rendered value.
  */
 export function argumentsDigest(value: unknown): string {
   let canonical: string | undefined;

@@ -19,7 +19,6 @@ import { describe, it } from "node:test";
 import type { CommandCall, CommandDefinition } from "./definition.ts";
 import {
   ask,
-  call,
   command,
   SANDBOXED,
   session,

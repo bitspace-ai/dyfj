@@ -1355,7 +1355,8 @@ README are tracked separately in its Revision history section.
   `SCOPE_VALUE_PATTERN`, where the key compares the whole selection as its JSON
   rendering, and its `exact_call` digest is `""` whenever canonicalization
   produced no usable result - a value past the serializer's budget or one it
-  refuses to walk - so an undescribable call still reaches the operator. An
+  refuses to walk. This fallback applies after the key renders. Errors reading
+  selected arguments or serializing the key still propagate before approval. An
   `exact_call` slot whose quoted strings alone are past the canonical character
   budget, counted in decoded code units, is not parsed: its digest would be `""`
   regardless, and parsing it first would build a multi-megabyte tree only to

@@ -3,15 +3,11 @@
  * verdict and the session's grants and says what the call's decision is, in the
  * shape the rest of `invoke.ts` acts on.
  *
- * This is plumbing, not a record. It moves the session-grant computation that
- * used to sit inside `runApproved` into one place, so the call that asks, the
- * call that is allowed and the call that is refused all read the same plan —
- * and so a later change can record that plan without re-deriving it. Every basis
- * string, every outcome and every grant key it reports is the one the runtime
- * produced before this module existed. The grant an approval would *offer* is
- * new: evidence beside the key, prepared here for a later recorder. Audit
- * evidence is not authority, and nothing here throws for a value it cannot
- * describe: the operator could still answer.
+ * Building a session key requires readable selected arguments and a tuple
+ * that JSON.stringify can serialize. Selection and serialization errors
+ * propagate before approval. Once the key exists, the planner prepares the
+ * offer from that render. If canonicalization fails, the exact-call digest
+ * is empty and the key remains usable.
  *
  * The plan is a decision point, not a decision: an `ask` becomes an `allow` or
  * a `deny` only once an approver answers (`runApproved`), and this module never
@@ -431,10 +427,8 @@ export function planToolCallDecision(
  * that are strings matching `SCOPE_VALUE_PATTERN`, where the key compares the
  * whole selected set as JSON, and an `exact_call` digest is `""` whenever
  * canonicalization produced no usable result - a slot past the serializer's
- * character budget, or a value it refuses to walk at all. Read the offer as the
- * best available description of the grant, not as proof of the call it covers;
- * nothing here throws for arguments it cannot digest or for a slot that is not
- * an object, so an undescribable call still reaches the operator.
+ * character budget, or a value it refuses to walk. This fallback applies
+ * only after renderGrant has produced the key.
  */
 function grantOfferOf(
   rendered: RenderedGrant,

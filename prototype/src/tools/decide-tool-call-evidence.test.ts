@@ -1,8 +1,7 @@
 // The evidence a plan prepares beside its key (`decide-tool-call.ts`): the
 // contract form of the grant an approval would offer, and the digest an
-// `exact_call` offer carries. Audit metadata is not authority - a value the
-// canonical serializer refuses, or a record whose own rendering is not the
-// rendering the key compared, must still reach the operator.
+// `exact_call` offer carries. Once a key renders, a missing digest must
+// leave the operator free to approve the call.
 //
 // The decision itself is in `decide-tool-call.test.ts`; the stateful inputs a
 // plan reads only once are in `decide-tool-call-once.test.ts`.

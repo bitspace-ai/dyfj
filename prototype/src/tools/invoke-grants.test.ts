@@ -156,15 +156,7 @@ describe("session grants", () => {
   });
 });
 
-describe("session grants: arguments the audit metadata cannot digest", () => {
-  // Before the planner existed, the approval path never touched the canonical
-  // serializer: `runApproved` computed the key with `JSON.stringify` and asked.
-  // Planning moved the contract form of the offer into that path, and an
-  // `exact_call` offer digests the arguments. Producing audit metadata is not
-  // authority to refuse a call, so a value the digest cannot cover must still
-  // reach the operator and still be grantable for the session.
-  // The schema has to admit the payload, or the call is denied for unexpected
-  // arguments before the approval path is reached at all.
+describe("session grants: key serialization and audit digests", () => {
   const withPayload = () =>
     shell({
       inputSchema: {
@@ -185,7 +177,35 @@ describe("session grants: arguments the audit metadata cannot digest", () => {
     payload: { toJSON: () => "ok", count: 10n },
   });
 
-  it("asks the operator and records the session grant", async () => {
+  it("propagates grant-key failures before approval only when building a key", async () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    const failure = new Error("payload read failed");
+    const registry = createCommandRegistry([withPayload()]);
+    for (const [payload, expected] of [
+      [{ count: 10n }, TypeError],
+      [cycle, TypeError],
+      [{ get value(): never { throw failure; } }, failure],
+    ] as const) {
+      const request = call({ command: "npm test", payload });
+      const grants = memoryGrants();
+      const asked: ToolApprovalRequest[] = [];
+      const confirm = approver({ decision: "approve", scope: "session" }, asked);
+      await assert.rejects(
+        invokeCommand(registry, request, confirm, { sessionGrants: grants }),
+        expected,
+      );
+      assert.equal(asked.length, 0);
+      assert.equal(grants.keys.size, 0);
+
+      const result = await invokeCommand(registry, request, confirm, {});
+      assert.equal(asked.length, 1);
+      assert.equal(asked[0].grantable, undefined);
+      assert.equal(result.authzBasis, "policy:allow:operator-approved");
+    }
+  });
+
+  it("offers a grant when toJSON renders a payload containing a BigInt", async () => {
     const registry = createCommandRegistry([withPayload()]);
     const grants = memoryGrants();
     const asked: ToolApprovalRequest[] = [];
