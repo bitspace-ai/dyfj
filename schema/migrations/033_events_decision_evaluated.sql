@@ -2,10 +2,8 @@
 --
 -- A decision gate asks a fast, non-generative model a fixed set of typed
 -- questions about a turn - whether it needs a frontier model, whether the spec
--- is missing, how far a change reaches - and gets calibrated numbers back. In
--- shadow mode the answers are recorded and change nothing, so thresholds can be
--- calibrated against real session receipts before any answer is allowed to
--- route a turn.
+-- is missing, how far a change reaches. This event type supports storing the
+-- answers for threshold calibration before they are used to route a turn.
 --
 -- This adds the event type that records one evaluation, which is one forward
 -- pass over one hook point. One enum value, no new table: a table is a
@@ -24,8 +22,9 @@
 -- NULL on a failure beside the classified error in `provider_error_class`.
 -- `content` holds the compact evaluation record: by convention the mode, the
 -- hook point, a content-addressed version per question, the state packet's
--- digest and size, and the answers, or the error class instead of answers -
--- never a raw prompt, a transcript or an unredacted tool result.
+-- digest and size, and the answers, or the error class instead of answers.
+-- The producer is responsible for excluding raw prompts, transcripts and
+-- unredacted tool results.
 --
 -- `content` may also carry an optional `decisionId`, by convention the
 -- `requestId` of the `policy_decision` event the gate judged. A `pre_turn` or

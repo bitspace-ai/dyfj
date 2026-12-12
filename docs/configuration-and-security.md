@@ -458,9 +458,11 @@ No engine hook invokes the gate yet. Migration 033 permits
 requires both fields at compile time. By convention the producer puts the hook
 point in `resource`, the backend in `provider` and `api`, and the model in
 `model_id`. A success carries usage and duration. A failure leaves those
-figures NULL and carries a classified `provider_error_class`. The compact
-`content` record may include a `decisionId` for the `policy_decision` a gate
-judged. The builder and schema leave hook names and payload shape to the producer.
+figures NULL and carries a classified `provider_error_class`. By convention
+the producer excludes raw prompts, transcripts and unredacted tool results
+from `content`. When judging a permission request, it may include the
+`policy_decision`'s `requestId` as `decisionId`. It omits that link for a
+`pre_turn` or `post_tool` evaluation that judges a turn.
 
 The adapter's tests run against the scripted `HttpTransport` fake, `MapEnv` and
 `ManualClock`, and never reach the network. The response fixtures carry one

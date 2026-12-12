@@ -11,12 +11,10 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
-- **The `decision_evaluated` event type.** A decision gate asks a fast,
-  non-generative model a fixed set of typed questions about a turn and gets
-  calibrated numbers back; in shadow mode those answers are recorded and change
-  nothing, so thresholds can be calibrated against real session receipts before
-  an answer is allowed to route a turn. Engine hooks for recording evaluations
-  are follow-up work.
+- **The `decision_evaluated` event type.** The store can persist the outcome
+  of a decision gate's typed questions about a turn. The intended use is to
+  calibrate thresholds against recorded answers before using them to route
+  turns. Engine hooks for recording evaluations are follow-up work.
   The schema change is one enum value and no new table
   (`schema/migrations/033_events_decision_evaluated.sql`, folded into
   `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`

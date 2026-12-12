@@ -497,18 +497,18 @@ export function storeConformance(subject: StoreConformanceSubject): void {
         },
       });
       assert.ok(!("answers" in JSON.parse(second!.content!)));
-      // Retry the rejected insert with only resource restored to isolate the
-      // required-column constraint from other reasons a commit could fail.
+      // Both backends name the missing field in the diagnostic.
       const complete = { ...ok, event_id: id("EV") };
       const { resource: _omitted, ...withoutResource } = complete;
       await assert.rejects(
         () => commitEvents(store, withoutResource as EventInsert),
+        { message: "Field 'resource' doesn't have a default value" },
       );
       assert.ok(!(await store.events.exists(complete.event_id)));
       assert.strictEqual(await store.events.countBySession("S1"), 2);
       await commitEvents(store, complete);
       assert.ok(await store.events.exists(complete.event_id));
-      // The type is one the store accepts, so its own enum check passes.
+      // The generated event-type list includes the new enum member.
       assert.ok((EVENT_TYPE_VALUES as readonly string[]).includes(
         "decision_evaluated",
       ));

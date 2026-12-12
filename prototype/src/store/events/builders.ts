@@ -178,9 +178,9 @@ export function policyDecisionEvent(
 
 /**
  * Sets the event type and forwards the producer's fields. The signature
- * requires both the hook point in `resource` and the evaluation record in
- * `content`. The schema requires a non-NULL `resource` and allows NULL
- * `content`. Hook names and payload shape are producer conventions.
+ * requires both `resource` and `content`. The schema requires a non-NULL
+ * `resource` and allows NULL `content`. Hook names and payload shape are
+ * producer conventions.
  */
 export function decisionEvaluatedEvent(
   fields: EventFieldsWith<"resource" | "content">,

@@ -58,9 +58,8 @@ whole canonical JSON, retries past the limit with `request.scope` empty, and
 throws rather than truncating when the fitted copy is still over or the
 serializer refuses the record. Nothing writes one yet.
 
-`decision_evaluated` (`033_events_decision_evaluated.sql`) records one shadow
-decision-gate evaluation: one forward pass over one hook point, in shadow mode
-recorded and changing nothing. Migration 033 permits the enum value in
+`decision_evaluated` is the event type for storing one shadow decision-gate
+evaluation at one hook point. Migration 033 permits the enum value in
 `events.event_type`. The existing `resource` column is NOT NULL with no
 default. The builder requires `content` at compile time, while the column is
 nullable. Producers follow these conventions when populating the row:
