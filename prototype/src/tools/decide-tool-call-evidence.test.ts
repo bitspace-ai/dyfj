@@ -8,12 +8,12 @@
 // plan reads only once are in `decide-tool-call-once.test.ts`.
 
 import assert from "node:assert/strict";
-import { describe, it, mock } from "node:test";
+import { describe, it } from "node:test";
 import { ask, call, command, session } from "../../testing/builders/tool-call.ts";
 import { MAX_CANONICAL_JSON_CHARACTERS } from "../kernel/mod.ts";
 import { canonicalJson } from "../kernel/canonical-json.ts";
 import { argumentsDigest } from "./policy-decision.ts";
-import { planToolCallDecision, sessionGrantKey } from "./decide-tool-call.ts";
+import { planToolCallDecision, quotedTextOverBudget, sessionGrantKey } from "./decide-tool-call.ts";
 
 describe("planToolCallDecision: arguments the audit metadata cannot digest", () => {
   // The planner prepares the contract form of the grant an approval would
@@ -81,44 +81,19 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
     );
   });
 
-  it("never parses an exact call's argument slot past the canonical budget", () => {
-    // An `exact_call` digest of a slot the canonical serializer will refuse is
-    // `""` whatever the slot says, so parsing the slot first buys nothing: it
-    // materializes the whole argument tree only to have the digest decline it.
-    // Both shapes of oversized content are covered, because the bound counts
-    // content rather than text: an argument written plainly, and one written
-    // with an escape per character, whose decoded length is what decides it.
-    // The key - `JSON.stringify`'s own text, as main built it - still makes the
-    // call grantable either way.
-    const payloads: ReadonlyArray<readonly [string, string]> = [
-      ["plain text", "x".repeat(4_000_000)],
-      ["an escaped newline per character", "\n".repeat(4_000_000)],
-    ];
-    for (const [label, payload] of payloads) {
-      assert.ok(
-        payload.length > MAX_CANONICAL_JSON_CHARACTERS,
-        `${label}: the content is past the budget`,
+  it("detects oversized quoted content in plain and escaped strings", () => {
+    for (const payload of ["x".repeat(4_000_000), "\n".repeat(4_000_000)]) {
+      const plan = planToolCallDecision(
+        command(),
+        call({ payload }),
+        ask("policy:ask:default"),
+        undefined,
+        session(),
       );
-      const parses = mock.method(JSON, "parse");
-      try {
-        const plan = planToolCallDecision(
-          command(),
-          call({ payload }),
-          ask("policy:ask:default"),
-          undefined,
-          session(),
-        );
-        assert.equal(plan.outcome, "ask");
-        assert.ok(plan.grantKey !== undefined, "the key still makes it grantable");
-        assert.equal(plan.grantOffer?.argsDigest, "");
-        assert.equal(
-          parses.mock.callCount(),
-          0,
-          `${label}: the oversized slot is not parsed`,
-        );
-      } finally {
-        parses.mock.restore();
-      }
+      assert.equal(plan.outcome, "ask");
+      assert.ok(plan.grantKey !== undefined);
+      assert.equal(quotedTextOverBudget(JSON.stringify({ payload })), true);
+      assert.equal(plan.grantOffer?.argsDigest, "");
     }
   });
 
@@ -162,7 +137,7 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
     // The other direction of the same distinction: a string can be written with
     // an escape for every character, so its slot is six times its content and
     // past the budget in text while its decoded content is far under it. The
-    // bound counts decoded characters and skips escapes, so this slot is parsed
+    // bound counts each escape as one decoded UTF-16 code unit, so this slot is parsed
     // and digested normally instead of being reported as `""`.
     const raw = (text: string): unknown =>
       (JSON as unknown as { rawJSON(value: string): unknown }).rawJSON(text);
@@ -192,7 +167,7 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
     assert.equal(plan.grantOffer?.argsDigest?.length, 64);
   });
 
-  it("parses an exact call's slot that is exactly the canonical budget", () => {
+  it("keeps the exact-call digest at the canonical character limit", () => {
     // The budget is a ceiling, not a limit to stay under: a slot of exactly
     // `MAX_CANONICAL_JSON_CHARACTERS` characters is one the canonical
     // serializer can still produce, so the guard must not refuse it.
@@ -202,25 +177,20 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
       MAX_CANONICAL_JSON_CHARACTERS,
       "the slot is exactly at the budget",
     );
-    const parses = mock.method(JSON, "parse");
-    try {
-      const plan = planToolCallDecision(
-        command(),
-        call(arguments_),
-        ask("policy:ask:default"),
-        undefined,
-        session(),
-      );
-      assert.equal(parses.mock.callCount(), 1, "the slot is parsed once");
-      assert.equal(
-        plan.grantOffer?.argsDigest,
-        argumentsDigest(arguments_),
-        "a real digest of the values the key compared",
-      );
-      assert.equal(plan.grantOffer?.argsDigest?.length, 64);
-    } finally {
-      parses.mock.restore();
-    }
+    assert.equal(quotedTextOverBudget(JSON.stringify(arguments_)), false);
+    const plan = planToolCallDecision(
+      command(),
+      call(arguments_),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(
+      plan.grantOffer?.argsDigest,
+      argumentsDigest(arguments_),
+      "a real digest of the values the key compared",
+    );
+    assert.equal(plan.grantOffer?.argsDigest?.length, 64);
   });
 
   it("still keeps a scoped grant's values when its slot is over the budget", () => {

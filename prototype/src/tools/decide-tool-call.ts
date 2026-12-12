@@ -187,7 +187,7 @@ function parseSlot(argsSlot: string): unknown {
  * the count passes the budget, so a multi-megabyte argument costs one linear
  * pass and no allocation of its content.
  */
-function quotedTextOverBudget(slot: string): boolean {
+export function quotedTextOverBudget(slot: string): boolean {
   let count = 0;
   let inString = false;
   for (let index = 0; index < slot.length; index += 1) {
