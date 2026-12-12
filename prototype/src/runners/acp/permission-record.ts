@@ -133,10 +133,11 @@ export interface AcpPermissionRecordWriterInput {
   /** Whether an approver is attached: `input.confirmPermission !== undefined`. */
   readonly approverPresent: boolean;
   /**
-   * Appends the request's two events in one journalled batch, so a failure or
-   * an abort leaves neither behind: a row that says a decision was asked and
-   * nothing about how it ended is the half-record this pairing exists to
-   * prevent.
+   * Appends the request's two events in one journalled batch, atomically: an
+   * abort before its commit leaves neither, and a lost acknowledgement after
+   * COMMIT may leave both even though this call rejected. A row that says a
+   * decision was asked and nothing about how it ended is the half-record this
+   * pairing exists to prevent.
    */
   readonly writeEvents: (
     events: readonly EventInsert[],
@@ -159,10 +160,10 @@ export interface AcpPermissionRecordWriterInput {
  * decision behind it, in that order and in one batch: a reader that sees the
  * record also sees the verdict it explains, and never one without the other.
  *
- * A request's two event identities are derived from the request's own ids, not
- * generated per call, and a second attempt asks the store whether the first
- * one's rows are there before writing. That read-back is the one
- * `CommitOptions.signal` prescribes for an ambiguous commit: a promise can
+ * A request's two event identities are generated once, on this writer's first
+ * attempt at that request, and reused by later attempts; a second attempt asks
+ * the store whether the first one's rows are there before writing, which is
+ * what `CommitOptions.signal` prescribes for an ambiguous commit: a promise can
  * reject after its COMMIT was acknowledged, and a write can fail before
  * committing anything, and only the store can say which. A stored pair ends the
  * attempt, so a caller's cancellation cannot append a verdict contradicting the

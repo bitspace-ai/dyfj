@@ -17,21 +17,23 @@ README are tracked separately in its Revision history section.
   interrupted request, including when both produce an ACP cancellation reply.
   The record includes the final outcome, the agent-declared tool
   kind and an argument digest when available. The two events are written in one
-  journalled batch, so a failed or aborted write leaves neither behind rather
-  than a bare `agent_permission`. One request records at most one pair: an
-  answer that reached the record stands, and a cancellation after it changes
-  only the reply to the agent. A cancelled turn retries an answer whose write it
-  revoked once, on a signal of the turn's own making; it never records a
-  cancellation saying nobody was asked, so a retry that cannot be reconciled
-  ends the permission exchange with an error. A request's two event identities are
-  derived from the request's own ids, so a retry after a commit whose
-  acknowledgement was lost reconciles against the rows already stored instead of
-  appending a contradicting pair, and a retry whose insert loses a race with the
-  first attempt's COMMIT reconciles the same way; any other write failure still
-  propagates. For a dispatched child, the record's actor carries the coordinator session it sits
-  under, from the dispatch record or the session's recorded lineage: where it
-  sits, not authority it may use. ACP option selection and grant behavior are
-  unchanged.
+  journalled batch, so the pair is atomic: an abort before the store commits
+  leaves neither, and a lost acknowledgement after its COMMIT may leave both
+  even though the caller saw a rejection - never one without the other. One
+  request records at most one pair: an answer that reached the record stands,
+  and a cancellation after it changes only the reply to the agent. A cancelled
+  turn retries an answer whose write it revoked once, on a signal of the turn's
+  own making; it never records a cancellation saying nobody was asked, so a
+  retry that cannot be reconciled ends the permission exchange with an error.
+  A request's two event identities are generated once, on the writer's first
+  attempt at that request, and reused by every later attempt, so a retry after
+  a commit whose acknowledgement was lost reconciles against the rows already
+  stored instead of appending a contradicting pair, and a retry whose insert
+  loses a race with the first attempt's COMMIT reconciles the same way; any
+  other write failure still propagates. For a dispatched child, the record's
+  actor carries the coordinator session it sits under, from the dispatch record
+  or the session's recorded lineage: where it sits, not authority it may use.
+  ACP option selection and grant behavior are unchanged.
 - **GPT-6.3 Astra on the Codex ChatGPT subscription catalog (`BIT-1059`).**
   Migration `schema/migrations/034_models_codex_gpt63_astra.sql` and
   `schema/catalog/001_models.sql` add `codex-chatgpt/gpt-6.3-astra` (272,000
