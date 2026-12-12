@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { CommandDefinition } from "./definition.ts";
+import type { CommandCall, CommandDefinition } from "./definition.ts";
 import type { CommandPolicyContext } from "./policy.ts";
 import {
   ask,
@@ -420,5 +420,82 @@ describe("planToolCallDecision: a denied call reads nothing else", () => {
     assert.equal(argumentReads, 0, "no argument value is read for a deny");
     assert.deepEqual(consulted, [], "the registry is never read for a deny");
     assert.equal(declarationReads, 0, "no declaration is read for a deny");
+  });
+});
+
+describe("planToolCallDecision: the call's id is read once", () => {
+  // The key and the offer are two statements about one grant, and both name the
+  // call's id. Reading `call.commandId` once per statement lets an accessor
+  // answer differently for the offer than for the key, so the evidence would
+  // describe a grant the key does not name - or throw after the key was already
+  // built.
+  function callWithId(answer: () => string): {
+    call: CommandCall;
+    reads: () => number;
+  } {
+    let reads = 0;
+    const built: CommandCall = {
+      commandId: "placeholder",
+      callId: "call-1",
+      caller: { principalId: "dyfj-agent", principalType: "agent" },
+      arguments: { command: "ls" },
+    };
+    Object.defineProperty(built, "commandId", {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return answer();
+      },
+    });
+    return { call: built, reads: () => reads };
+  }
+
+  it("names the same id in the key and the offer", () => {
+    const scoped = callWithId(() => "run-shell");
+    const plan = planToolCallDecision(
+      command({ id: "bash" }),
+      scoped.call,
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(scoped.reads(), 1, "the id is read once");
+    assert.equal(plan.grantKey, '["run-shell",{"command":"ls"}]');
+    assert.equal(plan.grantOffer?.commandId, "run-shell");
+  });
+
+  it("keeps the key's id when a second read would answer differently", () => {
+    let answers = 0;
+    const shifty = callWithId(() => {
+      answers += 1;
+      return answers === 1 ? "run-shell" : "bash";
+    });
+    const plan = planToolCallDecision(
+      command({ id: "bash" }),
+      shifty.call,
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(shifty.reads(), 1, "the id is read once");
+    assert.equal(plan.grantKey, '["run-shell",{"command":"ls"}]');
+    assert.equal(plan.grantOffer?.commandId, "run-shell");
+  });
+
+  it("does not read the id at all when the call cannot be granted", () => {
+    const shifty = callWithId(() => {
+      throw new Error("the call's id was read");
+    });
+    const plan = planToolCallDecision(
+      command({ grantable: false }),
+      shifty.call,
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(shifty.reads(), 0, "an ineligible call reads no id");
+    assert.equal(plan.grantKey, undefined);
+    assert.equal(plan.grantOffer, undefined);
   });
 });

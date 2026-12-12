@@ -1371,7 +1371,10 @@ README are tracked separately in its Revision history section.
   the offer name the id the call declared (`call.commandId`), which is the id the
   runtime's own key has always used, so a registry that answers a lookup with a
   command carrying another id - an alias, a projection - cannot make one call's
-  grant cover another. A denial carries a plan too, so the decision exists on
+  grant cover another. The id is read once, at the render, and the offer reads
+  the value carried beside the key, so an accessor that answered differently for
+  a second read could neither describe another call nor throw after the key was
+  built. A denial carries a plan too, so the decision exists on
   every path the policy decided: the planner returns that plan before reading
   anything else, so a denied call reads no argument value, no session registry,
   no containment scope and no scoping declaration, and its refusal, basis and
@@ -1386,8 +1389,10 @@ README are tracked separately in its Revision history section.
   a nested accessor that changes or throws on a second read, one read of the
   scoping declaration and of the names inside it, the key's own slot rendering
   for a record whose `toJSON` declines, the key and offer naming the declared
-  id so an alias's grant covers nothing else, a denial that reads nothing, and
-  the digest's `""` only for compared values over the serializer's budget. An
+  id so an alias's grant covers nothing else and that id read once, a denial
+  that keeps its refusal and reads no session grant (in `invoke-denial.test.ts`,
+  so `invoke.test.ts` stays as it is on `main`), and the digest's `""` only for
+  compared values over the serializer's budget. An
   `exact_call` offer parses element 1 once and both its scoping values and its
   digest read that value, so the offer walks the slot once. The planner's cases
   are split by subject

@@ -82,6 +82,12 @@ function selectedArguments(
  */
 interface RenderedGrant {
   readonly key: string;
+  /**
+   * The call's id, read once at the render and carried for the offer beside the
+   * key: both statements name the same call, and a second read of an accessor
+   * could name another one - or throw after the key was built.
+   */
+  readonly commandId: string;
   /** Element 1's own text: `"1"`, `null`, `{...}`. */
   readonly argsSlot: string;
   /** The snapshot of scoping names, `undefined` for an unscoped exact call. */
@@ -135,7 +141,7 @@ function renderGrant(
   const end = scopeText === undefined
     ? key.length - 1
     : key.length - (scopeText.length + 2);
-  return { key, argsSlot: key.slice(start, end), names };
+  return { key, commandId, argsSlot: key.slice(start, end), names };
 }
 
 /**
@@ -349,7 +355,7 @@ export function planToolCallDecision(
   // that scope is a string or absent, which is why this narrows it once.
   const offered = rendered === undefined || scope === null
     ? undefined
-    : grantOfferOf(call.commandId, rendered, scope, optedIn);
+    : grantOfferOf(rendered, scope, optedIn);
   return {
     outcome: "ask",
     authority: authorityForBasis(policy.authzBasis),
@@ -386,7 +392,6 @@ export function planToolCallDecision(
  * an undescribable call still reaches the operator.
  */
 function grantOfferOf(
-  commandId: string,
   rendered: RenderedGrant,
   scope: string | undefined,
   optedIn: boolean,
@@ -408,7 +413,7 @@ function grantOfferOf(
     : undefined;
   return {
     kind,
-    commandId,
+    commandId: rendered.commandId,
     values: record === undefined
       ? {}
       : scopeValues(record, rendered.names),
