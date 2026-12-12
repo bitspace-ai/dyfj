@@ -885,30 +885,30 @@ describe("runAcpAgent", () => {
     assert.deepStrictEqual(verdicts, ["approve"]);
   });
 
-  it("records the cancellation alone when the answer's write is aborted", async () => {
+  it("retries the selected answer when the cancelled turn aborted its first write", async () => {
     const controller = new AbortController();
     const verdictStarted = Promise.withResolvers<void>();
-    const recorded: string[] = [];
+    const recorded: AcpPermissionVerdict[] = [];
+    const persistenceSignals: boolean[] = [];
     const resultPromise = runAcpAgent({
       profile: fixtureProfile(),
       prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
       abortSignal: controller.signal,
       confirmPermission: async () => ({ optionId: "allow" }),
       onPermissionVerdict: async (verdict, signal) => {
-        if (verdict.decision !== "approve") {
-          recorded.push(verdict.decision);
-          return;
+        persistenceSignals.push(signal.aborted);
+        if (persistenceSignals.length === 1) {
+          verdictStarted.resolve();
+          // The abort revokes the in-flight write, so nothing is stored.
+          await new Promise<never>((_resolve, reject) => {
+            signal.addEventListener(
+              "abort",
+              () => reject(new DOMException("aborted", "AbortError")),
+              { once: true },
+            );
+          });
         }
-        verdictStarted.resolve();
-        // The write the abort interrupts leaves nothing behind, so exactly one
-        // verdict for this request is recorded: the cancellation.
-        await new Promise<never>((_resolve, reject) => {
-          signal.addEventListener(
-            "abort",
-            () => reject(new DOMException("aborted", "AbortError")),
-            { once: true },
-          );
-        });
+        recorded.push(verdict);
       },
     });
     await verdictStarted.promise;
@@ -917,7 +917,43 @@ describe("runAcpAgent", () => {
       stopReason: "aborted",
       acpStopReason: "cancelled",
     });
-    assert.deepStrictEqual(recorded, ["cancel"]);
+    // The turn is cancelled, but the operator did answer: the record says so,
+    // and the retry runs on a fresh signal rather than the aborted turn's.
+    assert.deepStrictEqual(persistenceSignals, [false, false]);
+    assert.equal(recorded.length, 1);
+    assert.partialDeepStrictEqual(recorded[0], {
+      decision: "approve", source: "operator", origin: "selection",
+    });
+  });
+
+  it("keeps an unanswered cancellation a cancellation", async () => {
+    // The one case that is genuinely unanswered: nobody selected an option
+    // before the turn was cancelled.
+    const controller = new AbortController();
+    const prompted = Promise.withResolvers<void>();
+    const recorded: AcpPermissionVerdict[] = [];
+    const resultPromise = runAcpAgent({
+      profile: fixtureProfile(),
+      prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
+      abortSignal: controller.signal,
+      confirmPermission: () => {
+        prompted.resolve();
+        return new Promise(() => {});
+      },
+      onPermissionVerdict: (verdict) => {
+        recorded.push(verdict);
+      },
+    });
+    await prompted.promise;
+    controller.abort();
+    assert.partialDeepStrictEqual(await resultPromise, {
+      stopReason: "aborted",
+      acpStopReason: "cancelled",
+    });
+    assert.equal(recorded.length, 1);
+    assert.partialDeepStrictEqual(recorded[0], {
+      decision: "cancel", source: "policy", origin: "cancellation",
+    });
   });
 
   it("bounds permission verdict recording and closes its write signal", async () => {
@@ -940,13 +976,14 @@ describe("runAcpAgent", () => {
     assert.strictEqual(writeCancelled, true);
   });
 
-  it("revokes an in-flight approval and records cancellation before an early terminal", async () => {
+  it("revokes an in-flight approval, then records the answer before an early terminal", async () => {
     const controller = new AbortController();
     const approvalStarted = Promise.withResolvers<void>();
-    const cancellationStarted = Promise.withResolvers<void>();
-    const releaseCancellation = Promise.withResolvers<void>();
+    const retryStarted = Promise.withResolvers<void>();
+    const releaseRetry = Promise.withResolvers<void>();
     const verdicts: string[] = [];
     let settled = false;
+    let writes = 0;
     const resultPromise = runAcpAgent({
       profile: fixtureProfile(),
       prompt: "FIXTURE_PERMISSION_EARLY_TERMINAL",
@@ -954,7 +991,9 @@ describe("runAcpAgent", () => {
       confirmPermission: async () => ({ optionId: "allow" }),
       onPermissionVerdict: async (verdict, signal) => {
         verdicts.push(verdict.decision);
-        if (verdict.decision === "approve") {
+        // The first write is revoked mid-flight; the retry of that same answer
+        // runs on a live signal and is what the record keeps.
+        if (++writes === 1) {
           approvalStarted.resolve();
           await new Promise<void>((_resolve, reject) => {
             signal.addEventListener(
@@ -964,20 +1003,22 @@ describe("runAcpAgent", () => {
             );
           });
         }
-        cancellationStarted.resolve();
-        await releaseCancellation.promise;
+        retryStarted.resolve();
+        await releaseRetry.promise;
       },
     }).finally(() => {
       settled = true;
     });
     await approvalStarted.promise;
-    await cancellationStarted.promise;
+    await retryStarted.promise;
     controller.abort();
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.strictEqual(settled, false);
-    releaseCancellation.resolve();
+    releaseRetry.resolve();
     assert.partialDeepStrictEqual(await resultPromise, { stopReason: "stop" });
-    assert.deepStrictEqual(verdicts, ["approve", "cancel"]);
+    // The operator answered, so the answer is recorded twice over the same
+    // request (the revoked attempt and its retry); the writer keeps one pair.
+    assert.deepStrictEqual(verdicts, ["approve", "approve"]);
   });
 
   it("joins cancellation from a pending confirmation before an early terminal", async () => {

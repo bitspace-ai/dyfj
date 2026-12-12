@@ -519,7 +519,9 @@ Both events go in one journalled batch, so a failed or aborted write leaves
 neither: no row reports a decision asked and nothing about how it ended. One
 request records at most one pair. An answer that reached the record stands;
 a cancellation after it, including one that interrupts the write, changes the
-reply to the agent rather than the record.
+reply to the agent rather than the record. The write of an answer a cancelled
+turn revoked is retried with a signal of its own, since the turn's signals are
+aborted by then, and no cancellation is recorded for a request someone answered.
 A request's two event identities come from the request's own ids and are reused
 by every attempt, and a retry first asks `EventReader.exists` whether the earlier
 attempt's pair is stored. That is the read-back `CommitOptions.signal` prescribes
@@ -527,9 +529,11 @@ for an ambiguous commit: a promise can reject after its COMMIT was acknowledged,
 and a write can fail before committing anything, and only the store can say
 which. A stored pair ends the attempt; an absent one records this attempt's pair
 under the same ids, so the store's own primary key still refuses a second copy of
-either row. Any other write failure is propagated unchanged. Because a selected
-allow is a completed decision, the cancelled turn that follows records no second
-verdict for that request.
+either row, and a retry whose insert loses a race with the first attempt's
+still-in-flight COMMIT reads again and reconciles that pair rather than surfacing
+the duplicate. Any other write failure is propagated unchanged. Because a
+selected allow is a completed decision, the cancelled turn that follows records
+no second verdict for that request.
 A dispatched child's record names the coordinator session it sits under in
 `request.actor.parentSessionId`, for every ACP profile rather than the Codex
 route alone: the dispatch record's parent on the turn that creates the child,

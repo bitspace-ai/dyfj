@@ -1882,17 +1882,14 @@ class LiveAcpSession implements AcpSessionHandle {
     const operation = (async () => {
       const controller = new AbortController();
       const forwardAbort = () => controller.abort();
-      if (verdict.decision !== "cancel") {
-        prompt.abortSignal?.addEventListener("abort", forwardAbort, {
-          once: true,
-        });
-        this.#permissionWindowController.signal.addEventListener(
-          "abort",
-          forwardAbort,
-          { once: true },
-        );
-        if (prompt.abortSignal?.aborted) controller.abort();
-        if (this.#permissionWindowController.signal.aborted) controller.abort();
+      // A turn already cancelled leaves this write its own signal: one on an
+      // aborted signal is refused before it starts, losing the answer.
+      const live = verdict.decision !== "cancel" &&
+        !prompt.abortSignal?.aborted &&
+        !this.#permissionWindowController.signal.aborted;
+      if (live) {
+        prompt.abortSignal?.addEventListener("abort", forwardAbort, { once: true });
+        this.#permissionWindowController.signal.addEventListener("abort", forwardAbort, { once: true });
       }
       try {
         await withTimeout(
@@ -2093,7 +2090,12 @@ class LiveAcpSession implements AcpSessionHandle {
         await recordVerdict(recordedDecision, recordedSource, "selection");
       } catch (error) {
         if (!this.#cancelRequested && !this.#permissionsClosed) throw error;
-        await recordVerdict("cancel", "policy", "cancellation");
+        // An operator answered, so the record says so: retry that answer once,
+        // on the live signal #recordPermissionVerdict gives a cancelled turn.
+        // A retry that also fails leaves the cancellation as the only writable
+        // fact, and the agent is told cancelled either way.
+        await recordVerdict(recordedDecision, recordedSource, "selection")
+          .catch(() => recordVerdict("cancel", "policy", "cancellation"));
         return { outcome: { outcome: "cancelled" as const } };
       }
       if (this.#cancelRequested || this.#permissionsClosed) {

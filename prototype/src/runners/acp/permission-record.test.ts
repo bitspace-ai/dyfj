@@ -331,6 +331,45 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
     });
   });
 
+  it("reconciles a first attempt that commits between the retry's read and its insert", async () => {
+    // The store's own rule, not a mock of it: the ids are the request's, so a
+    // late first COMMIT makes the retry's insert fail on the primary key. The
+    // log holds the pair, so the retry must reconcile rather than surface it.
+    const store = new MemoryStore();
+    let first: EventInsert[] | undefined;
+    let attempts = 0;
+    const write = createPermissionVerdictWriter({
+      ...RUN,
+      approverPresent: true,
+      writeEvents: async (events, options) => {
+        attempts += 1;
+        if (attempts === 1) {
+          first = [...events];
+          // The first attempt's COMMIT is still in flight when it rejects.
+          throw new Error("commit outcome unknown");
+        }
+        // It lands now: after the retry's negative read, before its insert.
+        await store.journal.commit({ events: first! });
+        await store.journal.commit({ events }, options);
+      },
+      eventExists: (eventId) => store.events.exists(eventId),
+    });
+
+    await assert.rejects(write(verdict(), SIGNAL), /commit outcome unknown/);
+    // The cancelled turn retries the answer it recorded; the pair is there.
+    await write(verdict(), SIGNAL);
+
+    const types: string[] = [];
+    for (const row of await store.events.bySession({
+      sessionId: RUN.sessionId,
+      limit: 10,
+      order: "asc",
+    })) {
+      types.push(row.event_type);
+    }
+    assert.deepEqual(types, ["agent_permission", "policy_decision"]);
+  });
+
   it("records the cancellation when the earlier attempt wrote nothing", async () => {
     const store = new MemoryStore();
     let attempts = 0;

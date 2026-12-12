@@ -290,6 +290,18 @@ export function createPermissionVerdictWriter(
     });
     // One batch: the verdict and the record explaining it land together or not
     // at all, so no failure leaves a bare `agent_permission` behind.
-    await input.writeEvents([verdictEvent, decisionEvent], { signal });
+    try {
+      await input.writeEvents([verdictEvent, decisionEvent], { signal });
+    } catch (error) {
+      // A retry's insert can lose a race with the first attempt's COMMIT: the
+      // store may have written the pair between this attempt's read and its
+      // insert. The ids are the request's, so look again before blaming the
+      // write; anything else is the failure it appears to be.
+      if (
+        known !== undefined &&
+        await input.eventExists(ids.verdictEventId).catch(() => false)
+      ) return;
+      throw error;
+    }
   };
 }
