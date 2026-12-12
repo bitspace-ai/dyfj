@@ -616,9 +616,9 @@ that session's own earlier turns into the replacement prompt and labels the turn
 `reconstructed`; a live handle is `warm-reused` and receives no replay; a
 session without prior turns is `new`; and `durably-resumed` is claimed only when
 the runner advertises ACP `session/load` and Workbench can verify the resumed
-external session identity. The pinned codex-acp 2.12.1 bundle advertises
+external session identity. The pinned codex-acp 2.14.1 bundle advertises
 `session/load` (durable resume was exercised with fixture tests and 2.5.0, not
-yet re-exercised live on 2.12.1):
+yet re-exercised live on 2.14.1):
 Workbench considers only the latest `agent_response` event, requiring an external
 session id, nonempty recorded content and a matching `runner_resume_digest`. This SHA-256 digest binds the
 workspace and canonical execution profile after removing only
@@ -694,7 +694,7 @@ other capture problem, and values that pass the credential-shape gate.
 For terminal commands, capture also reads `_meta.terminal_output_delta.data`
 (a string, appended in update order) and `_meta.terminal_exit.exit_code`
 (an integer or `null`). These keys were inspected in the
-`@agentclientprotocol/codex-acp` **2.12.1** bundle; the real protocol parser and
+`@agentclientprotocol/codex-acp` **2.14.1** bundle; the real protocol parser and
 stored events are exercised with fixture output.
 The maintainer verified terminal command evidence in an acceptance test with
 real agent turns on the `codex-chatgpt` route with adapter 2.5.0.

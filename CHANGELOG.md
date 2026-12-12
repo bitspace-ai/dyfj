@@ -1313,6 +1313,24 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **The Codex ChatGPT route runs on `@agentclientprotocol/codex-acp` 2.14.1
+  (`BIT-1060`).** `prototype/package.json` and `CODEX_ACP_VERSION` move from
+  `2.12.1` to `2.14.1`; `package-lock.json` resolves the adapter's
+  `@openai/codex` `^0.177.3` range to `0.177.3` (up from `0.172.0`) and its
+  `@agentclientprotocol/sdk` `~2.14.0` range to `2.14.0` (up from `2.9.1`),
+  while the runtime's own `@agentclientprotocol/sdk` pin stays at `2.12.0`.
+  Manual inspection of the `2.14.1` `dist/index.js` bundle confirmed unchanged
+  ACP v1, `session/load`, and `sessionCapabilities.systemPrompt` advertisement,
+  `INITIAL_AGENT_MODE` (`workspace-write`), `authentication/status` (`chat-gpt`),
+  `_meta.terminal_output_delta` / `_meta.terminal_exit` metadata keys,
+  `CODEX_CONFIG` `mcp_servers` projection, `CODEX_SAVED_APPROVAL_OPTION_IDS`,
+  and `McpToolReporter`'s `{server, tool, arguments}` raw-input shape.
+  `McpToolReporter` changed its emitted title from `mcp.<server>.<tool>` to
+  `<server>: <tool>`; `acp-tool-evidence.ts` retains that title while redacting
+  arguments and results when `rawInput` carries `{server, tool, arguments}`
+  (covered with an arbitrary server name and a non-MCP control in
+  `prototype/src/acp-tool-evidence.test.ts`).
+
 - **The Tier 0 local default moves from `llama.cpp` to oMLX (`BIT-1047`).**
   Added `"omlx"` to `openAICompatibleLocalProviders`
   (`prototype/src/providers/openai-compatible/providers.ts`) so `omlx` models

@@ -646,7 +646,7 @@ export function codexWorkbenchToolsServer(
 /**
  * The Codex config keys for the bridge, merged into the route's per-process
  * Codex config: `mcp_servers.workbench`, or nothing without `options`. Not
- * ACP `session/new`: by inspection, codex-acp 2.12.1 maps a `session/new`
+ * ACP `session/new`: by inspection, codex-acp 2.14.1 maps a `session/new`
  * server to command, args and env only and does not forward `tool_timeout_sec`.
  */
 export function codexWorkbenchToolsConfig(
