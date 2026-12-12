@@ -1,6 +1,9 @@
-// Builders for the tool-call decision planner's tests (`src/tools/`): the
-// command definitions, calls, session registries and policy results a planner
-// case is written from, each carrying only the fields the planner reads.
+// Builders for the tool-call decision planner's tests (`src/tools/`): command
+// definitions, calls, session registries and policy results a planner case is
+// written from. They are usable definitions, not minimal ones: a command carries
+// the fields a registry or an approver may read as well as the ones the planner
+// does, and a builder's registry keeps a mutable set rather than recording
+// lookups, so a case that needs to observe an access wraps it itself.
 // Runtime code never imports this module.
 
 import type {
@@ -12,7 +15,7 @@ import type {
 } from "../../src/tools/definition.ts";
 import type { CommandPolicyContext } from "../../src/tools/policy.ts";
 
-/** A command carrying only what the planner reads. */
+/** A grantable `bash` command; anything a case cares about it overrides. */
 export function command(
   overrides: Partial<CommandDefinition> = {},
 ): CommandDefinition {
@@ -44,7 +47,7 @@ export function call(
   };
 }
 
-/** A registry holding `keys`, recording what a planner asked it. */
+/** A registry holding `keys`, and recording what an approval added to it. */
 export function grants(
   keys: string[] = [],
 ): SessionGrants & { keys: Set<string> } {

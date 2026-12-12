@@ -9,10 +9,10 @@
  * and so a later change can record that plan without re-deriving it. Every basis
  * string, every outcome and every grant key it reports is the one the runtime
  * produced before this module existed. The grant an approval would *offer* is
- * new: evidence beside the key, prepared here so a later recorder has it. Where
- * that evidence cannot be produced the plan says so rather than throwing — a
- * planner that cannot describe a call must not be able to refuse it, because
- * nobody is asked before the planner runs and the operator could still answer.
+ * new: evidence beside the key, prepared here so a later recorder has it. Audit
+ * evidence is not authority: where it cannot be produced the plan states what it
+ * can rather than throwing, because nobody is asked before the planner runs and
+ * the operator could still answer.
  *
  * The plan is a decision point, not a decision: an `ask` becomes an `allow` or
  * a `deny` only once an approver answers (`runApproved`), and this module never
@@ -27,6 +27,7 @@ import type {
   DecisionOutcome,
   GrantScope,
 } from "../contract/mod.ts";
+import { MAX_CANONICAL_JSON_CHARACTERS } from "../kernel/canonical-json.ts";
 import type {
   CommandCall,
   CommandDefinition,
@@ -42,19 +43,19 @@ import {
 } from "./policy-decision.ts";
 
 /**
- * The subset of the call's own arguments that a grant covers, read once: every
- * own key, or the declared `grantArguments` present, sorted because the key
- * compares them in sorted order.
+ * The subset of the call's own arguments that a grant covers: every own key, or
+ * the declared `grantArguments` present, sorted because the key compares them in
+ * sorted order.
  *
  * This is the legacy key's own selection expression, kept byte for byte, so a
  * call's key still covers exactly what it covered before. `Object.fromEntries`
  * defines own data properties, which is also what keeps a `__proto__` argument
  * an ordinary entry rather than the result's prototype.
  *
- * It is main's own expression taking the call, so the reads of `call.arguments`
- * - which key set, which names are present, which values - happen in main's
- * order and count. The offer's values come back out of the render this
- * selection is serialized in, never from a second read.
+ * The reads of `call.arguments` - which key set, which names are present, which
+ * values - happen where main made them, in main's order and count. The offer's
+ * values come back out of the render this selection is serialized in, never
+ * from a second read of the call.
  */
 function selectedArguments(
   call: CommandCall,
@@ -82,9 +83,10 @@ function selectedArguments(
 interface RenderedGrant {
   readonly key: string;
   /**
-   * The call's id, read once at the render and carried for the offer beside the
-   * key: both statements name the same call, and a second read of an accessor
-   * could name another one - or throw after the key was built.
+   * The call's id, read at the render and carried for the offer beside the key,
+   * so the two statements name the call the one read saw. Planning's own
+   * evidence reuses this value; `invoke.ts` reads the call's id again for the
+   * prompt and the refusal, as it did before.
    */
   readonly commandId: string;
   /** Element 1's own text: `"1"`, `null`, `{...}`. */
@@ -99,11 +101,12 @@ interface RenderedGrant {
  *
  * The tuple is rendered by `JSON.stringify` itself rather than by reassembling
  * its element text by hand: an array renders each element in its own right, so
- * a value whose `toJSON` declines to answer is `null` in element 1, where the
- * same value rendered at the root would be the text `undefined`. The key the
- * runtime matches has always been the array, so the array is what this renders,
- * and element 1's slot is what the evidence describes - the value the key
- * actually compared, not a second rendering of it that could differ.
+ * a value whose `toJSON` declines to answer is `null` in element 1, where
+ * `JSON.stringify` of that value at the root would return JavaScript
+ * `undefined` rather than any text. The key the runtime matches has always been
+ * the array, so the array is what this renders, and element 1's slot is what the
+ * evidence describes - the value the key actually compared, not a second
+ * rendering of it that could differ.
  *
  * Element 1's text is recovered from the rendered array, not from a second
  * serialization. The tuple is `<quoted command id>,<slot>` or
@@ -111,12 +114,17 @@ interface RenderedGrant {
  * begins after the first comma and ends at the closing bracket, or at the last
  * comma before the scope's own text.
  *
- * The scoping declaration is read once, here, and copied, so a name that
- * answered once and threw or changed afterwards cannot make the evidence
- * disagree with the key nor refuse a call the operator could still have
- * answered. The call's id is read here too, after the selection and before the
+ * The scoping declaration is read here, once, and its names copied: the
+ * selection and the offer both read that copy, so a name that answered once and
+ * threw afterwards cannot stop a call the operator could still have answered.
+ * The call's id is read here too, after the selection and before the
  * serialization, which is where main's `JSON.stringify([call.commandId, ...])`
- * read it: one read, and the offer reuses the value.
+ * read it; the offer reuses that value.
+ *
+ * This is the whole of planning's once-only reading. It does not cover duplicate
+ * declared names, which are still read once per occurrence, a shared nested
+ * object whose accessors run once per occurrence, or `invoke.ts`'s own later
+ * reads of the call's id.
  */
 function renderGrant(
   call: CommandCall,
@@ -168,16 +176,20 @@ function parseSlot(argsSlot: string): unknown {
 }
 
 /**
- * The key a session grant matches: the command id and every argument (or only
- * `grantArguments` when the command scopes grants to specific parameters), with
- * object keys sorted so argument order does not matter. Values must match
- * exactly, so `npm test` does not cover `npm test; rm x`.
+ * The key a session grant matches: the command id and the selected arguments
+ * (every own argument, or only the declared `grantArguments`), with the
+ * selection's top-level keys sorted so the order the arguments arrived in does
+ * not matter. Nested objects keep their own insertion order, and the comparison
+ * is JSON representation, not JavaScript equality: an argument whose value
+ * serializes to nothing is dropped from the selection, so `{child: undefined}`
+ * and `{}` produce the same key. A different rendered value is a different key,
+ * which is why `npm test` does not cover `npm test; rm x`.
  *
  * Bytes are unchanged from the flow that computed this inline in `invoke.ts`,
  * and so is the order of the reads that build them. It is the planner's own
- * render without the opt-in scope and without the evidence: the exporter
- * renders the same tuple through the same function the plan does, so a key the
- * runtime matches and a key the plan offers cannot disagree.
+ * render without the opt-in scope and without the evidence; the exporter
+ * renders the same tuple through the same function the plan does, so both use
+ * one rendering algorithm.
  */
 export function sessionGrantKey(
   call: CommandCall,
@@ -190,13 +202,13 @@ export function sessionGrantKey(
 /**
  * A contained command's session grants are scoped to the attested executor
  * policy they were made under, so a grant does not carry over to another
- * policy. An unattested contained call is never granted for the session: it
- * has no policy to scope the grant to. A sandboxed call's grant (one made
- * under the strict posture, BIT-662) is scoped to the sandbox backend. A
- * native command's key is unchanged.
+ * policy. A sandboxed call's grant (one made under the strict posture, BIT-662)
+ * is scoped to the sandbox backend. A native command's key is unchanged.
  *
- * `null` is the unattested containment verdict's scope: a call that has no
- * scope to make a grant under, and so is never offered one.
+ * `null` is the unattested containment verdict's scope: an ordinary grant has
+ * no scope to be made under there, so it is neither looked up nor offered. An
+ * operator's opt-in for a gate mode does not consult this, which is why the
+ * exclusion is the ordinary path's rather than the call's.
  */
 export function grantScope(
   verdict: ContainmentVerdict | undefined,
@@ -234,10 +246,12 @@ export interface ToolCallPlan {
   readonly grantOffer?: GrantScope;
   /**
    * The live session registry this plan consulted, so the caller writes an
-   * approved grant to the store this plan looked in. Not a record field and
-   * never serialized: it is the one read of that store, handed back rather than
-   * repeated after the approval await. Present only when the call is eligible
-   * to be granted, so an ineligible call never touches the registry.
+   * approved grant to the store this plan looked in: the one read of that store,
+   * handed back rather than repeated after the approval await. It is an
+   * enumerable property of a live plan object, so serializing the plan carries
+   * it; it is not part of `GrantScope`, and no record shape has a field for it.
+   * Present only when the call was eligible to be granted, which is the only
+   * path that read the registry at all.
    */
   readonly grantRegistry?: SessionGrants;
 }
@@ -249,26 +263,29 @@ export interface ToolCallPlan {
  * A policy `deny` or `allow` stands: neither consults a grant, and neither
  * offers one. An `ask` consults the session's grants under a key the command
  * must be eligible to be granted (`grantable`, or the operator's opt-in for one
- * of its gate modes), scoped to the containment the call runs under. A held key
- * makes it an `allow` on the grant's own basis; otherwise it stays an `ask` and
- * carries the key and the offer an approval would store.
+ * of its gate modes). A held key makes it an `allow` on the grant's own basis;
+ * otherwise it stays an `ask` and carries the key and the offer an approval
+ * would store.
  *
- * The one ask that is never granted for the session is the call that leaves the
- * sandbox: its basis is `UNSANDBOXED_ASK_BASIS`, and only an operator's opt-in
- * for an eligible mode covers it.
+ * Eligibility decides whether the registry and the key are read at all; the
+ * containment scope decides what an ordinary grant is scoped to. A gate mode's
+ * opt-in skips both the scope and the `grantArguments` declaration: its grant is
+ * scoped to `"operator-opt-in"` whatever the containment says, and its key
+ * selects the mode. An ordinary grant under an unattested containment has no
+ * scope, so it is neither looked up nor offered.
  *
  * `command.grantArguments` narrows both the key and the offer to the declared
- * arguments, so an approval covers later calls that match them and nothing else;
- * an undeclared list means the whole argument set must match.
+ * arguments, so an approval covers later calls whose selected arguments render
+ * the same; an undeclared list means the whole selected argument set must match.
  *
- * The argument values are read once, at the key, and only for a call that could
- * have a key: no registry, or no scope to grant under, means no argument is read
- * at all and nothing is offered. One render of the grant tuple serves both the
- * key and the offer, and one snapshot of the scoping names serves the selection
- * and the evidence alike, so neither can disagree with the key it describes and
- * neither can throw on a second read and refuse a call the operator could still
- * have answered. The reads happen in main's order: the call's arguments for the
- * opt-in check, the scoping declaration, the selection, then the call's id.
+ * The argument values are read at the key, and only where a key is built. The
+ * `mode` the opt-in check reads is read for every call that is not denied, even
+ * one that turns out to have no key. One render of the grant tuple serves both
+ * the key and the offer, and one snapshot of the scoping names serves the
+ * selection and the evidence alike, so the evidence describes the key's own
+ * render and one read of a name cannot disagree with another. The reads happen
+ * in main's order: the call's arguments for the opt-in check, the scoping
+ * declaration, the selection, then the call's id.
  */
 export function planToolCallDecision(
   command: CommandDefinition,
@@ -304,17 +321,15 @@ export function planToolCallDecision(
     : undefined;
   const scope = optedIn ? "operator-opt-in" : grantScope(containment);
   // The arguments are read here, at the key, and only when there is a key to
-  // build: an eligible call under a scope that admits one. A call with no
-  // registry, or one whose containment has no scope to grant under, never
-  // touches its argument values, exactly as before.
+  // build: an eligible call under a scope that admits one. Eligibility is
+  // decided above, so a call with no registry, or one whose ordinary grant has
+  // no scope to be made under, selects no argument value at all. The `mode`
+  // above is the one argument read every non-denied call makes.
   //
-  // One render serves the key and every statement derived from it. The tuple is
-  // rendered once as the array the runtime has always compared; the offer's
-  // values and digest are then read out of element 1 of that render, and the
-  // scoping declaration is copied once for both uses. Reading either a second
-  // time is what let a value or a name answer differently between the key and
-  // its evidence - or throw where the first read succeeded, refusing a call the
-  // operator could still have answered.
+  // One render serves the key and every statement derived from it: the tuple is
+  // rendered once as the array the runtime has always compared, and the offer's
+  // values and digest are read out of element 1 of that render. Reading a value
+  // or a name a second time is what let the key and its evidence disagree.
   //
   // The key names the call's id, not the registry's copy of it: an approval is
   // stored under the id the caller sent, and the runtime's own `sessionGrantKey`
@@ -339,7 +354,10 @@ export function planToolCallDecision(
     };
   }
   if (rendered !== undefined && grants?.has(rendered.key) === true) {
-    // The operator allowed this exact call for the rest of the session.
+    // A grant the operator made covers this call: its whole selected argument
+    // set for an ordinary key, or only the declared names when the command
+    // scopes its grants, so a scoped grant can cover a call with other
+    // arguments alongside them.
     const basis = optedIn
       ? "policy:allow:operator-opt-in-session-grant"
       : "policy:allow:session-grant";
@@ -386,12 +404,13 @@ export function planToolCallDecision(
  * handed back for this.
  *
  * The two are still not identical statements. `values` keeps only those values
- * that are strings matching `SCOPE_VALUE_PATTERN`, where the key compares every
- * selected value verbatim, and an `exact_call` digest is `""` when element 1's
- * text cannot be canonically serialized. Read the offer as the best available
- * description of the grant, not as proof of the call it covers; nothing here
- * throws for arguments it cannot digest or for a slot that is not an object, so
- * an undescribable call still reaches the operator.
+ * that are strings matching `SCOPE_VALUE_PATTERN`, where the key compares the
+ * whole selected set as JSON, and an `exact_call` digest is `""` whenever
+ * canonicalization produced no usable result - a slot past the serializer's
+ * character budget, or a value it refuses to walk at all. Read the offer as the
+ * best available description of the grant, not as proof of the call it covers;
+ * nothing here throws for arguments it cannot digest or for a slot that is not
+ * an object, so an undescribable call still reaches the operator.
  */
 function grantOfferOf(
   rendered: RenderedGrant,
@@ -403,13 +422,27 @@ function grantOfferOf(
     : rendered.names === undefined
     ? "exact_call" as const
     : "arguments" as const;
+  // An `exact_call` digest of a slot past the canonical character budget is
+  // `""` whatever the slot says, so that slot is not parsed at all: parsing it
+  // first would materialize the whole argument tree only to have the digest
+  // decline the value it built, which for a multi-megabyte argument is the
+  // allocation this guard exists to avoid. The rendered slot's own length is
+  // the comparison: a compact tuple's slot is the text the serializer walks,
+  // because `JSON.stringify` writes no whitespace, and the selection's keys are
+  // already sorted, so canonicalizing it reorders nothing. A slot at the budget
+  // exactly is still parsed; the serializer refuses only what is over it.
+  // `arguments` and `mode` offers keep their values whatever the slot's size.
+  const overBudgetSlot = kind === "exact_call" &&
+    rendered.argsSlot.length > MAX_CANONICAL_JSON_CHARACTERS;
   // Element 1 is parsed once, and both uses read that value: the scoping values
   // from it, and an `exact_call` digest of it. Parsing the slot again for the
   // digest would read nothing new - the text is fixed - so it would only pay to
   // walk the same value twice. `argumentsDigest` treats the parsed value exactly
   // as it treated the parse it was given before, including its `""` answer for
   // a value past the canonical serializer's budget.
-  const slot = parseSlot(rendered.argsSlot);
+  const slot = overBudgetSlot
+    ? rendered.argsSlot
+    : parseSlot(rendered.argsSlot);
   const record = typeof slot === "object" && slot !== null
     ? slot as Record<string, unknown>
     : undefined;
@@ -419,7 +452,9 @@ function grantOfferOf(
     values: record === undefined
       ? {}
       : scopeValues(record, rendered.names),
-    ...(kind === "exact_call" ? { argsDigest: argumentsDigest(slot) } : {}),
+    ...(kind === "exact_call"
+      ? { argsDigest: overBudgetSlot ? "" : argumentsDigest(slot) }
+      : {}),
     ...(scope === undefined ? {} : { containment: scope }),
     expires: "session_end",
   };

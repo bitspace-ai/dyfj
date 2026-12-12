@@ -202,6 +202,29 @@ describe("session grants: arguments the audit metadata cannot digest", () => {
     assert.equal(grants.keys.size, 1);
   });
 
+  it("reaches the operator when the compared arguments are past the canonical budget", async () => {
+    // The digest is `""` here for the reason the contract names - the compared
+    // values are past the canonical serializer's budget - and the call still
+    // asks and still records a grant. This is the case a regression that
+    // aborted approval specifically on an empty digest would be caught by: the
+    // payload above converts to a digestible string, so it cannot stand in for
+    // this one.
+    const registry = createCommandRegistry([withPayload()]);
+    const grants = memoryGrants();
+    const asked: ToolApprovalRequest[] = [];
+    const result = await invokeCommand(
+      registry,
+      call({ command: "npm test", payload: { body: "x".repeat(70_000) } }),
+      approver({ decision: "approve", scope: "session" }, asked),
+      { sessionGrants: grants },
+    );
+    assert.equal(asked.length, 1, "the operator is asked");
+    assert.equal(asked[0].grantable, true);
+    assert.equal(result.isError, false);
+    assert.equal(result.authzBasis, "policy:allow:operator-approved-session-grant");
+    assert.equal(grants.keys.size, 1);
+  });
+
   it("the recorded grant covers the next identical call", async () => {
     const registry = createCommandRegistry([withPayload()]);
     const grants = memoryGrants();

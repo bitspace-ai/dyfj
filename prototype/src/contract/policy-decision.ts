@@ -174,9 +174,11 @@ export interface GrantScope {
    *
    * The producer's evidence, not a second grant: `values` keeps only the
    * selected values that are strings matching `SCOPE_VALUE_PATTERN`, while the
-   * key the runtime matches compares every selected value verbatim, and
-   * `argsDigest` is `""` when the arguments cannot be canonically serialized.
-   * The live session registry is never part of this type.
+   * key the runtime matches compares the whole selected set as its JSON
+   * rendering, and `argsDigest` is `""` whenever canonicalization produced no
+   * usable result - an argument set past the serializer's character budget, or
+   * one it refuses to walk at all. The live session registry has no field in
+   * this type.
    */
   readonly kind: "exact_call" | "arguments" | "mode";
   readonly commandId: string;

@@ -53,6 +53,9 @@ describe("invokeCommand: a denied call", () => {
       decision: "deny",
       authzBasis: "policy:deny:default",
       isError: true,
+      // The policy's own explanation is what the caller reads. Without it, any
+      // unrelated text in its place would satisfy the rest of this case.
+      reason: "command default decision is deny",
     });
     assert.equal(executed, false, "the executor never runs");
     assert.deepEqual(consulted, [], "the registry is never read");

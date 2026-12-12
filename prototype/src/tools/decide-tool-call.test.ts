@@ -140,19 +140,25 @@ describe("planToolCallDecision: an existing session grant", () => {
   });
 
   it("does not consult grants for a command that is not grantable", () => {
-    // The registry refuses to be read at all, so "the plan asks it nothing" is
-    // observed rather than inferred from fields that a stray `has()` against an
-    // empty registry would leave looking the same.
+    // Both faces of the read are watched: the registry itself (a stray `has()`
+    // against an empty registry would leave the fields looking the same), and
+    // the context's `sessionGrants` property, so an eager read of the registry
+    // followed by no lookup cannot pass.
     const consulted: string[] = [];
-    const context = session({
-      held: {
-        has: (key) => {
-          consulted.push(key);
-          return false;
-        },
-        add: (key) => void consulted.push(key),
+    const registryReads: string[] = [];
+    const held = {
+      has: (key: string) => {
+        consulted.push(key);
+        return false;
       },
-    });
+      add: (key: string) => void consulted.push(key),
+    };
+    const context = {
+      get sessionGrants() {
+        registryReads.push("read");
+        return held;
+      },
+    };
     const plan = planToolCallDecision(
       command({ grantable: false }),
       call({ command: "ls" }),
@@ -163,7 +169,9 @@ describe("planToolCallDecision: an existing session grant", () => {
     assert.equal(plan.outcome, "ask");
     assert.equal(plan.grantKey, undefined);
     assert.equal(plan.grantOffer, undefined);
-    assert.deepEqual(consulted, [], "the registry is never read");
+    assert.equal(plan.grantRegistry, undefined);
+    assert.deepEqual(consulted, [], "the registry is never queried");
+    assert.deepEqual(registryReads, [], "nor is the property read at all");
   });
 });
 

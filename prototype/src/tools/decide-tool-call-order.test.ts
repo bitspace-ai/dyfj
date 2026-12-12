@@ -6,15 +6,17 @@
 // different order or a different number of times - which is exactly what a
 // getter can observe, and what lets one value describe two things.
 //
-// Both functions take the call, so both are watched on the same instrumented
-// call: the planner's reads must be the reads that came before the key (the
-// opt-in mode, the scoping declaration) followed by exactly the sequence
+// Both functions take a call, and each is watched over its own equivalent
+// instrumented call: the planner's reads must be the reads that came before the
+// key (the opt-in mode, the scoping declaration) followed by the sequence
 // `sessionGrantKey` performs. The helper is the oracle, because it is main's
-// own expression.
+// own expression. Two separately built calls with the same fixture read alike,
+// which is what these cases compare; behaviour that depends on a call's identity
+// rather than on its contents is not something they exercise.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { CommandCall } from "./definition.ts";
+import type { CommandCall, CommandDefinition } from "./definition.ts";
 import {
   ask,
   call,
@@ -102,7 +104,86 @@ describe("sessionGrantKey: main's read order over the call", () => {
   });
 });
 
+/** A command whose scoping declaration lands in the same log as the reads. */
+function watchedCommand(log: string[]): CommandDefinition {
+  const declared = command();
+  Object.defineProperty(declared, "grantArguments", {
+    enumerable: true,
+    configurable: true,
+    get: () => {
+      log.push("declaration");
+      return ["child"];
+    },
+  });
+  return declared;
+}
+
 describe("planToolCallDecision: the reads main made before the key", () => {
+  it("reads the declaration before any argument value", () => {
+    // Main read `call.arguments.mode` for the opt-in check and then
+    // `command.grantArguments` as an argument to `sessionGrantKey`, so the
+    // declaration was read before the selection touched an argument - and main
+    // read it exactly once. Both are in one log here: counting the declaration
+    // separately from the argument accesses would let the read move after an
+    // argument read and still satisfy both assertions.
+    const planned = watchedCall();
+    const declared = watchedCommand(planned.log);
+    planToolCallDecision(
+      declared,
+      planned.call,
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+
+    assert.deepEqual(
+      planned.log.slice(0, 2),
+      ["value:mode", "declaration"],
+      "the mode, then the declaration, before the key's own reads",
+    );
+    assert.equal(
+      planned.log.filter((entry) => entry === "declaration").length,
+      1,
+      "the declaration is read once",
+    );
+    const firstArgumentRead = planned.log.findIndex((entry) =>
+      entry !== "value:mode" && entry !== "declaration"
+    );
+    assert.ok(
+      planned.log.indexOf("declaration") < firstArgumentRead,
+      "and before any argument access",
+    );
+  });
+
+  it("does not read the declaration at all when the call is opted in", () => {
+    // The planner's reads for an opted-in call are the mode and then the key's
+    // own sequence over the selection `["mode"]` - no declaration, because the
+    // grant is the mode's.
+    let declarationReads = 0;
+    const optedIn = command({
+      sessionGrantModes: ["full"],
+      sessionGrantable: ["bash:full"],
+    });
+    Object.defineProperty(optedIn, "grantArguments", {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        declarationReads += 1;
+        throw new Error("the scoping declaration was read");
+      },
+    });
+    const planned = watchedCall({ command: "x", mode: "full" });
+    const plan = planToolCallDecision(
+      optedIn,
+      planned.call,
+      ask("policy:ask:default"),
+      undefined,
+      { ...session(), loopback: true },
+    );
+    assert.equal(declarationReads, 0, "an opted-in call scopes on its mode");
+    assert.equal(plan.grantOffer?.kind, "mode");
+  });
+
   it("reads the opt-in mode, then does exactly what sessionGrantKey does", () => {
     // Main read `call.arguments.mode` for the opt-in check, then built the key
     // with `sessionGrantKey(call, scope, command.grantArguments)`. Those are the

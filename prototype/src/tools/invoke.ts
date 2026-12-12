@@ -166,8 +166,10 @@ async function runCommand<TResult>(
     containment === undefined ? policyContext : { ...policyContext, containment },
   );
   if (policy.decision === "deny") {
-    // A denial carries a plan too, so the decision exists on every path the
-    // policy decided; planning one reads nothing past the verdict.
+    // A denial carries a plan too, for a call the policy decided and that
+    // reached this point; planning it reads nothing past the verdict. A failed
+    // pre-check and an unknown command return before the planner, so neither has
+    // one.
     return {
       plan: planToolCallDecision(
         command,
@@ -215,10 +217,10 @@ async function runCommand<TResult>(
   // The context is passed through untouched: spreading it would copy own
   // properties only, so a `loopback` (or any other field) inherited from the
   // context object would vanish and change the verdict the policy just made.
-  // The session's grant registry is read inside the planner, once, and only
-  // when the call is eligible to be granted; the plan hands that same value
-  // back, so an approval adds to the store the plan's lookup read rather than
-  // to whatever a second read after the approval await would return.
+  // The session's grant registry is read inside the planner, once, and only for
+  // a call whose preliminary eligibility says it may be granted; the plan hands
+  // that same value back, so an approval adds to the store the plan's lookup
+  // read rather than to a second read after the approval await.
   const plan = planToolCallDecision(
     command,
     call,
@@ -251,11 +253,9 @@ async function runCommand<TResult>(
  * is unchanged from the flow that computed the decision inline, and the plan is
  * what carries the decision into it.
  *
- * The plan carries the session registry its lookup read (`grantRegistry`), and
- * a grant the operator makes is added to that same value across the approval
- * await: one read of the store, exactly as the inline flow added to its own
- * captured value. An ineligible call's plan carries no registry and never
- * touches one.
+ * The plan carries the session registry it read (`grantRegistry`), and a grant
+ * the operator makes is added to that same value across the approval await: one
+ * read of the store, as the inline flow added to its own captured value.
  */
 async function runApproved<TResult>(
   command: CommandDefinition<TResult>,

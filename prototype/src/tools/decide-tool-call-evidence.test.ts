@@ -8,8 +8,9 @@
 // plan reads only once are in `decide-tool-call-once.test.ts`.
 
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { ask, call, command, session } from "../../testing/builders/tool-call.ts";
+import { MAX_CANONICAL_JSON_CHARACTERS } from "../kernel/mod.ts";
 import { argumentsDigest } from "./policy-decision.ts";
 import { planToolCallDecision, sessionGrantKey } from "./decide-tool-call.ts";
 
@@ -77,6 +78,77 @@ describe("planToolCallDecision: arguments the audit metadata cannot digest", () 
       "",
       "an empty digest, not a digest of something else",
     );
+  });
+
+  it("never parses an exact call's argument slot past the canonical budget", () => {
+    // An `exact_call` digest of a slot the canonical serializer will refuse is
+    // `""` whatever the slot says, so parsing the slot first buys nothing: it
+    // materializes the whole argument tree only to have the digest decline it.
+    // A multi-megabyte argument is therefore refused without a parse, and the
+    // key - which is `JSON.stringify`'s own text, as main built it - still
+    // makes the call grantable.
+    const parses = mock.method(JSON, "parse");
+    try {
+      const plan = planToolCallDecision(
+        command(),
+        call({ command: "x".repeat(4_000_000) }),
+        ask("policy:ask:default"),
+        undefined,
+        session(),
+      );
+      assert.equal(plan.outcome, "ask");
+      assert.ok(plan.grantKey !== undefined, "the key still makes it grantable");
+      assert.equal(plan.grantOffer?.argsDigest, "");
+      assert.equal(parses.mock.callCount(), 0, "the oversized slot is not parsed");
+    } finally {
+      parses.mock.restore();
+    }
+  });
+
+  it("parses an exact call's slot that is exactly the canonical budget", () => {
+    // The budget is a ceiling, not a limit to stay under: a slot of exactly
+    // `MAX_CANONICAL_JSON_CHARACTERS` characters is one the canonical
+    // serializer can still produce, so the guard must not refuse it.
+    const arguments_ = { command: "x".repeat(MAX_CANONICAL_JSON_CHARACTERS - 14) };
+    assert.equal(
+      JSON.stringify(arguments_).length,
+      MAX_CANONICAL_JSON_CHARACTERS,
+      "the slot is exactly at the budget",
+    );
+    const parses = mock.method(JSON, "parse");
+    try {
+      const plan = planToolCallDecision(
+        command(),
+        call(arguments_),
+        ask("policy:ask:default"),
+        undefined,
+        session(),
+      );
+      assert.equal(parses.mock.callCount(), 1, "the slot is parsed once");
+      assert.equal(
+        plan.grantOffer?.argsDigest,
+        argumentsDigest(arguments_),
+        "a real digest of the values the key compared",
+      );
+      assert.equal(plan.grantOffer?.argsDigest?.length, 64);
+    } finally {
+      parses.mock.restore();
+    }
+  });
+
+  it("still keeps a scoped grant's values when its slot is over the budget", () => {
+    // The guard is an `exact_call` one. An `arguments` offer states the
+    // declared values it covers, so its slot is read whatever its size: a large
+    // argument the command does not scope on cannot empty the offer.
+    const plan = planToolCallDecision(
+      command({ grantArguments: ["child"] }),
+      call({ child: "BIT-1005", payload: "x".repeat(70_000) }),
+      ask("policy:ask:default"),
+      undefined,
+      session(),
+    );
+    assert.equal(plan.grantOffer?.kind, "arguments");
+    assert.deepEqual(plan.grantOffer?.values, { child: "BIT-1005" });
   });
 
   it("still matches a held grant and still asks without one", () => {

@@ -14,15 +14,15 @@
   `server/rpc/approval.ts`, which labels that module's approval prompt.
   `planToolCallDecision` (`prototype/src/tools/decide-tool-call.ts`) plans a
   tool call's pre-approval outcome - the grant lookup, its key, and the contract
-  form of the grant an approval would offer - and `invoke.ts` acts on it. It
-  reaches every call the policy has decided: a known command whose verdict is
-  `allow`, `ask` or `deny` now carries a plan, and a denial's plan stands on the
-  policy's own verdict with nothing else read for it. A pre-flight check still
-  runs before the plan on an `allow` or `ask`, and a failed pre-check and an
-  unknown command still return before the planner runs at all, as they did when
-  the computation sat inline. It writes nothing, and leaves the operator's
-  answer and the final basis to the approval path. The rest lands in later
-  changes.
+  form of the grant an approval would offer - and `invoke.ts` acts on it. Every
+  call the policy decided and that reached the planner carries a plan: a known
+  command whose verdict is `allow`, `ask` or `deny`, and a denial's plan stands
+  on the policy's own verdict with nothing else read for it. A pre-flight check
+  still runs before the plan on an `allow` or `ask`, so a failed pre-check and an
+  unknown command return before the planner runs at all and carry no plan, as
+  they did when the computation sat inline. It writes nothing, and leaves the
+  operator's answer and the final basis to the approval path. The rest lands in
+  later changes.
 - Tracker: BIT-1001
 
 ## Context

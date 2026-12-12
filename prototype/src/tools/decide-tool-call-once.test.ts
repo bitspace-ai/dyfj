@@ -233,13 +233,23 @@ describe("planToolCallDecision: one read of the command's scoping declaration", 
 
   it("reads no declaration when the call is opted in", () => {
     // An opted-in call scopes on `mode`; its offer is a `mode` grant, so it
-    // never asks the command what its scoping arguments are.
+    // never asks the command what its scoping arguments are. The getter is the
+    // observation: the command declares no list, so a plan that read the
+    // property anyway would leave an undefined value looking identical.
+    let declarationReads = 0;
     const optedInCommand = command({
       id: "gate/start",
       sessionGrantModes: ["full"],
       sessionGrantable: ["gate/start:full"],
     });
-    assert.equal(optedInCommand.grantArguments, undefined);
+    Object.defineProperty(optedInCommand, "grantArguments", {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        declarationReads += 1;
+        throw new Error("the scoping declaration was read");
+      },
+    });
     const plan = planToolCallDecision(
       optedInCommand,
       call({ mode: "full", reason: "why" }, "gate/start"),
@@ -247,6 +257,7 @@ describe("planToolCallDecision: one read of the command's scoping declaration", 
       undefined,
       { ...session(), loopback: true },
     );
+    assert.equal(declarationReads, 0, "the declaration is never read");
     assert.equal(plan.optedIn, true);
     assert.equal(plan.grantOffer?.kind, "mode");
     assert.deepEqual(plan.grantOffer?.values, { mode: "full" });

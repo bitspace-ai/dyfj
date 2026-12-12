@@ -1346,59 +1346,69 @@ README are tracked separately in its Revision history section.
   The context reaches the planner as it arrived: `invoke.ts` passes it through
   rather than spreading it, because a spread copies own properties only and
   would silently drop an inherited field the policy just read, `loopback`
-  included. The planner reads the session's grant registry once and only on a
-  call that may be granted, and hands that same value back so the approval path
-  writes an approved grant to the store the plan's lookup read rather than to a
-  second read of it. Every basis string, every outcome, every grant key and
-  every grant the runtime decides is the one it decided before; what this change
-  adds is evidence prepared beside that decision, and never a reason to refuse
-  one. The grant tuple is rendered once, by `JSON.stringify` itself, and the
-  offer's values and digest are read back out of element 1 of that render
-  rather than from the live values: a nested accessor cannot answer for the
-  digest what it did not answer for the key, a `BigInt` behind a `toJSON` -
-  which `JSON.stringify` renders and the key therefore compares - is digested
-  as the value compared instead of throwing or reading as incomparable, and
-  `""` is reported only when the compared values are themselves past the
-  serializer's budget. Rendering the tuple rather than the selected arguments
-  alone also keeps the key's own slot semantics: a record whose `toJSON`
-  declines to answer is `null` in that element, where the same value rendered
-  at the root would be the text `undefined`, and `sessionGrantKey` reaches the
-  identical bytes through the same render. The command's scoping declaration is
-  read once, for the key's scope and the offer's kind and values alike, and its
-  names are copied once and both uses read that copy, so a declaration - or a
-  name inside one - that changed or threw between reads cannot describe two
-  grants or refuse a call the operator could still have answered. The key and
-  the offer name the id the call declared (`call.commandId`), which is the id the
-  runtime's own key has always used, so a registry that answers a lookup with a
-  command carrying another id - an alias, a projection - cannot make one call's
-  grant cover another. The reads happen in the order the inline flow made them -
-  the opt-in mode, the scoping declaration, the selection over
-  `call.arguments`, then the call's id - and the id is read once, after the
-  selection and before the tuple is serialized, with the offer reusing that
-  value, so an accessor that answered differently for a later read could neither
-  describe another call nor throw after the key was built. A denial carries a plan too, so the decision exists on
-  every path the policy decided: the planner returns that plan before reading
-  anything else, so a denied call reads no argument value, no session registry,
-  no containment scope and no scoping declaration, and its refusal, basis and
-  reason are unchanged. Attaching a denial's plan in `invoke.ts` therefore adds
-  no read the inline flow did not make, and a pre-flight refusal and an unknown
-  command still return before the planner runs.
+  included. The planner reads the session's grant registry once, for a call
+  whose preliminary eligibility says it may be granted, and hands that same
+  value back so the approval path writes an approved grant to the store the
+  plan's lookup read rather than to a second read of it. Every basis string,
+  every outcome, every grant key and every grant the runtime decides is the one
+  it decided before; what this change adds is evidence prepared beside that
+  decision, and evidence that cannot be produced never becomes a reason to
+  refuse a call. The grant tuple is rendered once, by `JSON.stringify` itself,
+  and the offer's values and digest are read back out of element 1 of that
+  render rather than from a second read of the arguments: a `BigInt` behind a
+  `toJSON` - which `JSON.stringify` renders and the key therefore compares - is
+  digested as the value compared instead of throwing, and an `exact_call` digest
+  is `""` whenever canonicalization produced no usable result, which is any
+  refusal the serializer makes and not only the character budget. An
+  `exact_call` slot already past the canonical character budget is not parsed at
+  all: the digest of it is `""` whatever it says, so parsing a multi-megabyte
+  argument would allocate it only to have the digest decline the value it built.
+  Rendering the tuple rather than the selected arguments alone also keeps the
+  key's own slot semantics: a record whose `toJSON` declines to answer is `null`
+  in that element, where `JSON.stringify` of the same value at the root returns
+  JavaScript `undefined` rather than text, and `sessionGrantKey` reaches the
+  same bytes through the same render. The command's scoping declaration is read
+  once, for the key's scope and the offer's kind and values alike, and its names
+  are copied once and both uses read that copy, so a declaration - or a name
+  inside one - that threw on a second read cannot describe two grants or refuse
+  a call the operator could still have answered. That is the whole of the
+  once-only reading: a declaration naming the same argument twice still reads it
+  twice, and two arguments sharing a nested object still evaluate its accessors
+  once per occurrence. The key and the offer name the id the call declared
+  (`call.commandId`), which is the id the runtime's own key has always used, so
+  a registry that answers a lookup with a command carrying another id - an
+  alias, a projection - cannot make one call's grant cover another. The reads
+  happen in the order the inline flow made them - the opt-in mode, the scoping
+  declaration, the selection over `call.arguments`, then the call's id - and
+  planning reads that id once, after the selection and before the tuple is
+  serialized, with the offer reusing the value; `invoke.ts` still reads
+  `call.commandId` again for the prompt and a refusal, as it did before. A
+  denial carries a plan too, on every call the policy decided and that reached
+  the planner: the plan is returned before anything else is read, so a denied
+  call reads no argument value, no session registry, no containment scope and no
+  scoping declaration, and its refusal, basis and reason are unchanged. A
+  pre-flight refusal and an unknown command still return before the planner
+  runs, so neither carries a plan.
   A call that reached the prompt before still reaches it, and the tests that pin
   that (`invoke.test.ts`, `invoke-grants.test.ts`, `policy.test.ts` and the
   bridge tests) pass, with new `invoke-grants.test.ts` and
   `decide-tool-call.test.ts` cases pinning the inherited context field, the
-  single registry read, one tuple render serving both the key and the offer,
-  a nested accessor that changes or throws on a second read, one read of the
-  scoping declaration and of the names inside it, the key's own slot rendering
-  for a record whose `toJSON` declines, the key and offer naming the declared
-  id so an alias's grant covers nothing else and that id read once, a denial
-  that keeps its refusal and reads no session grant (in `invoke-denial.test.ts`,
-  so `invoke.test.ts` stays as it is on `main`), and the digest's `""` only for
-  compared values over the serializer's budget. An
+  single registry read (the registry property itself included, not only its
+  lookups), one tuple render serving both the key and the offer, a nested
+  accessor that changes or throws on a second read, one read of the scoping
+  declaration - including an opted-in call that reads none - and of the names
+  inside it, the declaration read before any argument access, the key's own slot
+  rendering for a record whose `toJSON` declines, the key and offer naming the
+  declared id so an alias's grant covers nothing else and planning reading that
+  id once, a denial that keeps its own refusal text and reads no session grant
+  (in `invoke-denial.test.ts`, so `invoke.test.ts` stays as it is on `main`), the
+  digest's `""` for compared values past the serializer's budget including a
+  real oversized payload that still reaches the operator and records its grant,
+  and an `exact_call` slot of exactly the budget that is still parsed. An
   `exact_call` offer parses element 1 once and both its scoping values and its
-  digest read that value, so the offer walks the slot once. The planner's cases
-  are split by subject
-  across `decide-tool-call.test.ts` (the decision),
+  digest read that value, so the offer walks the slot once; an `arguments` offer
+  keeps its values whatever the slot's size. The planner's cases are split by
+  subject across `decide-tool-call.test.ts` (the decision),
   `decide-tool-call-evidence.test.ts` (the offer's contract form),
   `decide-tool-call-once.test.ts` (the inputs read once) and
   `decide-tool-call-order.test.ts` (the order of the reads, compared with the
@@ -1407,8 +1417,9 @@ README are tracked separately in its Revision history section.
   decides nothing past the pre-approval outcome: `runApproved` still resolves an
   `ask` through the approver and chooses the final basis from the answer's
   scope. The plan and the approver's verdict ride on the internal per-invocation
-  record, which nothing reads yet; a call whose executor throws rethrows and
-  returns no record.
+  record, which nothing reads yet; an executor that throws `CommandExecutionError`
+  returns a recorded invocation carrying the plan and the error result, and any
+  other exception propagates.
 - **The Codex ChatGPT route runs on `@agentclientprotocol/codex-acp` 2.14.1
   (`BIT-1060`).** `prototype/package.json` and `CODEX_ACP_VERSION` move from
   `2.12.1` to `2.14.1`; `package-lock.json` resolves the adapter's
