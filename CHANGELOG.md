@@ -11,6 +11,25 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- Each ACP permission verdict now produces a `policy_decision` event after
+  `agent_permission`. A rule denial before asking records `none` and a NULL
+  verdict. After an ask, the record distinguishes a policy denial from an
+  interrupted request, including when both produce an ACP cancellation reply.
+  The record includes the final outcome, the agent-declared tool
+  kind and an argument digest when available. The two events are written in one
+  journalled batch, so the pair is atomic: an abort before the store commits
+  leaves neither, and a lost acknowledgement after its COMMIT may leave both
+  even though the caller saw a rejection - never one without the other. One
+  request records at most one pair: an answer that reached the record stands,
+  and a cancellation after it changes only the reply to the agent. If an answer
+  write fails during cancellation or after the permission window closes, the
+  client retries that answer once. The retry checks for a committed pair
+  using the original event IDs. Its timeout also covers those reads. If the
+  retry cannot confirm persistence, the permission exchange fails.
+  For a dispatched child, the record's
+  actor carries the coordinator session it sits under, from the dispatch record
+  or the session's recorded lineage: where it sits, not authority it may use.
+  ACP option selection and grant behavior are unchanged.
 - **GPT-6.3 Astra on the Codex ChatGPT subscription catalog (`BIT-1059`).**
   Migration `schema/migrations/034_models_codex_gpt63_astra.sql` and
   `schema/catalog/001_models.sql` add `codex-chatgpt/gpt-6.3-astra` (272,000
@@ -97,9 +116,7 @@ README are tracked separately in its Revision history section.
   `request.scope` empty and every other field kept, grant copies included. A
   fitted copy still over 16 KiB throws `DecisionRecordTooLargeError` carrying
   its byte count, and so does a whole record the shared canonical serializer
-  refuses, where `bytes` is undefined because nothing was measured. Nothing
-  truncates a record, and nothing writes one yet: no path builds a record, and
-  the contract's other requirements stay obligations on that producer.
+  refuses, where `bytes` is undefined because nothing was measured.
   Tests cover the builder's event type and a type pin that its `content` is
   required, the contract's four examples against their columns, the
   operator/policy principal split and the cancelled verdict, and the limit: a

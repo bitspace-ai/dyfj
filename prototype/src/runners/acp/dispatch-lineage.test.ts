@@ -22,6 +22,7 @@ import type {
 } from "../../workbench-tool-bridge.ts";
 import {
   bindExternalAgentTools,
+  openExternalAgentSession,
   resolveExternalAgentDispatchDepth,
 } from "./dispatch-lineage.ts";
 
@@ -368,6 +369,86 @@ test("resolveExternalAgentDispatchDepth classifies new root, new child, and resu
         events: store.events,
       }),
       0,
+    );
+  } finally {
+    await store.close();
+  }
+});
+
+/** The store an `openExternalAgentSession` call needs, with nothing else. */
+function sessionStore(): MemoryStore {
+  return new MemoryStore({ models: [], prompts: [], memories: [] });
+}
+
+test("openExternalAgentSession returns the parent a decision record's actor names", async () => {
+  const store = sessionStore();
+  try {
+    const parentSessionId = "01PARENT000000000000000001";
+    const childRecord = {
+      parentSessionId,
+      depth: 1 as const,
+      label: "alpha",
+      workspace: "/work/child",
+      roots: ["/work/child"],
+      model: "codex-chatgpt/gpt-6.2-sol",
+      effort: "medium" as const,
+      route: "acp" as const,
+      family: "openai",
+      taskSha256: "0".repeat(64),
+    };
+    const open = (input: {
+      sessionId: string;
+      isNewSession: boolean;
+      dispatchRecord?: typeof childRecord;
+    }) =>
+      openExternalAgentSession({
+        store,
+        traceId: "0123456789abcdef0123456789abcdef",
+        rootSpanId: "0123456789abcdef",
+        principalId: "user",
+        authContext: LOOPBACK,
+        mode: "turn",
+        prompt: "child task",
+        workspace: "/work/child",
+        writeEvent: async (event) => {
+          await store.journal.commit({ events: [event] });
+        },
+        ...input,
+      });
+
+    // The resumed root has no recorded parent.
+    assert.equal(
+      (await open({
+        sessionId: "01ROOT00000000000000000001",
+        isNewSession: false,
+      })).parentSessionId,
+      undefined,
+    );
+    // A new child takes its parent from the dispatch record that created it.
+    assert.equal(
+      (await open({
+        sessionId: "01CHILD0000000000000000001",
+        isNewSession: true,
+        dispatchRecord: childRecord,
+      })).parentSessionId,
+      parentSessionId,
+    );
+    // A resumed child keeps the parent its session_start recorded.
+    assert.equal(
+      (await open({
+        sessionId: "01CHILD0000000000000000001",
+        isNewSession: false,
+      })).parentSessionId,
+      parentSessionId,
+    );
+    // A resumed root keeps none, whatever dispatch record argument arrives.
+    assert.equal(
+      (await open({
+        sessionId: "01ROOT00000000000000000001",
+        isNewSession: false,
+        dispatchRecord: childRecord,
+      })).parentSessionId,
+      undefined,
     );
   } finally {
     await store.close();

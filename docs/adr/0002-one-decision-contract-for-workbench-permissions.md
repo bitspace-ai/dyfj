@@ -7,11 +7,16 @@
   and the projection of a finished record onto a `policy_decision` event row,
   and the schema has that event type
   (`schema/migrations/031_events_policy_decision.sql`, folded into the current
-  baseline). Nothing builds a request, a result or a record yet, so no decision
-  is recorded. Two pieces of this work have a caller today, and neither builds a
-  record. `terminalAcpToolKind` is an existing display helper that moved into
-  the mappings module and kept the caller it already had in
-  `server/rpc/approval.ts`, which labels that module's approval prompt.
+  baseline). The ACP runner writes a record for each permission verdict.
+  An attached confirmation callback gives the initial result
+  `policy:ask:agent-permission`. Without one the rule denies the request on
+  `policy:deny:agent-permission-no-approver`, with resolution `none` and a
+  NULL `permission_verdict`. A policy denial after an ask records
+  `answered`, `denied`, and `policy`, including when ACP has no reject
+  option. An answered ask ends on `policy:allow:operator-approved` or
+  `policy:deny:approval-denied`. Cancellation during the ask records
+  `cancelled` and retains the ask basis. The declared tool kind provides audit
+  evidence only. Decision records for native and bridged tool calls remain pending.
   `planToolCallDecision` (`prototype/src/tools/decide-tool-call.ts`) plans a
   tool call's pre-approval outcome - the grant lookup, its key, and the contract
   form of the grant an approval would offer - and `invoke.ts` acts on it. Every
@@ -42,19 +47,14 @@ not alike.
    ACP protocol. There is no rulebook for these: the decision is "is an
    approver attached to answer", and nothing else.
 
-The outcome of a decision is recorded today, differently per path. A native or
-bridged tool call records a final `authz_basis` in that call's event, and those
-two paths share one rulebook and one basis vocabulary. An ACP permission
-request records an `agent_permission` event carrying its verdict and whether an
-operator or the policy answered. What no path records is one shape for all
-three: the initial policy basis, what was asked, and the resolution, together
-in a record the paths can be compared in. The ask basis can survive as free
-text in `tool_call` content, except when a command provides its own event
-content; `authz_basis` keeps the final basis.
-A final basis alone also does not prove an operator answered, because a
-policy-denied or unavailable approval can carry the same final basis. Nor does
-any path record what a grant covered, so decisions from the three paths cannot
-be compared with each other.
+Before adoption, each path recorded the outcome in its own way.
+Native and bridged calls shared a rulebook and recorded the final
+`authz_basis` in `tool_call`. The initial ask basis could survive as free text
+unless the command supplied its own event content. ACP recorded the verdict
+and its source in `agent_permission`. Comparing decisions across paths
+required the initial basis, the resolution and any grant scope in one record.
+A final basis alone could also reflect a denial by policy or an unavailable
+approver.
 
 ## Decision
 

@@ -687,10 +687,10 @@ export class MemoryStore implements Store {
 
   #eventReader(): EventReader {
     return {
-      exists: (eventId) =>
-        Promise.resolve(
-          this.#tables.events.some((e) => e.row.event_id === eventId),
-        ),
+      exists: async (eventId, signal) => {
+        signal?.throwIfAborted();
+        return this.#tables.events.some((e) => e.row.event_id === eventId);
+      },
       countBySession: (sessionId) =>
         Promise.resolve(
           this.#tables.events.filter((e) => e.row.session_id === sessionId)

@@ -311,17 +311,18 @@ plan (`specs/README.md`, decision D29).
   add a prompt; it never removes one.
   _Runtime status: the decision contract is adopted but not implemented in
   full. `dispatch/send` already scopes grants by `child`. The schema has the
-  `policy_decision` event type, the store has its builder, and
-  `tools/policy-decision.ts` projects a finished record onto its columns,
-  `content` included; no path builds a record or writes one yet. The
+  `policy_decision` event type. The ACP runner writes one after each
+  `agent_permission` verdict. It records the initial ask or denial, who
+  answered or whether the request was cancelled, and the final basis. Native
+  and bridged tool calls still record their basis in `tool_call`. The
   tool-call path's decision comes from one planner
   (`tools/decide-tool-call.ts`): it reads the session's grant registry once,
   builds the key an approval would store, and reports the pre-approval outcome
   with the contract form of the grant on offer. `invoke.ts` acts on that plan
   and still resolves an `ask` through the approver, so the answer is what
-  records a grant and chooses the final basis; that planner is what a later
-  change records. The 16 KiB
-  limit on that `content` is the projection's, not the column's: the helper
+  records a grant and chooses the final basis. For ACP records,
+  `tools/policy-decision.ts` projects the decision onto the event columns.
+  The helper sets a 16 KiB limit on `content`. It
   returns the whole canonical JSON, retries past 16 KiB with `request.scope`
   empty and every other field kept, and throws rather than truncating when the
   fitted copy is still over or the serializer refuses the record. The
@@ -644,6 +645,8 @@ Reserved space for new questions as they accumulate.
 
 Document revisions only (code and behavior changes live in [CHANGELOG.md](CHANGELOG.md)). The complete history from 2026-04-26 onward is in [docs/revision-history.md](docs/revision-history.md).
 
+- 2026-12-10 - Updated Section 1 to identify ACP permission requests as the
+  first runtime producer of `policy_decision` events (BIT-1007).
 - 2026-12-10 - Section 1's decision-record runtime status now describes the
   tool-call path's planner as it stands: one planner
   (`tools/decide-tool-call.ts`) reads the session's grant registry once, builds

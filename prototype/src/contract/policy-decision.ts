@@ -10,14 +10,10 @@
  * here calls required, ordered or fixed text is an obligation on whatever builds
  * the value, and no part of this file verifies one.
  *
- * Nothing builds a request, a result or a record from these types yet, so no
- * obligation here has a producer and no decision is recorded in this shape. The
- * four-argument cap on a command's declared scoping arguments and which
- * commands may offer a grant are requirements on the declaration validation and
- * the grant consumers still to be written, not on anything that exists; the
- * helpers in `tools/policy-decision.ts` project audit evidence and, for a record
- * a caller already has, that record's `policy_decision` row. Neither decides a
- * decision.
+ * The ACP runner builds one record for each permission verdict. The helpers in
+ * `tools/policy-decision.ts` project audit evidence and the finished event row.
+ * Command declaration validation and grant eligibility remain the tool-call
+ * producer's responsibility.
  *
  * This file is policy, and stays separate from `contract/decision.ts`, which
  * describes the model-judgment seam. Neither re-exports the other. The
@@ -135,9 +131,8 @@ export interface OperationRequest {
   readonly effectsSource: EffectsSource;
   readonly target: OperationTarget;
   /**
-   * sha256 hex of `canonicalJson` of the arguments (for an ACP request, of its
-   * `rawInput`); `""` when `canonicalJson` refuses the value. `argumentsDigest`
-   * produces it; the value is an obligation on the builder.
+   * SHA-256 hex digest of the canonical arguments (ACP `rawInput`). The
+   * producer uses `""` for omitted ACP input or failed canonicalization.
    */
   readonly argsDigest: string;
   /**
@@ -217,8 +212,7 @@ export interface GrantScope {
  * This is the projection into audit evidence: the type holds which fields an
  * outcome carries and which it requires, and holds nothing about what the
  * values say. Building the value, offering a grant, and acting on the outcome
- * stay with the code that decides; nothing in this change builds or reads one
- * of these.
+ * stay with the code that decides.
  */
 export type DecisionResult =
   | (DecisionResultCommon & {
@@ -284,16 +278,26 @@ export interface DecisionRecord {
   readonly request: OperationRequest;
   readonly result: DecisionResult;
   readonly resolution: DecisionResolution;
-  /** What happened: allow when the call ran (or the ACP option selected was an allow), deny otherwise. */
+  /**
+   * What happened: allow when the call ran (or the ACP option selected was an
+   * allow), deny otherwise.
+   *
+   * On an ACP request this records the option selected, not how the agent then
+   * behaved: a selected allow is `allow` even when the agent's turn is
+   * cancelled before it uses it, and the cancellation is the ACP reply to that
+   * request, not a second decision about it. One request has one record, so a
+   * later cancellation never appends a `deny` beside the `allow` already
+   * recorded. A cancellation of a request that was never answered is its own
+   * record, with `resolution.kind` `"cancelled"`.
+   */
   readonly finalOutcome: "allow" | "deny";
   /**
    * The basis this decision ended on. For a tool call (`point: "tool_call"`) it
    * equals that call's `tool_call.authz_basis`, so the recorded event history
    * and the receipt key on the same string; keeping that equality is the
-   * builder's obligation, and nothing here checks it. An ACP permission request
-   * has no `tool_call` event to equal: its basis is the agent-permission value
-   * this record carries, and how it is constructed is settled where that path
-   * is recorded.
+   * builder's obligation. For ACP, an answered ask ends on
+   * `policy:allow:operator-approved` or `policy:deny:approval-denied`.
+   * A cancelled ask or a rule denial retains the initial result's basis.
    */
   readonly finalBasis: string;
   readonly durationMs: number;

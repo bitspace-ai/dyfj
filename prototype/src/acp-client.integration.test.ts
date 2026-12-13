@@ -22,6 +22,7 @@ import { dirname, join } from "node:path";
 import {
   ACP_TOOL_OUTPUT_TRUNCATION_MARKER,
   type AcpExecutionProfile,
+  type AcpPermissionVerdict,
   type AcpProgressUpdate,
   type AcpRunInput,
   assertProcessGroupSignaler,
@@ -762,7 +763,7 @@ describe("runAcpAgent", () => {
     const controller = new AbortController();
     const prompted = Promise.withResolvers<void>();
     const decision = Promise.withResolvers<{ optionId: string }>();
-    const verdicts: string[] = [];
+    const verdicts: AcpPermissionVerdict[] = [];
     let confirmationCancelled = false;
     const resultPromise = runAcpAgent({
       profile: fixtureProfile(),
@@ -776,7 +777,7 @@ describe("runAcpAgent", () => {
         return decision.promise;
       },
       onPermissionVerdict: (verdict) => {
-        verdicts.push(verdict.decision);
+        verdicts.push(verdict);
       },
     });
     await prompted.promise;
@@ -786,7 +787,10 @@ describe("runAcpAgent", () => {
       stopReason: "aborted",
       acpStopReason: "cancelled",
     });
-    assert.deepStrictEqual(verdicts, ["cancel"]);
+    assert.equal(verdicts.length, 1);
+    assert.partialDeepStrictEqual(verdicts[0], {
+      decision: "cancel", source: "policy", origin: "cancellation",
+    });
     assert.strictEqual(confirmationCancelled, true);
   });
 
@@ -851,7 +855,7 @@ describe("runAcpAgent", () => {
     });
   });
 
-  it("does not approve after cancellation while the verdict is being recorded", async () => {
+  it("keeps one recorded verdict when cancellation interrupts its write", async () => {
     const controller = new AbortController();
     const verdictStarted = Promise.withResolvers<void>();
     const releaseVerdict = Promise.withResolvers<void>();
@@ -876,7 +880,128 @@ describe("runAcpAgent", () => {
       stopReason: "aborted",
       acpStopReason: "cancelled",
     });
-    assert.deepStrictEqual(verdicts, ["approve", "cancel"]);
+    // The answer that reached the record stands as the ask's one record; the
+    // cancellation changed the reply to the agent, not what was answered.
+    assert.deepStrictEqual(verdicts, ["approve"]);
+  });
+
+  it("retries the selected answer when the cancelled turn aborted its first write", async () => {
+    const controller = new AbortController();
+    const verdictStarted = Promise.withResolvers<void>();
+    const recorded: AcpPermissionVerdict[] = [];
+    const persistenceSignals: boolean[] = [];
+    const resultPromise = runAcpAgent({
+      profile: fixtureProfile(),
+      prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
+      abortSignal: controller.signal,
+      confirmPermission: async () => ({ optionId: "allow" }),
+      onPermissionVerdict: async (verdict, signal) => {
+        persistenceSignals.push(signal.aborted);
+        if (persistenceSignals.length === 1) {
+          verdictStarted.resolve();
+          // The abort revokes the in-flight write, so nothing is stored.
+          await new Promise<never>((_resolve, reject) => {
+            signal.addEventListener(
+              "abort",
+              () => reject(new DOMException("aborted", "AbortError")),
+              { once: true },
+            );
+          });
+        }
+        recorded.push(verdict);
+      },
+    });
+    await verdictStarted.promise;
+    controller.abort();
+    assert.partialDeepStrictEqual(await resultPromise, {
+      stopReason: "aborted",
+      acpStopReason: "cancelled",
+    });
+    // The turn is cancelled, but the operator did answer: the record says so,
+    // and the retry runs on a fresh signal rather than the aborted turn's.
+    assert.deepStrictEqual(persistenceSignals, [false, false]);
+    assert.equal(recorded.length, 1);
+    assert.partialDeepStrictEqual(recorded[0], {
+      decision: "approve", source: "operator", origin: "selection",
+    });
+  });
+
+  it("surfaces an unreconciled answer write instead of recording a cancellation", async () => {
+    // The first write is revoked by the ending turn and the retry rejects too.
+    // A cancellation write would succeed here, and must never be made: the
+    // operator answered, so only the answer may be recorded, and a failure that
+    // cannot be reconciled is surfaced rather than written as a cancellation.
+    const controller = new AbortController();
+    const firstWrite = Promise.withResolvers<void>();
+    const attempts: AcpPermissionVerdict[] = [];
+    const resultPromise = runAcpAgent({
+      profile: fixtureProfile(),
+      prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
+      abortSignal: controller.signal,
+      confirmPermission: async () => ({ optionId: "allow" }),
+      onPermissionVerdict: async (verdict, signal) => {
+        attempts.push(verdict);
+        if (attempts.length === 1) {
+          firstWrite.resolve();
+          await new Promise<never>((_resolve, reject) => {
+            signal.addEventListener(
+              "abort",
+              () => reject(new DOMException("revoked", "AbortError")),
+              { once: true },
+            );
+          });
+        }
+        // The retry fails on its own merits; a cancellation write would pass.
+        if (verdict.decision === "approve") {
+          throw new Error("persistence refused");
+        }
+      },
+    });
+    await firstWrite.promise;
+    controller.abort();
+    await assertRejectsWithFields(resultPromise, { phase: "permission" });
+    assert.equal(attempts.length, 2);
+    assert.deepStrictEqual(
+      attempts.map((verdict) => ({
+        decision: verdict.decision,
+        source: verdict.source,
+        origin: verdict.origin,
+      })),
+      [
+        { decision: "approve", source: "operator", origin: "selection" },
+        { decision: "approve", source: "operator", origin: "selection" },
+      ],
+    );
+  });
+
+  it("keeps an unanswered cancellation a cancellation", async () => {
+    // The one case that is genuinely unanswered: nobody selected an option
+    // before the turn was cancelled.
+    const controller = new AbortController();
+    const prompted = Promise.withResolvers<void>();
+    const recorded: AcpPermissionVerdict[] = [];
+    const resultPromise = runAcpAgent({
+      profile: fixtureProfile(),
+      prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
+      abortSignal: controller.signal,
+      confirmPermission: () => {
+        prompted.resolve();
+        return new Promise(() => {});
+      },
+      onPermissionVerdict: (verdict) => {
+        recorded.push(verdict);
+      },
+    });
+    await prompted.promise;
+    controller.abort();
+    assert.partialDeepStrictEqual(await resultPromise, {
+      stopReason: "aborted",
+      acpStopReason: "cancelled",
+    });
+    assert.equal(recorded.length, 1);
+    assert.partialDeepStrictEqual(recorded[0], {
+      decision: "cancel", source: "policy", origin: "cancellation",
+    });
   });
 
   it("bounds permission verdict recording and closes its write signal", async () => {
@@ -899,13 +1024,14 @@ describe("runAcpAgent", () => {
     assert.strictEqual(writeCancelled, true);
   });
 
-  it("revokes an in-flight approval and records cancellation before an early terminal", async () => {
+  it("revokes an in-flight approval, then records the answer before an early terminal", async () => {
     const controller = new AbortController();
     const approvalStarted = Promise.withResolvers<void>();
-    const cancellationStarted = Promise.withResolvers<void>();
-    const releaseCancellation = Promise.withResolvers<void>();
+    const retryStarted = Promise.withResolvers<void>();
+    const releaseRetry = Promise.withResolvers<void>();
     const verdicts: string[] = [];
     let settled = false;
+    let writes = 0;
     const resultPromise = runAcpAgent({
       profile: fixtureProfile(),
       prompt: "FIXTURE_PERMISSION_EARLY_TERMINAL",
@@ -913,7 +1039,9 @@ describe("runAcpAgent", () => {
       confirmPermission: async () => ({ optionId: "allow" }),
       onPermissionVerdict: async (verdict, signal) => {
         verdicts.push(verdict.decision);
-        if (verdict.decision === "approve") {
+        // The first write is revoked mid-flight; the retry of that same answer
+        // runs on a live signal and is what the record keeps.
+        if (++writes === 1) {
           approvalStarted.resolve();
           await new Promise<void>((_resolve, reject) => {
             signal.addEventListener(
@@ -923,20 +1051,21 @@ describe("runAcpAgent", () => {
             );
           });
         }
-        cancellationStarted.resolve();
-        await releaseCancellation.promise;
+        retryStarted.resolve();
+        await releaseRetry.promise;
       },
     }).finally(() => {
       settled = true;
     });
     await approvalStarted.promise;
-    await cancellationStarted.promise;
+    await retryStarted.promise;
     controller.abort();
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.strictEqual(settled, false);
-    releaseCancellation.resolve();
+    releaseRetry.resolve();
     assert.partialDeepStrictEqual(await resultPromise, { stopReason: "stop" });
-    assert.deepStrictEqual(verdicts, ["approve", "cancel"]);
+    // The callback sees the original selection and the retry.
+    assert.deepStrictEqual(verdicts, ["approve", "approve"]);
   });
 
   it("joins cancellation from a pending confirmation before an early terminal", async () => {
@@ -973,24 +1102,48 @@ describe("runAcpAgent", () => {
     assert.partialDeepStrictEqual(await resultPromise, { stopReason: "stop" });
   });
 
-  it("attributes an unavailable operator choice to policy cancellation", async () => {
-    const verdicts: Array<{ decision: string; source: string }> = [];
+  it("reports a policy selection when an allow-only request has no usable answer", async () => {
+    const verdicts: AcpPermissionVerdict[] = [];
     const result = await runAcpAgent({
       profile: fixtureProfile(),
-      prompt: "FIXTURE_PERMISSION_ALLOW_ONLY",
+      prompt: "FIXTURE_PERMISSION_ALLOW_ONLY FIXTURE_PERMISSION_NO_RAW_INPUT",
       confirmPermission: async () => ({ optionId: "unavailable" }),
-      onPermissionVerdict: (verdict) => {
-        verdicts.push({
-          decision: verdict.decision,
-          source: verdict.source,
-        });
-      },
+      onPermissionVerdict: (verdict) => { verdicts.push(verdict); },
     });
     assert.strictEqual(result.text, "denied");
-    assert.deepStrictEqual(verdicts, [{
-      decision: "cancel",
-      source: "policy",
-    }]);
+    assert.equal(verdicts.length, 1);
+    assert.equal(verdicts[0]?.inputDigest, "");
+    assert.partialDeepStrictEqual(verdicts[0], {
+      decision: "cancel", source: "policy", origin: "selection",
+    });
+  });
+
+  it("keeps the selected allow when the turn is then cancelled", async () => {
+    const controller = new AbortController();
+    const verdictStarted = Promise.withResolvers<void>();
+    const verdicts: AcpPermissionVerdict[] = [];
+    const resultPromise = runAcpAgent({
+      profile: fixtureProfile(),
+      prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
+      abortSignal: controller.signal,
+      confirmPermission: async () => ({ optionId: "allow" }),
+      onPermissionVerdict: (verdict) => {
+        verdicts.push(verdict);
+        if (verdict.decision === "approve") verdictStarted.resolve();
+      },
+    });
+    await verdictStarted.promise;
+    controller.abort();
+    assert.partialDeepStrictEqual(await resultPromise, {
+      stopReason: "aborted",
+      acpStopReason: "cancelled",
+    });
+    // The allow was selected and recorded; the cancellation is the reply to
+    // the agent, not a second decision about the same request.
+    assert.equal(verdicts.length, 1);
+    assert.partialDeepStrictEqual(verdicts[0], {
+      decision: "approve", source: "operator", origin: "selection",
+    });
   });
 
   it("rejects duplicate permission option identifiers", async () => {

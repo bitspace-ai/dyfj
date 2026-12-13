@@ -36,6 +36,7 @@ import { Readable, Writable } from "node:stream";
 import { collectBoundedStderr, settlesWithin } from "./acp-child-io.ts";
 import { acpSessionBuilder, assertAbsoluteSessionRoots } from "./acp-session-roots.ts";
 import { acpTextDisplay, acpThoughtCapture } from "./runners/acp/message-display.ts";
+import { argumentsDigest, terminalAcpToolKind } from "./tools/policy-decision.ts";
 import {
   type AcpToolEvidence,
   applyAcpToolPatch,
@@ -122,6 +123,14 @@ export interface AcpPermissionVerdict {
   toolCallId: string;
   decision: AcpPermissionDecision | "cancel";
   source: "operator" | "policy";
+  /** An option selection can yield ACP cancel when no reject option exists. */
+  origin: "selection" | "cancellation";
+  /**
+   * Each verdict carries the declared tool kind and an argument digest.
+   * Raw arguments are excluded from the verdict.
+   */
+  kind?: string;
+  inputDigest?: string;
 }
 
 import { agentProgress, type AcpProgressUpdate, type AcpProgressState } from "./runners/acp/tool-progress.ts";
@@ -1872,17 +1881,14 @@ class LiveAcpSession implements AcpSessionHandle {
     const operation = (async () => {
       const controller = new AbortController();
       const forwardAbort = () => controller.abort();
-      if (verdict.decision !== "cancel") {
-        prompt.abortSignal?.addEventListener("abort", forwardAbort, {
-          once: true,
-        });
-        this.#permissionWindowController.signal.addEventListener(
-          "abort",
-          forwardAbort,
-          { once: true },
-        );
-        if (prompt.abortSignal?.aborted) controller.abort();
-        if (this.#permissionWindowController.signal.aborted) controller.abort();
+      // A turn already cancelled leaves this write its own signal: one on an
+      // aborted signal is refused before it starts, losing the answer.
+      const live = verdict.decision !== "cancel" &&
+        !prompt.abortSignal?.aborted &&
+        !this.#permissionWindowController.signal.aborted;
+      if (live) {
+        prompt.abortSignal?.addEventListener("abort", forwardAbort, { once: true });
+        this.#permissionWindowController.signal.addEventListener("abort", forwardAbort, { once: true });
       }
       try {
         await withTimeout(
@@ -1971,14 +1977,32 @@ class LiveAcpSession implements AcpSessionHandle {
         optionIds.add(option.optionId);
       }
       const permissionRef = `acp-permission-${this.#permissionCount}`;
+      // The facts the request carried, so each verdict this call records says
+      // what was asked; a local, because the id is this call's alone.
+      const facts = {
+        kind: terminalAcpToolKind(params.toolCall.kind ?? undefined),
+        inputDigest: params.toolCall.rawInput === undefined
+          ? ""
+          : argumentsDigest(params.toolCall.rawInput),
+      };
+      let recorded = false;
+      const recordVerdict = async (
+        decision: AcpPermissionVerdict["decision"],
+        source: AcpPermissionVerdict["source"],
+        origin: AcpPermissionVerdict["origin"],
+      ) => {
+        // Once recording succeeds, cancellation changes only the reply.
+        // A rejection leaves the same answer eligible for reconciliation.
+        if (recorded) return;
+        await this.#recordPermissionVerdict({
+          toolCallId: permissionRef, decision, source, origin, ...facts,
+        });
+        recorded = true;
+      };
       const offeredOptions = params.options;
       const input = this.#currentPrompt;
       if (this.#cancelRequested) {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
+        await recordVerdict("cancel", "policy", "cancellation");
         return { outcome: { outcome: "cancelled" as const } };
       }
       const source = input.confirmPermission === undefined
@@ -2043,20 +2067,8 @@ class LiveAcpSession implements AcpSessionHandle {
           this.#endPermissionConfirmation();
         }
       }
-      if (selectionOutcome.kind === "closed") {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
-        return { outcome: { outcome: "cancelled" as const } };
-      }
-      if (this.#cancelRequested) {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
+      if (selectionOutcome.kind === "closed" || this.#cancelRequested) {
+        await recordVerdict("cancel", "policy", "cancellation");
         return { outcome: { outcome: "cancelled" as const } };
       }
       const selectedOption = selectionOutcome.selection.optionId === null
@@ -2069,29 +2081,21 @@ class LiveAcpSession implements AcpSessionHandle {
       const recordedDecision = selectedOption === undefined
         ? optionId === null ? "cancel" : "deny"
         : permissionDecisionForKind(selectedOption.kind);
+      const recordedSource = optionId === null || selectedOption === undefined
+        ? "policy" as const
+        : selectionOutcome.selection.source ?? source;
       try {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: recordedDecision,
-          source: optionId === null || selectedOption === undefined
-            ? "policy"
-            : selectionOutcome.selection.source ?? source,
-        });
+        await recordVerdict(recordedDecision, recordedSource, "selection");
       } catch (error) {
         if (!this.#cancelRequested && !this.#permissionsClosed) throw error;
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
+        // Once the write begins, retry the same answer even if the turn
+        // closes. A failed retry must propagate so the record cannot
+        // misrepresent a persistence failure as an unanswered request.
+        await recordVerdict(recordedDecision, recordedSource, "selection");
         return { outcome: { outcome: "cancelled" as const } };
       }
       if (this.#cancelRequested || this.#permissionsClosed) {
-        await this.#recordPermissionVerdict({
-          toolCallId: permissionRef,
-          decision: "cancel",
-          source: "policy",
-        });
+        await recordVerdict("cancel", "policy", "cancellation");
         return { outcome: { outcome: "cancelled" as const } };
       }
       return optionId === null

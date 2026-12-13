@@ -27,7 +27,6 @@ import {
 import process from "node:process";
 import {
   type AcpExecutionProfile,
-  type AcpPermissionVerdict,
   type AcpProgressUpdate,
   AcpProtocolMessageLimitError,
   type AcpRouteEvidence,
@@ -79,7 +78,6 @@ import type {
   WorkbenchRoutingOptions,
 } from "./providers/mod.ts";
 import {
-  agentPermissionEvent,
   agentResponseEvent,
   buildWorkbenchSessionContent,
   errorEvent,
@@ -118,6 +116,7 @@ import {
 } from "./runners/acp/continuity-reconstruction.ts";
 export type { ReconstructedAcpContinuity };
 import { selectExternalAgentIdleTtlMs } from "./runners/acp/idle-limit.ts";
+import { createPermissionVerdictWriter } from "./runners/acp/permission-record.ts";
 import {
   CODEX_DISABLED_FEATURES,
   CODEX_HOME_CONFIG_TOML,
@@ -969,38 +968,6 @@ export async function runExternalAgentWorkbenchRuntime(
   const priorExternalSessionId = input.priorExternalSessionId === undefined
     ? undefined
     : sanitizeBoundaryText(input.priorExternalSessionId, 256);
-  const writePermissionVerdict = async (
-    verdict: AcpPermissionVerdict,
-    signal: AbortSignal,
-  ) => {
-    await writeEvent(
-      agentPermissionEvent({
-        event_id: generateULID(),
-        session_id: sessionId,
-        trace_id: traceId,
-        span_id: generateSpanId(),
-        parent_span_id: rootSpanId,
-        principal_id: verdict.source === "operator"
-          ? principalId
-          : "dyfj-workbench",
-        principal_type: verdict.source === "operator" ? "human" : "service",
-        action: verdict.source === "operator" ? "decide" : "enforce",
-        resource: verdict.toolCallId,
-        authz_basis: authContext.authzBasis,
-        ...authnFields,
-        permission_verdict: verdict.decision === "approve"
-          ? "approved"
-          : verdict.decision === "deny"
-          ? "denied"
-          : "cancelled",
-        runner_kind: "external_agent",
-        runner_profile: profile.slug,
-        runner_protocol: "acp",
-      }),
-      { signal },
-    );
-  };
-
   try {
     await emitRuntimeEvent(input.frames?.onRuntimeEvent, {
       type: "sessionStart",
@@ -1013,26 +980,50 @@ export async function runExternalAgentWorkbenchRuntime(
       sessionId,
       promptLength: input.prompt.length,
     });
-    const { isDispatchedChild, sessionCreated: createdSession } =
-      await openExternalAgentSession({
-        store,
-        sessionId,
-        isNewSession: input.sessionId === undefined,
-        traceId,
-        rootSpanId,
-        principalId,
-        authContext,
-        mode: input.mode,
-        prompt: input.prompt,
-        workspace,
-        dispatchRecord: input.dispatchRecord,
-        onSessionStartWritten: () => {
-          sessionStartWritten = true;
-        },
-        onSessionRecorded: input.onSessionRecorded,
-        writeEvent,
-      });
+    const {
+      isDispatchedChild,
+      sessionCreated: createdSession,
+      parentSessionId,
+    } = await openExternalAgentSession({
+      store,
+      sessionId,
+      isNewSession: input.sessionId === undefined,
+      traceId,
+      rootSpanId,
+      principalId,
+      authContext,
+      mode: input.mode,
+      prompt: input.prompt,
+      workspace,
+      dispatchRecord: input.dispatchRecord,
+      onSessionStartWritten: () => {
+        sessionStartWritten = true;
+      },
+      onSessionRecorded: input.onSessionRecorded,
+      writeEvent,
+    });
     sessionCreated = createdSession;
+    const writePermissionVerdict = createPermissionVerdictWriter({
+      sessionId,
+      traceId,
+      rootSpanId,
+      principalId,
+      authzBasis: authContext.authzBasis,
+      authnFields,
+      profileSlug: profile.slug,
+      posture: input.permissionLevel ?? "strict",
+      approverPresent:
+        input.approver?.confirmExternalAgentPermission !== undefined,
+      // Where a dispatched child sits, from this session's own setup; absent on
+      // a root session, and read by nothing as authority.
+      ...(parentSessionId === undefined ? {} : { parentSessionId }),
+      // The pair is one journalled batch: all of it, or none.
+      writeEvents: async (events, options) => {
+        await store.journal.commit({ events }, options);
+      },
+      // A retried request asks whether its pair is already stored.
+      eventExists: (eventId, signal) => store.events.exists(eventId, signal),
+    });
 
     const onProgress = (progress: AcpProgressUpdate) =>
       emitRuntimeEvent(input.frames?.onRuntimeEvent, {

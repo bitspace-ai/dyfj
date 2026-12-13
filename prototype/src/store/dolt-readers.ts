@@ -106,11 +106,11 @@ async function eventsBySession(
 
 export function doltEventReader(pool: DoltSelect): EventReader {
   return {
-    async exists(eventId) {
-      const rows = await queryText(
-        pool,
+    async exists(eventId, signal) {
+      const rows = await pool.select(
         "SELECT event_id FROM events WHERE event_id = ? LIMIT 1",
         [eventId],
+        signal,
       );
       return rows.length > 0;
     },

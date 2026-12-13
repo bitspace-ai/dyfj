@@ -540,7 +540,9 @@ const app = agent({ name: "dyfj-acp-fixture" })
               name: "write_file",
               kind: "edit",
               status: "pending",
-              rawInput: { path: "fixture.txt", content: "fixture" },
+              rawInput: prompt.includes("FIXTURE_PERMISSION_NO_RAW_INPUT")
+                ? undefined
+                : { path: "fixture.txt", content: "fixture" },
             },
             options: overLimitDuplicate
               ? Array.from({ length: 17 }, () => ({

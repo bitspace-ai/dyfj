@@ -927,6 +927,8 @@ Full revision history of the root `README.md` operating context. Code and behavi
   worktree, and delete its local branch; deleting unmerged branches, unmerged
   or active worktrees, data, daemons, and out-of-scope files remains
   maintainer-only (BIT-1052).
+- 2026-12-10 - Updated Section 1 to identify ACP permission requests as the
+  first runtime producer of `policy_decision` events (BIT-1007).
 - 2026-12-10 - The configuration guide and schema README document migration
   033, the `decisionEvaluatedEvent` builder, and the producer conventions for
   completed and failed evaluations. The schema requires a non-NULL `resource`

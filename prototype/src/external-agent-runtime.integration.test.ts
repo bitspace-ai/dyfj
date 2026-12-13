@@ -102,6 +102,8 @@ interface Harness {
   failCreateSession: boolean;
   failUpdateSession: boolean;
   failEventType: string | undefined;
+  /** Fail AFTER the batch commits, as a lost acknowledgement does. */
+  rejectAfterCommitEventType: string | undefined;
   abortNextRunnerSelected: boolean;
   abortController: AbortController | undefined;
   delayNextRunnerSelectedMs: number;
@@ -118,6 +120,7 @@ function createHarness(): Harness {
     failCreateSession: false,
     failUpdateSession: false,
     failEventType: undefined,
+    rejectAfterCommitEventType: undefined,
     abortNextRunnerSelected: false,
     abortController: undefined,
     delayNextRunnerSelectedMs: 0,
@@ -174,6 +177,15 @@ async function commitThroughHarness(
   }
   const receipt = await h.store.journal.commit(batch, options);
   for (const event of batch.events) h.events.push({ ...event });
+  // The store wrote the batch, then the caller learns of it as a rejection:
+  // the ambiguity a lost acknowledgement leaves behind. Aborting first makes
+  // the cancellation deterministic: batch committed, signal aborted, promise
+  // rejected - no timers involved.
+  if (batch.events.some((e) => e.event_type === h.rejectAfterCommitEventType)) {
+    h.rejectAfterCommitEventType = undefined;
+    h.abortController?.abort();
+    throw new Error("commit acknowledged, promise rejected");
+  }
   return receipt;
 }
 
@@ -2940,6 +2952,78 @@ describe("runExternalAgentWorkbenchRuntime", () => {
         runner_kind: "external_agent",
         runner_protocol: "acp",
       },
+    );
+  });
+
+  it("names the coordinator on a dispatched fixture child's decision record", async () => {
+    // Not a Codex-only concern: any dispatched ACP child records where it sits,
+    // and the parent comes from the session setup the turn already performs.
+    const h = createHarness();
+    const parentSessionId = "01PARENT000000000000000001";
+    const result = await runExternalAgentWorkbenchRuntime(h, {
+      mode: "turn",
+      prompt: "FIXTURE_PERMISSION",
+      routingOptions: {},
+      runner: { kind: "acp", profile: "fixture" },
+      workspaceRoot: process.cwd(),
+      dispatchRecord: {
+        parentSessionId,
+        depth: 1,
+        label: "alpha",
+        model: "codex-chatgpt/gpt-6.2-sol",
+        effort: "medium",
+        route: "acp",
+        family: "openai",
+        workspace: process.cwd(),
+        roots: [process.cwd()],
+        taskSha256: "0".repeat(64),
+      },
+    });
+    assert.strictEqual(result.text, "denied");
+    const decision = h.events.find((event) =>
+      event.event_type === "policy_decision"
+    );
+    const actor = JSON.parse(String(decision?.content)).request.actor;
+    assert.strictEqual(actor.parentSessionId, parentSessionId);
+    assert.strictEqual(actor.sessionId, result.sessionId);
+    assert.strictEqual(actor.loopback, true);
+  });
+
+  it("records one decision pair when the write commits and its promise rejects", async () => {
+    // The pair commits, then the caller sees a rejection, and the cancelled
+    // turn that follows must not append a contradicting second pair.
+    const h = createHarness();
+    h.rejectAfterCommitEventType = "policy_decision";
+    const controller = new AbortController();
+    // The harness aborts this controller after the batch commits, before it
+    // throws the simulated lost acknowledgement.
+    h.abortController = controller;
+    const permissionDecisions = () =>
+      h.events
+        .filter((event) => event.event_type === "policy_decision")
+        .map((event) => JSON.parse(String(event.content)).resolution);
+    const result = await runExternalAgentWorkbenchRuntime(h, {
+      mode: "turn",
+      prompt: "FIXTURE_PERMISSION_EXPECT_CANCEL",
+      routingOptions: {},
+      runner: { kind: "acp", profile: "fixture" },
+      workspaceRoot: process.cwd(),
+      abortSignal: controller.signal,
+      approver: {
+        confirmExternalAgentPermission: async () => ({ optionId: "allow" }),
+      },
+    });
+    // The cancelled turn still reports the answer that was recorded: the
+    // store already holds it, so there is nothing to correct or add.
+    assert.strictEqual(result.stopReason, "aborted");
+    assert.deepStrictEqual(permissionDecisions(), [{
+      kind: "answered",
+      verdict: "approved",
+      answeredBy: "operator",
+    }]);
+    assert.strictEqual(
+      h.events.filter((event) => event.event_type === "agent_permission").length,
+      1,
     );
   });
 
