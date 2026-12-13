@@ -527,14 +527,18 @@ retries once with a fresh timeout. If the retry cannot establish that the pair
 was stored, the permission exchange fails.
 
 The writer generates both event IDs on the first attempt and reuses them on
-retry. The first commit may have succeeded even if the caller saw a rejection.
-The retry checks for the original verdict with `EventReader.exists`. If it
-finds the verdict, it keeps the stored pair. Otherwise it tries the write.
-If that write fails while time remains, the writer checks again in case the
-original commit finished during the retry. It propagates the write failure
-unless the second check confirms the pair. Both checks share the retry's
-deadline. On expiry the reader stops waiting and closes any connection running
-the query. A connection that arrives later returns to the pool unused.
+retry. A rejected write may already have committed, so the retry first checks
+for the verdict with `EventReader.exists`. If the lookup fails, the writer
+returns the lookup error without attempting another write. If it finds the
+verdict, it keeps the stored pair. Otherwise it retries the write.
+
+If the retry write fails while time remains, the writer checks again in case
+the first commit finished during the retry. Unless this second lookup finds
+the verdict, the caller receives the write error, even if the lookup failed.
+Both lookups share the retry deadline. On expiry the Dolt reader stops
+waiting and closes the client connection running the query. The server may
+still finish the statement. A connection that arrives after expiry returns
+to the pool unused.
 
 A dispatched child's record names the coordinator session it sits under in
 `request.actor.parentSessionId`, for every ACP profile rather than the Codex

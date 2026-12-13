@@ -155,22 +155,10 @@ export interface AcpPermissionRecordWriterInput {
 /**
  * A writer for every permission verdict one run makes.
  *
- * Each call writes the `agent_permission` event exactly as the runtime wrote it
- * before this module existed, then the `policy_decision` event describing the
- * decision behind it, in that order and in one batch: a reader that sees the
- * record also sees the verdict it explains, and never one without the other.
- *
- * A request's two event identities are generated once, on this writer's first
- * attempt at that request, and reused by later attempts; a second attempt asks
- * the store whether the first one's rows are there before writing, which is
- * what `CommitOptions.signal` prescribes for an ambiguous commit: a promise can
- * reject after its COMMIT was acknowledged, and a write can fail before
- * committing anything, and only the store can say which. A stored pair ends the
- * attempt, so a caller's cancellation cannot append a verdict contradicting the
- * one already recorded for the same request; an absent pair records this
- * attempt's events under the same ids, which the primary key still protects
- * against a second copy of. Any other failure propagates unchanged: this
- * reconciles one request's own retry, not a collision with someone else's rows.
+ * The writer submits `agent_permission` and `policy_decision` in that order
+ * as one atomic batch. It generates both IDs on the first attempt and reuses
+ * them on retry because a rejected write may already have committed.
+ * If the verdict is already stored, the retry skips the write.
  *
  * The record's `durationMs` measures the recording, from this call to the
  * record's build. The operator's ask window is not visible here - the client
@@ -192,6 +180,8 @@ export function createPermissionVerdictWriter(
   return async (verdict, signal) => {
     const startedAt = Date.now();
     const known = issued.get(verdict.toolCallId);
+    // If this lookup fails, propagate its error before attempting another
+    // write. We still don't know whether the first attempt committed.
     if (
       known !== undefined &&
       await input.eventExists(known.verdictEventId, signal)
@@ -297,10 +287,9 @@ export function createPermissionVerdictWriter(
     try {
       await input.writeEvents([verdictEvent, decisionEvent], { signal });
     } catch (error) {
-      // A retry's insert can lose a race with the first attempt's COMMIT: the
-      // store may have written the pair between this attempt's read and its
-      // insert. The ids are the request's, so look again before blaming the
-      // write; anything else is the failure it appears to be.
+      // The first commit can land between the retry's lookup and insert.
+      // Only a confirmed verdict supersedes the write error. If this lookup
+      // also fails, preserve the write error for the caller.
       if (
         known !== undefined &&
         !signal.aborted &&

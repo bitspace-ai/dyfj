@@ -249,7 +249,7 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
     assert.equal(event?.permission_verdict, "cancelled");
   });
 
-  it("commits both events in one batch, so neither can outlive the other", async () => {
+  it("submits the verdict and decision in one ordered batch", async () => {
     const h = harness();
     await h.write(verdict(), SIGNAL);
 
@@ -259,7 +259,7 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
     );
   });
 
-  it("writes nothing when the batch fails", async () => {
+  it("propagates rejection of the ordered batch", async () => {
     const batches: EventInsert[][] = [];
     const failure = new Error("event write failed");
     const write = createPermissionVerdictWriter({
@@ -282,9 +282,7 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
   });
 
   it("does not append a second pair when a committed write rejects and the client retries", async () => {
-    // The store's guarantees, not a mock of them: the pair is committed for
-    // real, then the promise rejects as a lost acknowledgement would. The
-    // cancellation the client makes next must reconcile with what landed.
+    // Simulate a lost acknowledgement followed by a conflicting verdict.
     const store = new MemoryStore();
     let acknowledged = false;
     const write = createPermissionVerdictWriter({
@@ -331,9 +329,8 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
   });
 
   it("reconciles a first attempt that commits between the retry's read and its insert", async () => {
-    // The store's own rule, not a mock of it: the ids are the request's, so a
-    // late first COMMIT makes the retry's insert fail on the primary key. The
-    // log holds the pair, so the retry must reconcile rather than surface it.
+    // Reusing the IDs generated on the first attempt makes the retry hit
+    // the primary key if the original commit lands after the lookup.
     const store = new MemoryStore();
     let first: EventInsert[] | undefined;
     let attempts = 0;
@@ -462,6 +459,63 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
       write(verdict({ decision: "cancel", source: "policy" }), SIGNAL),
       (error) => error === failure,
     );
+  });
+
+  it("propagates the initial lookup failure without a second write", async () => {
+    const lookupFailure = new Error("lookup failed");
+    const order: string[] = [];
+    const write = createPermissionVerdictWriter({
+      ...RUN,
+      approverPresent: true,
+      writeEvents: async () => {
+        order.push("write");
+        throw new Error("first failure");
+      },
+      eventExists: async () => {
+        order.push("lookup");
+        throw lookupFailure;
+      },
+    });
+    await assert.rejects(write(verdict(), SIGNAL), /first failure/);
+    await assert.rejects(
+      write(verdict(), SIGNAL),
+      (error) => error === lookupFailure,
+    );
+    // Persistence unknown after the failed retry lookup, so no second write ran.
+    assert.deepEqual(order, ["write", "lookup"]);
+  });
+
+  it("propagates the write error when the retry's closing lookup also fails", async () => {
+    const writeFailure = new Error("write failed after an absent read");
+    const lookupFailure = new Error("closing lookup failed");
+    const order: string[] = [];
+    let attempts = 0;
+    const write = createPermissionVerdictWriter({
+      ...RUN,
+      approverPresent: true,
+      writeEvents: async () => {
+        attempts += 1;
+        order.push(`write${attempts}`);
+        if (attempts === 1) throw new Error("first failure");
+        throw writeFailure;
+      },
+      eventExists: async () => {
+        order.push("lookup");
+        if (attempts >= 2) throw lookupFailure;
+        return false;
+      },
+    });
+    await assert.rejects(write(verdict(), SIGNAL), /first failure/);
+    await assert.rejects(
+      write(verdict(), SIGNAL),
+      (error) => error === writeFailure,
+    );
+    assert.deepEqual(order, [
+      "write1",
+      "lookup",
+      "write2",
+      "lookup",
+    ]);
   });
 
   it("records the dispatched child's parent session on the actor", async () => {

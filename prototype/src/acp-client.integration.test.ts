@@ -1064,8 +1064,7 @@ describe("runAcpAgent", () => {
     assert.strictEqual(settled, false);
     releaseRetry.resolve();
     assert.partialDeepStrictEqual(await resultPromise, { stopReason: "stop" });
-    // The operator answered, so the answer is recorded twice over the same
-    // request (the revoked attempt and its retry); the writer keeps one pair.
+    // The callback sees the original selection and the retry.
     assert.deepStrictEqual(verdicts, ["approve", "approve"]);
   });
 

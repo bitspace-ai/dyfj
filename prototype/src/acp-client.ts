@@ -126,9 +126,8 @@ export interface AcpPermissionVerdict {
   /** An option selection can yield ACP cancel when no reject option exists. */
   origin: "selection" | "cancellation";
   /**
-   * What the request asked for, stamped by the client on every verdict it
-   * records for that request: the declared tool kind, and a digest of the
-   * arguments. The arguments themselves never leave this file.
+   * Each verdict carries the declared tool kind and an argument digest.
+   * Raw arguments are excluded from the verdict.
    */
   kind?: string;
   inputDigest?: string;
@@ -2090,11 +2089,9 @@ class LiveAcpSession implements AcpSessionHandle {
         await recordVerdict(recordedDecision, recordedSource, "selection");
       } catch (error) {
         if (!this.#cancelRequested && !this.#permissionsClosed) throw error;
-        // An operator answered, so the record says so: retry that answer once,
-        // on the live signal #recordPermissionVerdict gives a cancelled turn.
-        // A retry that cannot be reconciled propagates instead of being
-        // recorded as a cancellation: nobody is asked, so nothing may say the
-        // request went unanswered.
+        // Once the write begins, retry the same answer even if the turn
+        // closes. A failed retry must propagate so the record cannot
+        // misrepresent a persistence failure as an unanswered request.
         await recordVerdict(recordedDecision, recordedSource, "selection");
         return { outcome: { outcome: "cancelled" as const } };
       }
