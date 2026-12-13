@@ -524,7 +524,10 @@ the client records cancellation even if an answer arrives later. Once the client
 starts writing an answer, it keeps that answer on retry. If the write fails
 while the turn is cancelling or the permission window has closed, the client
 retries once with a fresh timeout. If the retry cannot establish that the pair
-was stored, the permission exchange fails.
+was stored, the permission exchange fails. If a write fails while the turn
+and permission window remain open, the client propagates the error without
+retrying. A stored approval describes the selected option even if the agent
+never received the reply.
 
 The writer generates both event IDs on the first attempt and reuses them on
 retry. A rejected write may already have committed, so the retry first checks
@@ -549,7 +552,7 @@ the session sits, never that the child may use the parent's grants: a grant
 lives in one session and never reaches a child.
 The tool kind and its mapped effect come from the agent. The record stores a
 SHA-256 digest of the canonical arguments, or an empty string when the agent
-omits them or serialization exceeds its budget. An explicit `null` is hashed
+omits them or canonicalization fails. An explicit `null` is hashed
 as a JSON value. The duration measures recording time up to construction of the decision record. Approving an ACP request
 creates no Workbench session grant.
 

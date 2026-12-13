@@ -441,6 +441,8 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
 
   it("propagates a retry failure when the pair is still absent", async () => {
     const failure = new Error("connection lost");
+    const reads: AbortSignal[] = [];
+    const retry = new AbortController().signal;
     let attempts = 0;
     const write = createPermissionVerdictWriter({
       ...RUN,
@@ -450,15 +452,20 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
         throw attempts === 1 ? new Error("first failure") : failure;
       },
       eventExists: async (_, signal) => {
-        assert.equal(signal, SIGNAL);
+        reads.push(signal);
         return false;
       },
     });
     await assert.rejects(write(verdict(), SIGNAL), /first failure/);
     await assert.rejects(
-      write(verdict({ decision: "cancel", source: "policy" }), SIGNAL),
+      write(verdict(), retry),
       (error) => error === failure,
     );
+    // The writer catches a rejected closing lookup, including a failed
+    // assertion inside the mock. Check both signals after it returns.
+    assert.equal(reads.length, 2);
+    assert.equal(reads[0], retry);
+    assert.equal(reads[1], retry);
   });
 
   it("propagates the initial lookup failure without a second write", async () => {

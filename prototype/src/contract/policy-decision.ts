@@ -132,7 +132,7 @@ export interface OperationRequest {
   readonly target: OperationTarget;
   /**
    * SHA-256 hex digest of the canonical arguments (ACP `rawInput`). The
-   * producer uses `""` when ACP omits `rawInput` or serialization exceeds its budget.
+   * producer uses `""` for omitted ACP input or failed canonicalization.
    */
   readonly argsDigest: string;
   /**

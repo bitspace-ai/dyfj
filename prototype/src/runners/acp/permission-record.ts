@@ -130,7 +130,7 @@ export interface AcpPermissionRecordWriterInput {
   readonly parentSessionId?: string;
   /** The operator permission posture the turn ran under (config). */
   readonly posture: "strict" | "operator";
-  /** Whether an approver is attached: `input.confirmPermission !== undefined`. */
+  /** Whether the runtime has an external-agent confirmation callback. */
   readonly approverPresent: boolean;
   /**
    * Appends the request's two events in one journalled batch, atomically: an

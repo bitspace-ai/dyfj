@@ -1991,9 +1991,8 @@ class LiveAcpSession implements AcpSessionHandle {
         source: AcpPermissionVerdict["source"],
         origin: AcpPermissionVerdict["origin"],
       ) => {
-        // One request, one recorded pair: an answer that reached the record
-        // stands, so a later cancellation changes the reply to the agent only,
-        // and a failed write leaves the record to the next verdict.
+        // Once recording succeeds, cancellation changes only the reply.
+        // A rejection leaves the same answer eligible for reconciliation.
         if (recorded) return;
         await this.#recordPermissionVerdict({
           toolCallId: permissionRef, decision, source, origin, ...facts,
