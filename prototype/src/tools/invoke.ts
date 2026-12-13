@@ -20,18 +20,18 @@ import {
   type CommandInvocationResult,
   type ConfirmToolApproval,
   type ContainmentVerdict,
+  type ToolApprovalVerdict,
 } from "./definition.ts";
-import {
-  type CommandPolicyContext,
-  evaluateCommandPolicy,
-  UNSANDBOXED_ASK_BASIS,
-} from "./policy.ts";
+import { type CommandPolicyContext, evaluateCommandPolicy } from "./policy.ts";
+import { planToolCallDecision, type ToolCallPlan } from "./decide-tool-call.ts";
 import {
   fixedOperatorReason,
   operatorFailureReason,
 } from "./failure-reason.ts";
 import { durableFailureReason, redactToolCall } from "./redaction.ts";
 import type { CommandRegistry } from "./registry.ts";
+
+export { sessionGrantKey } from "./decide-tool-call.ts";
 
 export interface CommandEventContext {
   sessionId: string;
@@ -60,50 +60,6 @@ export function approvalDeniedReason(
   return `approval_denied: this ${commandId} call was not approved, so it ` +
     "did not run; this is not its output. Do not retry it or a variant of " +
     `it. Ask the operator or take a different approach. Reason given: ${reason}.`;
-}
-
-/**
- * The key a session grant matches: the command id and every argument (or only
- * `grantArguments` when the command scopes grants to specific parameters), with
- * object keys sorted so argument order does not matter. Values must match
- * exactly, so `npm test` does not cover `npm test; rm x`.
- */
-export function sessionGrantKey(
-  call: CommandCall,
-  scope?: string,
-  grantArguments?: readonly string[],
-): string {
-  const keys = grantArguments === undefined
-    ? Object.keys(call.arguments).sort()
-    : [...grantArguments].sort();
-  const args = Object.fromEntries(
-    keys.filter((key) => Object.hasOwn(call.arguments, key)).map((key) => [
-      key,
-      call.arguments[key],
-    ]),
-  );
-  return JSON.stringify(
-    scope === undefined ? [call.commandId, args] : [call.commandId, args, scope],
-  );
-}
-
-/**
- * A contained command's session grants are scoped to the attested executor
- * policy they were made under, so a grant does not carry over to another
- * policy. An unattested contained call is never granted for the session: it
- * has no policy to scope the grant to. A sandboxed call's grant (one made
- * under the strict posture, BIT-662) is scoped to the sandbox backend. A
- * native command's key is unchanged.
- */
-function grantScope(
-  verdict: ContainmentVerdict | undefined,
-): string | undefined | null {
-  if (verdict === undefined) return undefined;
-  return verdict.status === "attested"
-    ? `contained:${verdict.envelope.policyDigest}`
-    : verdict.status === "sandboxed"
-    ? `sandboxed:${verdict.backend}`
-    : null;
 }
 
 const denyToolApproval: ConfirmToolApproval = () =>
@@ -143,6 +99,10 @@ interface RecordedInvocation<TResult> {
    * `tool_call` event records it (BIT-796).
    */
   askReason?: string;
+  /** The decision this call was planned on, before anyone was asked. */
+  plan?: ToolCallPlan;
+  /** The approver's answer, when `confirmApproval` was called. */
+  verdict?: ToolApprovalVerdict;
 }
 
 async function invokeRecordingAsk<TResult>(
@@ -206,7 +166,18 @@ async function runCommand<TResult>(
     containment === undefined ? policyContext : { ...policyContext, containment },
   );
   if (policy.decision === "deny") {
+    // A denial carries a plan too, for a call the policy decided and that
+    // reached this point; planning it reads nothing past the verdict. A failed
+    // pre-check and an unknown command return before the planner, so neither has
+    // one.
     return {
+      plan: planToolCallDecision(
+        command,
+        call,
+        policy,
+        containment,
+        policyContext,
+      ),
       result: {
         decision: "deny",
         authzBasis: policy.authzBasis,
@@ -239,55 +210,64 @@ async function runCommand<TResult>(
     }
   }
 
-  const result = await runApproved(
+  // The plan decides what the call's outcome is before anyone is asked: the
+  // policy's own verdict, or an existing session grant turning its ask into an
+  // allow. `runApproved` acts on the plan; nothing decides again.
+  //
+  // The context is passed through untouched: spreading it would copy own
+  // properties only, so a `loopback` (or any other field) inherited from the
+  // context object would vanish and change the verdict the policy just made.
+  // The session's grant registry is read inside the planner, once, and only for
+  // a call whose preliminary eligibility says it may be granted; the plan hands
+  // that same value back, so an approval adds to the store the plan's lookup
+  // read rather than to a second read after the approval await.
+  const plan = planToolCallDecision(
+    command,
+    call,
+    policy,
+    containment,
+    policyContext,
+  );
+  const planned = await runApproved(
     command,
     call,
     confirmApproval,
-    policyContext,
     executionContext,
-    policy.authzBasis,
-    policy.decision === "ask",
+    plan,
     containment,
   );
   return policy.decision === "ask"
     ? {
-      result,
+      ...planned,
       askReason: fixedOperatorReason(
         `${policy.authzBasis}: ${policy.reason ?? "no reason given"}`,
       ),
     }
-    : { result };
+    : planned;
 }
 
+/**
+ * Act on a plan: ask the approver when it says `ask`, record a grant the
+ * operator makes for the session, and run the executor. Everything after the
+ * decision — the prompt, the deny path, the grant add and the executor call —
+ * is unchanged from the flow that computed the decision inline, and the plan is
+ * what carries the decision into it.
+ *
+ * The plan carries the session registry it read (`grantRegistry`), and a grant
+ * the operator makes is added to that same value across the approval await: one
+ * read of the store, as the inline flow added to its own captured value.
+ */
 async function runApproved<TResult>(
   command: CommandDefinition<TResult>,
   call: CommandCall,
   confirmApproval: ConfirmToolApproval,
-  policyContext: CommandPolicyContext,
   executionContext: Omit<CommandExecutionContext, "authzBasis">,
-  policyBasis: string,
-  ask: boolean,
+  plan: ToolCallPlan,
   containment: ContainmentVerdict | undefined,
-): Promise<CommandInvocationResult<TResult>> {
-  let authzBasis = policyBasis;
-  // Host execution needs both a declared eligible mode and the operator's
-  // explicit opt-in. The opt-in permits an offer; it never creates a grant.
-  const mode = call.arguments.mode;
-  const optedIn = policyContext.loopback === true && typeof mode === "string" &&
-    command.sessionGrantModes?.includes(mode) === true &&
-    command.sessionGrantable?.includes(`${command.id}:${mode}`) === true;
-  const grants = optedIn || (command.grantable === true &&
-      policyBasis !== UNSANDBOXED_ASK_BASIS)
-    ? policyContext.sessionGrants
-    : undefined;
-  const scope = optedIn ? "operator-opt-in" : grantScope(containment);
-  const grantKey = grants === undefined || scope === null
-    ? undefined
-    : sessionGrantKey(call, scope, optedIn ? ["mode"] : command.grantArguments);
-  if (ask && grantKey !== undefined && grants?.has(grantKey) === true) {
-    // The operator allowed this exact call for the rest of the session.
-    authzBasis = optedIn ? "policy:allow:operator-opt-in-session-grant" : "policy:allow:session-grant";
-  } else if (ask) {
+): Promise<RecordedInvocation<TResult>> {
+  let authzBasis = plan.basis;
+  let verdict: ToolApprovalVerdict | undefined;
+  if (plan.outcome === "ask") {
     // A mutation does not run until the operator approves it. The
     // verdict comes from the injected transport approver; the default denies, so
     // an unapproved or channel-less call never executes. The arguments have
@@ -296,28 +276,37 @@ async function runApproved<TResult>(
     const approvalArgs = command.approvalArguments === undefined
       ? call.arguments
       : await command.approvalArguments(call);
-    const verdict = await confirmApproval({
+    const answered = await confirmApproval({
       commandId: call.commandId,
       callId: call.callId,
       title: command.approvalTitle?.(call) ?? command.title,
       arguments: approvalArgs,
-      ...(grantKey === undefined ? {} : { grantable: true }),
+      ...(plan.grantKey === undefined ? {} : { grantable: true }),
     });
-    if (verdict.decision !== "approve") {
+    verdict = answered;
+    if (answered.decision !== "approve") {
       return {
-        decision: "deny",
-        authzBasis: "policy:deny:approval-denied",
-        reason: approvalDeniedReason(
-          call.commandId,
-          verdict.reason ?? "operator denied the tool call",
-        ),
-        isError: true,
-        verdict: "approval_denied",
+        plan,
+        verdict,
+        result: {
+          decision: "deny",
+          authzBasis: "policy:deny:approval-denied",
+          reason: approvalDeniedReason(
+            call.commandId,
+            answered.reason ?? "operator denied the tool call",
+          ),
+          isError: true,
+          verdict: "approval_denied",
+        },
       };
     }
-    if (verdict.scope === "session" && grantKey !== undefined) {
-      grants?.add(grantKey);
-      authzBasis = optedIn ? "policy:allow:operator-approved-opt-in-session-grant" : "policy:allow:operator-approved-session-grant";
+    if (answered.scope === "session" && plan.grantKey !== undefined) {
+      // The plan's key was matched against, and is added to, the one registry
+      // the plan read before anyone was asked.
+      plan.grantRegistry?.add(plan.grantKey);
+      authzBasis = plan.optedIn
+        ? "policy:allow:operator-approved-opt-in-session-grant"
+        : "policy:allow:operator-approved-session-grant";
     } else {
       authzBasis = "policy:allow:operator-approved";
     }
@@ -337,36 +326,44 @@ async function runApproved<TResult>(
   } catch (error) {
     if (error instanceof CommandExecutionError) {
       return {
-        decision: "allow",
-        authzBasis,
-        isError: true,
-        reason: error.publicReason,
-        ...(error.operatorReason === undefined ? {} : {
-          operatorReason: error.operatorReasonLabel === undefined
-            ? fixedOperatorReason(error.operatorReason)
-            : operatorFailureReason(error.operatorReason, call.arguments, {
-              label: error.operatorReasonLabel,
-              declared: Object.keys(command.inputSchema.properties ?? {}),
-            }),
-          // Durable surfaces keep the executor's recorded reason; a labelled
-          // (upstream-quoting) reason without one records a fixed line. An
-          // unlabelled operator reason is the executor's own text, kept.
-          recordedReason: fixedOperatorReason(
-            error.recordedReason ??
-              (error.operatorReasonLabel === undefined
-                ? error.operatorReason
-                : `${error.operatorReasonLabel} (server text not recorded)`),
-          ),
-        }),
+        plan,
+        ...(verdict === undefined ? {} : { verdict }),
+        result: {
+          decision: "allow",
+          authzBasis,
+          isError: true,
+          reason: error.publicReason,
+          ...(error.operatorReason === undefined ? {} : {
+            operatorReason: error.operatorReasonLabel === undefined
+              ? fixedOperatorReason(error.operatorReason)
+              : operatorFailureReason(error.operatorReason, call.arguments, {
+                label: error.operatorReasonLabel,
+                declared: Object.keys(command.inputSchema.properties ?? {}),
+              }),
+            // Durable surfaces keep the executor's recorded reason; a labelled
+            // (upstream-quoting) reason without one records a fixed line. An
+            // unlabelled operator reason is the executor's own text, kept.
+            recordedReason: fixedOperatorReason(
+              error.recordedReason ??
+                (error.operatorReasonLabel === undefined
+                  ? error.operatorReason
+                  : `${error.operatorReasonLabel} (server text not recorded)`),
+            ),
+          }),
+        },
       };
     }
     throw error;
   }
   return {
-    decision: "allow",
-    authzBasis,
-    isError: false,
-    result,
+    plan,
+    ...(verdict === undefined ? {} : { verdict }),
+    result: {
+      decision: "allow",
+      authzBasis,
+      isError: false,
+      result,
+    },
   };
 }
 

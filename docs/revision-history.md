@@ -934,6 +934,14 @@ Full revision history of the root `README.md` operating context. Code and behavi
   completed and failed evaluations. The schema requires a non-NULL `resource`
   and permits NULL `content`. Engine hooks for recording evaluations are
   follow-up work.
+- 2026-12-10 - Section 1's decision-record runtime status now describes the
+  tool-call path's planner as it stands: one planner
+  (`tools/decide-tool-call.ts`) reads the session's grant registry once, builds
+  the key an approval would store, and reports the pre-approval outcome with the
+  contract form of the grant on offer, while `invoke.ts` acts on that plan and
+  still resolves an `ask` through the approver, so the answer is what records a
+  grant and chooses the final basis. The planner is what a later change records;
+  nothing builds a record or writes one yet (BIT-1005).
 - 2026-12-12 - Update the pinned `@agentclientprotocol/codex-acp` adapter
   version in the `codex-chatgpt` route documentation from `2.12.1` to `2.14.1`
   (lockfile resolving `@openai/codex` to `0.177.3`), while preserving the

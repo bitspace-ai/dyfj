@@ -161,9 +161,19 @@ export interface GrantScope {
    * not expressed by this type: an `exact_call` grant is expected to carry the
    * `argsDigest` it was made over, and that expectation is the producer's to
    * keep. Grant completeness, and which commands may offer a grant at all, are
-   * settled by the slice that consumes grants, not here; the offering code
-   * today (`tools/invoke.ts`) reads its own `grantable`, `grantArguments` and
-   * `sessionGrantModes` declarations and never builds this type.
+   * settled by the slice that consumes grants, not here. The producer today is
+   * `tools/decide-tool-call.ts`: `planToolCallDecision` reads the command's own
+   * `grantable`, `grantArguments` and `sessionGrantModes` declarations, applies
+   * the containment scope, and builds this type for an `ask` that could still
+   * become a grant. Nothing consumes one yet, and no record carries one.
+   *
+   * The producer's evidence, not a second grant: `values` keeps only the
+   * selected values that are strings matching `SCOPE_VALUE_PATTERN`, while the
+   * key the runtime matches compares the whole selected set as its JSON
+   * rendering, and `argsDigest` is `""` whenever canonicalization produced no
+   * usable result - an argument set past the serializer's character budget, or
+   * one it refuses to walk at all. The live session registry has no field in
+   * this type.
    */
   readonly kind: "exact_call" | "arguments" | "mode";
   readonly commandId: string;
