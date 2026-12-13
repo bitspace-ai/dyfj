@@ -150,7 +150,8 @@ in the same change that lands this spec's first work order.
     scripted HTTP server, UDS peer, and raw listeners (one that never answers,
     a stale socket file).
   - `builders/`: event, session, model-row and turn-request builders, typed
-    against generated rows.
+    against generated rows, plus the tool-call decision planner's command, call,
+    session-registry, policy-result and containment builders (`tool-call.ts`).
   - `conformance/`: store, provider-adapter and tool suites, and the `Env` port
     suite (`env.ts`) and `DnsResolver` port suite (`dns-resolver.ts`).
   - `golden/`: the harness and scenarios.

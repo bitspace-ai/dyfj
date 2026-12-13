@@ -313,7 +313,14 @@ plan (`specs/README.md`, decision D29).
   full. `dispatch/send` already scopes grants by `child`. The schema has the
   `policy_decision` event type, the store has its builder, and
   `tools/policy-decision.ts` projects a finished record onto its columns,
-  `content` included; no path builds a record or writes one yet. The 16 KiB
+  `content` included; no path builds a record or writes one yet. The
+  tool-call path's decision comes from one planner
+  (`tools/decide-tool-call.ts`): it reads the session's grant registry once,
+  builds the key an approval would store, and reports the pre-approval outcome
+  with the contract form of the grant on offer. `invoke.ts` acts on that plan
+  and still resolves an `ask` through the approver, so the answer is what
+  records a grant and chooses the final basis; that planner is what a later
+  change records. The 16 KiB
   limit on that `content` is the projection's, not the column's: the helper
   returns the whole canonical JSON, retries past 16 KiB with `request.scope`
   empty and every other field kept, and throws rather than truncating when the
@@ -637,4 +644,12 @@ Reserved space for new questions as they accumulate.
 
 Document revisions only (code and behavior changes live in [CHANGELOG.md](CHANGELOG.md)). The complete history from 2026-04-26 onward is in [docs/revision-history.md](docs/revision-history.md).
 
+- 2026-12-10 - Section 1's decision-record runtime status now describes the
+  tool-call path's planner as it stands: one planner
+  (`tools/decide-tool-call.ts`) reads the session's grant registry once, builds
+  the key an approval would store, and reports the pre-approval outcome with the
+  contract form of the grant on offer, while `invoke.ts` acts on that plan and
+  still resolves an `ask` through the approver, so the answer is what records a
+  grant and chooses the final basis. The planner is what a later change records;
+  nothing builds a record or writes one yet (BIT-1005).
 - 2026-12-08 - Split Section 5 operational reference and Section 12 revision history out of `README.md` into focused guides under `docs/` (`docs/setup-and-runtime.md`, `docs/configuration-and-security.md`, `docs/codex-tool-bridge.md`, `docs/testing-and-gate.md`, `docs/revision-history.md`) and added an Architecture at a glance section to the root README; Section 1 (Decisions) and Section 6 closure-claim markers remain intact in `README.md` (BIT-1049).

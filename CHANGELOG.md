@@ -1332,6 +1332,54 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **A tool call's decision is planned in one function (`BIT-1005`).** The
+  session-grant computation that sat inside the approval path in
+  `prototype/src/tools/invoke.ts` moved to
+  `prototype/src/tools/decide-tool-call.ts`, which returns one plan: the
+  outcome, what decided it, the `authz_basis` string, the reason, the key a
+  session grant matches, and the contract form of the grant an approval would
+  offer. `sessionGrantKey` and the containment scope moved with it unchanged and
+  `invoke.ts` re-exports `sessionGrantKey`, so existing imports resolve.
+  `runApproved` reads the plan instead of computing the decision; the approval
+  prompt, the deny path, the grant add and the executor call are unchanged.
+  Every basis string, key and outcome is the one the runtime produced before.
+  The context reaches the planner as it arrived - `invoke.ts` passes it through
+  rather than spreading it, since a spread copies own properties only and would
+  drop an inherited `loopback`. The registry the planner read travels back on the
+  plan, so an approved grant lands in the store the lookup read rather than in a
+  second read after the approval await.
+
+  The offer is the new part: evidence beside the key, built from one
+  `JSON.stringify` render of the grant tuple rather than from a second read of
+  the arguments. Its `values` keep the declared values that match
+  `SCOPE_VALUE_PATTERN`, where the key compares the whole selection as its JSON
+  rendering, and its `exact_call` digest is `""` whenever canonicalization
+  produced no usable result - a value past the serializer's budget or one it
+  refuses to walk. This fallback applies after the key renders. Errors reading
+  selected arguments or serializing the key still propagate before approval. An
+  `exact_call` slot whose quoted strings alone are past the canonical character
+  budget, counted in decoded code units, is not parsed: its digest would be `""`
+  regardless, and parsing it first would build a multi-megabyte tree only to
+  discard it. Because the bound counts content rather than text, a long slot
+  that canonically renders short - a raw JSON number with thousands of trailing
+  zeros, or a string written with an escape per character - is still parsed and
+  digested. A slot the bound clears is parsed at most once.
+
+  A denial carries a plan too, and the planner returns it before reading
+  anything else: a refused call's plan reads no argument value, no registry, no
+  containment scope and no scoping declaration. That limit is the planner's,
+  not the invocation's. A failed pre-flight check and an unknown command return
+  before the planner, so neither carries a plan.
+
+  The planner's cases live in `decide-tool-call.test.ts` (the decision),
+  `decide-tool-call-evidence.test.ts` (the offer), `decide-tool-call-once.test.ts`
+  (inputs read once), `decide-tool-call-order.test.ts` (read order) and
+  `invoke-denial.test.ts`, over builders in
+  `prototype/testing/builders/tool-call.ts`; `invoke.test.ts` keeps its cases as
+  they are on `main`. The planner asks nobody and records nothing; `runApproved`
+  acts on the plan, and no producer writes a record from it or from the
+  approver's verdict yet. An executor that throws `CommandExecutionError` still
+  returns a recorded invocation; any other exception propagates.
 - **The Codex ChatGPT route runs on `@agentclientprotocol/codex-acp` 2.14.1
   (`BIT-1060`).** `prototype/package.json` and `CODEX_ACP_VERSION` move from
   `2.12.1` to `2.14.1`; `package-lock.json` resolves the adapter's

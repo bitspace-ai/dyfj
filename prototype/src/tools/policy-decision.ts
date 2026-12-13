@@ -204,12 +204,26 @@ export function authorityForBasis(
 
 /**
  * sha256 hex of `canonicalJson(value)`, so two structurally equal argument
- * objects digest alike. `""` when `canonicalJson` refuses the value (over its
- * budget): the record then says the arguments were not comparable rather than
- * carrying a digest of something else. Raw arguments never leave this function.
+ * objects digest alike. `""` when `canonicalJson` refuses the value: the record
+ * then says the arguments were not comparable rather than carrying a digest of
+ * something else. Raw arguments never leave this function.
+ *
+ * "Refuses" covers both forms. The serializer returns `undefined` for a value
+ * past its depth, entry or character budget, and it throws for a value it
+ * cannot walk at all, such as one holding a `BigInt` or a getter that throws.
+ * This fallback covers canonicalization of the value passed here. The
+ * planner passes the selected arguments from a successfully rendered key,
+ * so a payload with a toJSON method contributes its rendered value.
  */
 export function argumentsDigest(value: unknown): string {
-  const canonical = canonicalJson(value);
+  let canonical: string | undefined;
+  try {
+    canonical = canonicalJson(value);
+  } catch {
+    // Not walkable: the same answer as a value past the budget, because the
+    // caller's question is "is there a digest to state" and the answer is no.
+    return "";
+  }
   if (canonical === undefined) return "";
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }

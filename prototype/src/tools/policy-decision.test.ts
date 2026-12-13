@@ -244,6 +244,17 @@ describe("argumentsDigest", () => {
     for (let i = 0; i < 80; i++) deep = { nested: deep };
     assert.equal(argumentsDigest(deep), "");
   });
+
+  it("is empty, not a throw, for a value canonicalJson cannot walk", () => {
+    // `JSON.stringify` renders `toJSON`'s result and never sees the BigInt, so
+    // the runtime's grant key compares this argument value and a provider
+    // request carries it; the canonical serializer walks own properties and
+    // throws instead. A digest is audit metadata: not producing one must not
+    // throw on the tool-call path, which runs before an operator is asked.
+    const value = { payload: { toJSON: () => "ok", count: 10n } };
+    assert.equal(typeof JSON.stringify(value), "string");
+    assert.equal(argumentsDigest(value), "");
+  });
 });
 
 describe("scopeValues", () => {
