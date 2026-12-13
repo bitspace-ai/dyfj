@@ -304,8 +304,7 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
     });
 
     await assert.rejects(write(verdict(), SIGNAL), /commit acknowledged/);
-    // The client answers a cancelled turn by recording cancellation; its
-    // identity is the request's, so the store refuses the contradiction.
+    // Even a conflicting second verdict must leave the stored answer intact.
     await write(
       verdict({ decision: "cancel", source: "policy", origin: "cancellation" }),
       SIGNAL,
@@ -352,7 +351,7 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
         await store.journal.commit({ events: first! });
         await store.journal.commit({ events }, options);
       },
-      eventExists: (eventId) => store.events.exists(eventId),
+      eventExists: (eventId, signal) => store.events.exists(eventId, signal),
     });
 
     await assert.rejects(write(verdict(), SIGNAL), /commit outcome unknown/);
@@ -422,7 +421,28 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
     await assert.rejects(write(verdict(), SIGNAL), (error) => error === duplicate);
   });
 
-  it("propagates a retry's failure that is not a duplicate key", async () => {
+  it("stops reconciliation when a retry expires during its write", async () => {
+    const retry = new AbortController();
+    const reads: AbortSignal[] = [];
+    const write = createPermissionVerdictWriter({
+      ...RUN,
+      approverPresent: true,
+      writeEvents: async (_, { signal }) => {
+        if (signal === retry.signal) retry.abort();
+        throw new Error("lost acknowledgement");
+      },
+      eventExists: async (_, signal) => {
+        reads.push(signal);
+        return false;
+      },
+    });
+    await assert.rejects(write(verdict(), SIGNAL), /lost acknowledgement/);
+    await assert.rejects(write(verdict(), retry.signal), /lost acknowledgement/);
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0], retry.signal);
+  });
+
+  it("propagates a retry failure when the pair is still absent", async () => {
     const failure = new Error("connection lost");
     let attempts = 0;
     const write = createPermissionVerdictWriter({
@@ -432,7 +452,10 @@ describe("createPermissionVerdictWriter: the two events of one ACP decision", ()
         attempts += 1;
         throw attempts === 1 ? new Error("first failure") : failure;
       },
-      eventExists: async () => false,
+      eventExists: async (_, signal) => {
+        assert.equal(signal, SIGNAL);
+        return false;
+      },
     });
     await assert.rejects(write(verdict(), SIGNAL), /first failure/);
     await assert.rejects(

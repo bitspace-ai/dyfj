@@ -519,26 +519,23 @@ Both events go in one journalled batch, so the pair is atomic: an abort before
 the store commits leaves neither, so no row reports a decision asked and nothing
 about how it ended, while a lost acknowledgement after its COMMIT may leave
 both even though the caller saw a rejection - never one without the other. One
-request records at most one pair. An answer that reached the record stands;
-a cancellation after it, including one that interrupts the write, changes the
-reply to the agent rather than the record. The write of an answer a cancelled
-turn revoked is retried once with a signal of its own, since the turn's signals
-are aborted by then. No cancellation is ever recorded for a request someone
-answered: a retry that cannot be reconciled, or that the writer cannot reconcile
-against the stored pair, ends the permission exchange with an error instead.
-A request's two event identities are generated once, on the writer's first
-attempt at that request, and reused by every later attempt; a retry first asks
-`EventReader.exists` whether the earlier attempt's pair is stored. That is the
-read-back `CommitOptions.signal` prescribes for an ambiguous commit: a promise
-can reject after its COMMIT was acknowledged, and a write can fail before
-committing anything, and only the store can say which. A stored pair ends the
-attempt; an absent one records this attempt's pair under the same ids, so the
-store's own primary key still refuses a second copy of either row, and a retry
-whose insert loses a race with the first attempt's still-in-flight COMMIT reads
-again and reconciles that pair rather than surfacing the duplicate. Any other
-write failure is propagated unchanged. Because a selected allow is a completed
-decision, the cancelled turn that follows records no second verdict for that
-request.
+request records at most one pair. If cancellation wins while confirmation is pending,
+the client records cancellation even if an answer arrives later. Once the client
+starts writing an answer, it keeps that answer on retry. If the write fails
+while the turn is cancelling or the permission window has closed, the client
+retries once with a fresh timeout. If the retry cannot establish that the pair
+was stored, the permission exchange fails.
+
+The writer generates both event IDs on the first attempt and reuses them on
+retry. The first commit may have succeeded even if the caller saw a rejection.
+The retry checks for the original verdict with `EventReader.exists`. If it
+finds the verdict, it keeps the stored pair. Otherwise it tries the write.
+If that write fails while time remains, the writer checks again in case the
+original commit finished during the retry. It propagates the write failure
+unless the second check confirms the pair. Both checks share the retry's
+deadline. On expiry the reader stops waiting and closes any connection running
+the query. A connection that arrives later returns to the pool unused.
+
 A dispatched child's record names the coordinator session it sits under in
 `request.actor.parentSessionId`, for every ACP profile rather than the Codex
 route alone: the dispatch record's parent on the turn that creates the child,
@@ -548,8 +545,8 @@ the session sits, never that the child may use the parent's grants: a grant
 lives in one session and never reaches a child.
 The tool kind and its mapped effect come from the agent. The record stores a
 SHA-256 digest of the canonical arguments, or an empty string when the agent
-omits them or serialization exceeds its budget. Its duration measures recording
-time up to construction of the decision record. Approving an ACP request
+omits them or serialization exceeds its budget. An explicit `null` is hashed
+as a JSON value. The duration measures recording time up to construction of the decision record. Approving an ACP request
 creates no Workbench session grant.
 
 The experimental `--runner codex-chatgpt` selector uses a local stdio child and the community-maintained `@agentclientprotocol/codex-acp` adapter requiring adapter-reported ChatGPT authentication that the Workbench profile classifies as subscription-backed. Sequential Workbench turns reuse a retained healthy adapter process and ACP session under the same session/workspace/profile rule as the fixture; `[codex] interactive_idle_seconds` (integer 60 through 86400, default 14400) sets how long an idle `codex-chatgpt` handle stays warm after an interactive turn (neither one-shot nor dispatched), while one-shot and dispatched child turns keep the 5-minute limit. It runs on supported non-Windows systems with `/bin/kill` and `/bin/sleep` (the process-group probe above) and an absolute operator home containing neither comma nor colon; inference may use remote services. Colons would split the child's `PATH`, and commas stay refused from the comma-separated grants the login once used, so the login script and the runtime reject either delimiter. The TypeScript CLI receipt names the routed model slug (for example, `codex-chatgpt/gpt-6.2-sol`) before the ACP protocol and access-route evidence; the runner result exposes it as optional `runner.modelSlug`, with the profile label used when absent. The Rust REPL's footer names the same slug, or the profile when the slug is absent; when a replacement native session reconstructs a session, `AcpSessionHandleMap` chooses one of seven fixed reason codes (`durable_resume_failed`, `agent_settings_changed`, `idle_limit`, `capacity`, `agent_session_failed`, `released`, or `not_held`) from its live entries and its bounded 256-session in-memory removal record (`MAX_ACP_REMOVED_SESSION_RECORDS`), the runtime awaits one `continuityReconstructing` event (`sessionId`, `reason`, `priorMessagesProjected`, `priorMessagesLeftOut`) after `reconstructPrompt` succeeds and before sending the prompt to the agent, and both the non-`--json` TypeScript client (`formatRuntimeEvent`) and the Rust REPL (`activity::describe`) print `· agent session replaced: <phrase>. Sending <N> earlier messages.` (`1 earlier message` when `<N>` is 1, and `, <M> left out.` when `priorMessagesLeftOut > 0`, using `reason not reported` for an unrecognized code) before any `agentProgress` or text delta of that turn; when the 10-turn conversation cap dropped zero messages and the complete, unlabelled transcript passes every check and fits the 32-message and 60,000-byte prompt bounds, the whole history is sent with no shortened label whatever the size of its oldest exchange; otherwise `reconstructAcpContinuityPrompt` (`src/runners/acp/continuity-reconstruction.ts`) runs a newest-to-oldest text pass (where tool results and text-free agent messages with tool calls do not count toward the 32-message bound) to choose the kept span and then a newest-to-oldest whole-call-group tool pass inside that span within the same 32-message total, per-field byte, and 60,000-byte prompt bounds (a session whose text fills the 32-message bound sends no tool calls), marks consecutive left-out call groups inside the kept span with `[Tool calls left out: <n>]` and no call content, adds `Tool calls left out in shown part: <n>. Tool calls shown: <m>.` to the shortened transcript header when any tool call in the kept span was left out, records `priorMessagesLeftOut`, `leftOutCauses`, and (when above zero) `toolCallsLeftOut` on `runner.continuity` (and `, <n> tool calls left out in shown part` in the receipt text), and leaves both footers and `continuityReconstructing` unchanged on the two message counts while unpaired tool history anywhere in the kept span and malformed, over-complex, or credential-shaped tool records reached by the tool pass still fail closed; the root README's external-agent section lists the rest of that footer. The route requires standing workspace trust and rejects remote calls and model-routing flags. Workbench uses a dedicated home under `~/.dyfj/runner-homes/codex-chatgpt/`, rejecting a symlinked, non-owned, or group/other-writable operator home and non-owned or group/other-writable existing `.dyfj` and runner-home directories without changing safe parent modes. It sets the runner-root, dedicated HOME, Codex-home, and Cargo-home directories to mode `0700`; the adapter receives a cleared allowlisted environment. ACP session updates remain finite per prompt: ordinary profiles allow 1,024 updates and this long-running profile allows 8,192, with the same resolved allowance enforced at protocol ingress and by the SDK consumer. Under a warm session those ingress counters reset at each prompt, so sequential turns do not inherit the previous exchange's budget. Newline-delimited protocol messages are also bounded by profile: ordinary profiles retain the 384 KiB ceiling, while this long-running profile permits newline-delimited messages up to 1 MiB each. The selected message ceiling is resolved once before stream construction and enforced before the SDK consumes the frame. Exceeding either update or message ceiling fails closed with a specific client diagnostic; the 16 MiB protocol-input and 60,000-byte agent-response caps apply per prompt/exchange; permission, timeout, cancellation, and process-cleanup bounds remain independent. This integration does not claim OpenAI support or endorsement and does not expand or interpret subscription terms. The project configuration pins adapter version `2.14.1` exactly, the npm lockfile records its transitive graph and registry integrity, and the runtime rejects installed package metadata that does not declare that version. The launcher selects the delimiter-safe regular executable path from `DYFJ_NODE_PATH` or ambient `PATH` and adds it to the runtime's run policy; at profile construction, the runtime resolves and validates the target then invokes the selected path without pinning that target or attesting that it is Node.js. `DYFJ_CODEX_TOOLCHAIN_PATH` selects an account-owned executable directory with

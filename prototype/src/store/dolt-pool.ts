@@ -40,7 +40,11 @@ export interface DoltPool extends DoltQueryable {
  * the journal holds the write-capable handle (`dolt-journal.ts`).
  */
 export interface DoltSelect {
-  select(sql: string, params?: unknown[]): Promise<Record<string, unknown>[]>;
+  select(
+    sql: string,
+    params?: unknown[],
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>[]>;
 }
 
 /**
@@ -57,16 +61,55 @@ export function isReadOnlySelect(sql: string): boolean {
 }
 
 /** Wrap a pool or connection so it can only run `isReadOnlySelect` SQL. */
-export function selectOnly(target: DoltQueryable): DoltSelect {
+export function selectOnly(target: DoltQueryable | DoltPool): DoltSelect {
   return {
-    async select(sql, params = []) {
+    async select(sql, params = [], signal) {
       if (!isReadOnlySelect(sql)) {
         throw new Error("store readers may run only a single SELECT");
+      }
+      if (signal) {
+        if (!("getConnection" in target)) {
+          throw new Error("Cancellable reads require a dedicated pool connection");
+        }
+        return await cancellableRead(target, sql, params, signal);
       }
       const [rows] = await target.execute(sql, params);
       return rows as Record<string, unknown>[];
     },
   };
+}
+
+async function cancellableRead(
+  pool: DoltPool,
+  sql: string,
+  params: unknown[],
+  signal: AbortSignal,
+): Promise<Record<string, unknown>[]> {
+  signal.throwIfAborted();
+  const aborted = Promise.withResolvers<never>();
+  let connection: DoltConnection | undefined;
+  const abort = () => {
+    aborted.reject(signal.reason);
+    connection?.destroy();
+  };
+  signal.addEventListener("abort", abort, { once: true });
+  const read = async () => {
+    const acquired = await pool.getConnection();
+    // A queued acquisition can outlive the caller. No query has run on it.
+    if (signal.aborted) {
+      acquired.release();
+      throw signal.reason;
+    }
+    connection = acquired;
+    const [rows] = await connection.execute(sql, params);
+    return rows as Record<string, unknown>[];
+  };
+  try {
+    return await Promise.race([read(), aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+    if (!signal.aborted) connection?.release();
+  }
 }
 
 /**

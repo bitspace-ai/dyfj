@@ -416,7 +416,7 @@ test("openExternalAgentSession returns the parent a decision record's actor name
         ...input,
       });
 
-    // A root session has no parent, and asks the store nothing to know it.
+    // The resumed root has no recorded parent.
     assert.equal(
       (await open({
         sessionId: "01ROOT00000000000000000001",

@@ -149,7 +149,7 @@ export interface AcpPermissionRecordWriterInput {
    * store is on: a COMMIT can be acknowledged after the caller's promise is
    * already rejected, or can fail before writing anything.
    */
-  readonly eventExists: (eventId: string) => Promise<boolean>;
+  readonly eventExists: (eventId: string, signal: AbortSignal) => Promise<boolean>;
 }
 
 /**
@@ -192,7 +192,10 @@ export function createPermissionVerdictWriter(
   return async (verdict, signal) => {
     const startedAt = Date.now();
     const known = issued.get(verdict.toolCallId);
-    if (known !== undefined && await input.eventExists(known.verdictEventId)) {
+    if (
+      known !== undefined &&
+      await input.eventExists(known.verdictEventId, signal)
+    ) {
       // The pair is stored: an earlier attempt committed it and its caller saw
       // the promise reject anyway. Appending this verdict would contradict the
       // one already recorded for the same request.
@@ -300,7 +303,8 @@ export function createPermissionVerdictWriter(
       // write; anything else is the failure it appears to be.
       if (
         known !== undefined &&
-        await input.eventExists(ids.verdictEventId).catch(() => false)
+        !signal.aborted &&
+        await input.eventExists(ids.verdictEventId, signal).catch(() => false)
       ) return;
       throw error;
     }

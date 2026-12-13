@@ -1022,7 +1022,7 @@ export async function runExternalAgentWorkbenchRuntime(
         await store.journal.commit({ events }, options);
       },
       // A retried request asks whether its pair is already stored.
-      eventExists: (eventId) => store.events.exists(eventId),
+      eventExists: (eventId, signal) => store.events.exists(eventId, signal),
     });
 
     const onProgress = (progress: AcpProgressUpdate) =>

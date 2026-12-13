@@ -178,11 +178,12 @@ async function commitThroughHarness(
   const receipt = await h.store.journal.commit(batch, options);
   for (const event of batch.events) h.events.push({ ...event });
   // The store wrote the batch, then the caller learns of it as a rejection:
-  // the ambiguity a lost acknowledgement leaves behind. The pause lets a
-  // cancellation land while that rejected promise is still in flight.
+  // the ambiguity a lost acknowledgement leaves behind. Aborting first makes
+  // the cancellation deterministic: batch committed, signal aborted, promise
+  // rejected - no timers involved.
   if (batch.events.some((e) => e.event_type === h.rejectAfterCommitEventType)) {
     h.rejectAfterCommitEventType = undefined;
-    await new Promise((resolve) => globalThis.setTimeout(resolve, 5));
+    h.abortController?.abort();
     throw new Error("commit acknowledged, promise rejected");
   }
   return receipt;
@@ -2985,7 +2986,6 @@ describe("runExternalAgentWorkbenchRuntime", () => {
     const actor = JSON.parse(String(decision?.content)).request.actor;
     assert.strictEqual(actor.parentSessionId, parentSessionId);
     assert.strictEqual(actor.sessionId, result.sessionId);
-    // Recording where the child sits creates no grant and reaches no parent row.
     assert.strictEqual(actor.loopback, true);
   });
 
@@ -2995,6 +2995,9 @@ describe("runExternalAgentWorkbenchRuntime", () => {
     const h = createHarness();
     h.rejectAfterCommitEventType = "policy_decision";
     const controller = new AbortController();
+    // The harness aborts this controller after the batch commits, before it
+    // throws the simulated lost acknowledgement.
+    h.abortController = controller;
     const permissionDecisions = () =>
       h.events
         .filter((event) => event.event_type === "policy_decision")
@@ -3007,10 +3010,7 @@ describe("runExternalAgentWorkbenchRuntime", () => {
       workspaceRoot: process.cwd(),
       abortSignal: controller.signal,
       approver: {
-        confirmExternalAgentPermission: async () => {
-          globalThis.setTimeout(() => controller.abort(), 0);
-          return { optionId: "allow" };
-        },
+        confirmExternalAgentPermission: async () => ({ optionId: "allow" }),
       },
     });
     // The cancelled turn still reports the answer that was recorded: the

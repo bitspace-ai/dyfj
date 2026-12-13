@@ -551,6 +551,44 @@ test("journal.commit with a signal runs in a transaction and commits", async () 
   assert.deepStrictEqual(log, ["acquire", "begin", "commit", "release"]);
 });
 
+test("events.exists stops waiting on abort and releases a late connection", { timeout: 5000 }, async () => {
+  const scripted = scriptedPool();
+  const release = scripted.holdConnections();
+  const events = new DoltStore(scripted.pool).events;
+  const controller = new AbortController();
+  const pending = events.exists("id", controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  release();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(scripted.calls, []);
+  assert.deepStrictEqual(scripted.log, ["acquire", "release"]);
+  await assert.rejects(events.exists("id", controller.signal), { name: "AbortError" });
+  assert.deepStrictEqual(scripted.log, ["acquire", "release"]);
+});
+
+test("events.exists destroys an interrupted read and releases a successful one", { timeout: 5000 }, async () => {
+  const scripted = scriptedPool(() => [{ event_id: "id" }]);
+  const acquire = scripted.pool.getConnection;
+  const started = Promise.withResolvers<void>();
+  scripted.pool.getConnection = async () => ({
+    ...await acquire(),
+    execute: () => {
+      started.resolve();
+      return new Promise<never>(() => {});
+    },
+  });
+  const events = new DoltStore(scripted.pool).events;
+  const controller = new AbortController();
+  const pending = events.exists("id", controller.signal);
+  await started.promise;
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  scripted.pool.getConnection = acquire;
+  assert.equal(await events.exists("id", new AbortController().signal), true);
+  assert.deepStrictEqual(scripted.log, ["acquire", "destroy", "acquire", "release"]);
+});
+
 test("journal.commit aborted while acquiring a connection writes nothing and closes it", async () => {
   const scripted = scriptedPool();
   const release = scripted.holdConnections();

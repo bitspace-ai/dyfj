@@ -124,7 +124,7 @@ export const SESSION_EVENT_COLUMNS = [
 ] as const satisfies readonly EventColumn[];
 
 export interface EventReader {
-  exists(eventId: string): Promise<boolean>;
+  exists(eventId: string, signal?: AbortSignal): Promise<boolean>;
   countBySession(sessionId: string): Promise<number>;
   /**
    * A session's events, ordered by `created_at` then `event_id`. The rows

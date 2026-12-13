@@ -21,16 +21,12 @@ README are tracked separately in its Revision history section.
   leaves neither, and a lost acknowledgement after its COMMIT may leave both
   even though the caller saw a rejection - never one without the other. One
   request records at most one pair: an answer that reached the record stands,
-  and a cancellation after it changes only the reply to the agent. A cancelled
-  turn retries an answer whose write it revoked once, on a signal of the turn's
-  own making; it never records a cancellation saying nobody was asked, so a
-  retry that cannot be reconciled ends the permission exchange with an error.
-  A request's two event identities are generated once, on the writer's first
-  attempt at that request, and reused by every later attempt, so a retry after
-  a commit whose acknowledgement was lost reconciles against the rows already
-  stored instead of appending a contradicting pair, and a retry whose insert
-  loses a race with the first attempt's COMMIT reconciles the same way; any
-  other write failure still propagates. For a dispatched child, the record's
+  and a cancellation after it changes only the reply to the agent. If an answer
+  write fails during cancellation or after the permission window closes, the
+  client retries that answer once. The retry checks for a committed pair
+  using the original event IDs. Its timeout also covers those reads. If the
+  retry cannot confirm persistence, the permission exchange fails.
+  For a dispatched child, the record's
   actor carries the coordinator session it sits under, from the dispatch record
   or the session's recorded lineage: where it sits, not authority it may use.
   ACP option selection and grant behavior are unchanged.
