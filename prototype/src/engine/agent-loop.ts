@@ -45,6 +45,7 @@ import {
   StepLimitHandoffIncompleteError,
   ToolStepLimitConclusionError,
 } from "./errors.ts";
+import { decidePostToolShadow } from "./decision-gate.ts";
 import { writeMaybe } from "./event-writes.ts";
 import { writeStepBudgetEvent, stepBudgetRecord } from "./step-budget-events.ts";
 import {
@@ -329,10 +330,9 @@ async function decideStepBudget(
   const { state, input } = turn;
   const { session } = state;
   const budget = state.stepBudget;
-  // A step whose every call failed is not forward progress, even though the
-  // runaway guard counts a new failed call as a new call.
-  const productive = progressed &&
-    !step.stepResults.every((result) => failedToolResult(result));
+  await decidePostToolShadow(turn, step);
+  // A step whose every call failed is not forward progress, even though the runaway guard counts a new failed call as a new call.
+  const productive = progressed && !step.stepResults.every(failedToolResult);
   const decision = budget.decide({
     step: state.toolSteps,
     productive,

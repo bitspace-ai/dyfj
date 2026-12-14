@@ -65,6 +65,8 @@ import type {
   ContextOverflowRecoverer,
   PackedContextSummary,
 } from "../context/mod.ts";
+import type { DecisionGate } from "../contract/mod.ts";
+import type { DecisionsConfig } from "../config/mod.ts";
 import type { Clock } from "../kernel/mod.ts";
 import type { HttpTransport } from "../providers/mod.ts";
 import type { Store } from "../store/mod.ts";
@@ -148,6 +150,12 @@ export interface FrameSink {
 export interface CancellationWindow {
   /** The runtime has begun finalizing; later cancel requests are declined. */
   closeCancellation(): void;
+}
+
+/** The gate plus the resolved `[decisions]` config the pipeline runs under. */
+export interface DecisionGateServices {
+  readonly gate: DecisionGate;
+  readonly config: DecisionsConfig;
 }
 
 /**
@@ -406,6 +414,12 @@ export interface WorkbenchRuntimeServices {
    */
   publish?: PublishEnginePorts;
   gate?: GateRuntimePorts;
+  /**
+   * The shadow decision gate and its resolved `[decisions]` config. Absent -
+   * no section, `mode = "off"`, or no enabled hooks - no evaluation runs and
+   * no `decision_evaluated` event is written.
+   */
+  decisionGate?: DecisionGateServices;
   /**
    * The coordinator dispatch tools' shared dependencies (BIT-907). Absent - no
    * `[dispatch]` section - leaves the dispatch tools unregistered.

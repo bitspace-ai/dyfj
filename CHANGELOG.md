@@ -11,6 +11,28 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Shadow decision-gate engine hooks (`BIT-1013`).** With `[decisions]` set
+  to `mode = "shadow"`, the engine evaluates the configured hook points on
+  companion turns and records each outcome as one `decision_evaluated` event,
+  without changing the turn. `prototype/src/engine/decision-gate.ts` builds a
+  bounded, redacted state packet (active model, transcript token figures,
+  bounded prompt and recent-message prefixes, argument-free tool-call
+  summaries, the scrubbed step-failure reason, and - `post_tool` only - the
+  step budget's loop signals), clipped to `max_state_bytes` with its SHA-256
+  computed over the final bytes; it never reads the in-memory tool history and
+  never carries raw tool arguments or results. The `pre_turn` hook runs after
+  the transcript loads and before the agent loop (companion turns only, never
+  a worklet); the `post_tool` hook runs after each tool step's progress is
+  noted. Four pre-turn questions and three post-tool questions ship as
+  content-addressed constants whose per-question versions are recorded for
+  offline calibration. The gate is fail-open: an error or timeout writes one
+  `status: "error"` event with a classified error class and no provider text,
+  and the turn continues unmodified; a cancelled turn skips the hook without
+  recording. `server/main.ts` composes the TypeSafe backend once at boot from
+  the resolved section - absent when the section is unset, `mode = "off"`, or
+  no hook is enabled - so a boot without the section pays nothing. The engine
+  wiring lands on the existing step-budget seam in `agent-loop.ts` with no
+  growth in that size-capped file.
 - Every native and bridged tool call now writes a `policy_decision` event
   before its `tool_call` event: one record of what was asked, what decided
   it, and what the operator answered, projecting the decision contract onto
@@ -82,7 +104,8 @@ README are tracked separately in its Revision history section.
 - **The `decision_evaluated` event type.** The store can persist the outcome
   of a decision gate's typed questions about a turn. The intended use is to
   calibrate thresholds against recorded answers before using them to route
-  turns. Engine hooks for recording evaluations are follow-up work.
+  turns. The engine hooks that record evaluations landed with the shadow
+  decision-gate hooks above.
   The schema change is one enum value and no new table
   (`schema/migrations/033_events_decision_evaluated.sql`, folded into
   `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`

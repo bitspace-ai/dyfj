@@ -270,13 +270,15 @@ per-choice probabilities) or a `score` (a position on a rubric, fractional
 positions allowed). Answer payloads are intended to contain criteria keys and
 numbers; the types do not enforce those value constraints. Provider-reported
 `confidence` is for observability only; callers must not use it to gate a
-decision. Nothing evaluates a question today.
+decision. With `mode = "shadow"` the engine evaluates the configured hook
+points and records the outcomes; shadow mode never changes a turn.
 
 `prototype/src/config/decisions-config.ts` parses the section:
 
 ```toml
 [decisions]
-# "off" (default) | "shadow". Neither mode changes what the runtime does yet.
+# "off" (default) | "shadow". Shadow evaluates the enabled hooks and records
+# the outcomes; neither mode changes routing or turn behavior.
 mode = "shadow"
 # The only backend the table accepts today.
 provider = "typesafe-jev"
@@ -291,9 +293,13 @@ max_state_bytes = 16384
 hooks = ["pre_turn", "post_tool"]
 ```
 
-An absent `[decisions]` table leaves the setting null. This surface initiates
-no decision evaluations or agent-routing changes. The new static provider host
-and environment grants apply regardless of table presence or mode. Every key
+An absent `[decisions]` table leaves the setting null, and a null or
+`mode = "off"` section builds no gate: no evaluation runs and no
+`decision_evaluated` event is written. A `mode = "shadow"` section with at
+least one enabled hook composes the TypeSafe backend at boot and evaluates the
+enabled hook points on companion turns; shadow mode never changes routing,
+tools, messages or a turn's exit status. The static provider host and
+environment grants apply regardless of table presence or mode. Every key
 is optional within a present table. An unknown key, a mode
 outside `off` and `shadow`, an unsupported provider, an empty or over-long
 model, a `timeout_ms` or `max_state_bytes` outside its range, or a hook name
@@ -305,12 +311,21 @@ list of three entries fails the load even if two of them repeat. A hook repeated
 within the bound collapses to one, and the returned hooks use the contract's
 fixed order (`pre_turn`, then `post_tool`) whatever order the file lists.
 
-The section is still configuration only: parsing it builds no gate, makes no
-call and records no event. The adapter below exists and is tested against
-scripted transport, and the schema has the `decision_evaluated` event type with
-its store builder (`schema/migrations/033_events_decision_evaluated.sql`).
-Engine hooks for recording evaluations at `pre_turn` and `post_tool` are
-follow-up work.
+The schema has the `decision_evaluated` event type with its store builder
+(`schema/migrations/033_events_decision_evaluated.sql`). In shadow mode the
+engine hooks in `prototype/src/engine/decision-gate.ts` build a bounded,
+redacted state packet at each enabled hook point - `pre_turn` after the
+transcript is loaded and before the agent loop, `post_tool` after each tool
+step's progress is noted - ask the configured questions in one forward pass,
+and write one `decision_evaluated` event per evaluation. The packet carries
+the active model, transcript token figures, bounded prompt and message
+prefixes, and the turn's already-argument-free tool-call summaries and
+scrubbed failure reason; it never carries raw tool arguments, tool results or
+the in-memory tool history, and it is clipped to `max_state_bytes` before the
+digest is computed. A gate that errors or times out writes one
+`status: "error"` event with a classified error class and nothing of the
+provider's own text, and the turn continues unmodified; a cancelled turn
+skips the hook without recording anything.
 
 The backend's credential is a declared secret pointer, `TYPESAFE_API_KEY`
 (`CONFIG_SCHEMA` in `prototype/src/config/schema.ts`). A `[secrets.pointers]`
@@ -323,8 +338,11 @@ set the runtime may reach, and it creates no per-provider or per-feature
 endpoint boundary. The adapter below is what sends to that host, and to no
 other.
 
-Whether the backend retains what it receives is a matter of that service's own
-data-retention terms, which are not configured here either.
+In shadow mode `[decisions]` sends the bounded state packet - which includes
+bounded prompt and message prefixes - to TypeSafe. Whether the backend retains
+what it receives is a matter of that service's own data-retention terms; its
+Zero Data Retention (ZDR) is opt-in per organization and is not configured
+here.
 
 ### TypeSafe Jev adapter
 
@@ -458,8 +476,7 @@ request the adapter refuses to send. All of these are `DomainError`s, so a
 shadow caller can record a class and continue instead of relaying a foreign
 message; a caller's own cancellation is the exception above.
 
-No engine hook invokes the gate yet. Migration 033 permits
-`decision_evaluated` in `events.event_type`. The schema requires a non-NULL
+Migration 033 permits `decision_evaluated` in `events.event_type`. The schema requires a non-NULL
 `resource` and allows NULL `content`. The `decisionEvaluatedEvent` builder
 requires both fields at compile time. By convention the producer puts the hook
 point in `resource`, the backend in `provider` and `api`, and the model in

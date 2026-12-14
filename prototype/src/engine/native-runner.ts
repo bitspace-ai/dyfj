@@ -32,6 +32,10 @@ import { loadTranscript } from "./load-transcript.ts";
 import { agentLoop } from "./agent-loop.ts";
 import { completeTurn, failTurn, finalize } from "./finalize.ts";
 import { resolveWorkspaceTrust } from "./workspace-trust.ts";
+import {
+  decisionHookEnabled,
+  runPreTurnShadow,
+} from "./decision-gate.ts";
 
 function requireExternalAgentRunner(
   services: WorkbenchRuntimeServices | undefined,
@@ -115,6 +119,9 @@ export async function runWorkbenchRuntime(
       : { dialExecutor: services.dialExecutor }),
     ...(services.sandbox === undefined ? {} : { sandbox: services.sandbox }),
     ...(services.gate === undefined ? {} : { gate: services.gate }),
+    ...(services.decisionGate === undefined
+      ? {}
+      : { decisionGate: services.decisionGate }),
     ...(services.publish === undefined ? {} : { publish: services.publish }),
     ...(services.dispatch === undefined ? {} : { dispatch: services.dispatch }),
     ...(services.workspaceConfig === undefined
@@ -172,6 +179,22 @@ async function runNativeWorkbenchRuntime(
     );
     session.log(`Route:  ${state.routingReason}\n`);
     const messages = await loadTranscript(routed);
+    // The pre_turn shadow hook: companion turns only, never a worklet, and
+    // never when the turn is already cancelled. Shadow mode records the
+    // gate's answers and changes nothing the loop below reads.
+    if (
+      !session.isNextWork && !state.session.usesRepoAskContext &&
+      decisionHookEnabled(ports.decisionGate, "pre_turn")
+    ) {
+      await runPreTurnShadow({
+        services: ports.decisionGate,
+        state,
+        store: ports.store,
+        conversation: messages,
+        contextWindow: route.selected.contextWindow,
+        aborted: runtimeInput.abortSignal?.aborted === true,
+      });
+    }
     const outcome = await agentLoop(routed, messages);
     await completeTurn(state, runtimeInput, ports, outcome);
   } catch (err: unknown) {
