@@ -5,6 +5,7 @@
  */
 
 import type { JsonSchemaObject, JsonSchemaProperty } from "./definition.ts";
+import { MAX_CANONICAL_JSON_DEPTH } from "../kernel/canonical-json.ts";
 
 /**
  * Render the argument shape a command expects, from its input schema: a
@@ -90,6 +91,60 @@ export function formatInvalidArgumentsReason(
     `The call was rejected before execution. Call ${commandId} again with ` +
     `arguments matching the expected shape.`,
   ].join("\n");
+}
+
+/**
+ * Whether any value in a call's arguments is not plain data: holds an
+ * accessor (a getter, or a setter without one) where a JSON walk would read a
+ * value, or is a value `canonicalJson` refuses outright (a `BigInt`, a
+ * throwing `toJSON`). The check reads each value's own property descriptors
+ * and recurses only through `descriptor.value`, never through the value
+ * itself, so walking it runs no accessor and calls no `toJSON` hook it has
+ * not already been told is absent.
+ *
+ * The validator, the planner's grant selection, the digest and a durable
+ * failure reason all read the call's argument values, so the first accessor
+ * read happens there, before recording - and a throwing accessor has already
+ * ended the call by then. This is the second half of that story: the decision
+ * record asks before it reads. A call whose arguments are plain data is
+ * digested and scoped by value; a call whose arguments are not is recorded
+ * with the contract's no-digest and empty-scope forms rather than walked into
+ * an accessor at all. Plain-data arguments answer `false` without running any
+ * accessor, so the ordinary call is unaffected.
+ */
+export function hasAccessorArgumentValue(
+  args: Record<string, unknown>,
+): boolean {
+  return valueHasAccessor(args, 0);
+}
+
+function valueHasAccessor(value: unknown, depth: number): boolean {
+  if (depth > MAX_CANONICAL_JSON_DEPTH) return true;
+  if (typeof value === "object" && value !== null) {
+    // A value canonicalJson refuses before serialization is not digestible.
+    if (
+      typeof (value as { toJSON?: unknown }).toJSON === "function" ||
+      typeof value === "bigint"
+    ) return true;
+  }
+  if (Array.isArray(value)) {
+    // Indexed by descriptor, never by element read: `value[index]` would run
+    // an element accessor the check exists to detect.
+    for (let index = 0; index < value.length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, index);
+      if (descriptor === undefined || "get" in descriptor) return true;
+      if (valueHasAccessor(descriptor.value, depth + 1)) return true;
+    }
+    return false;
+  }
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key);
+    if (descriptor === undefined || "get" in descriptor) return true;
+    if (valueHasAccessor(descriptor.value, depth + 1)) return true;
+  }
+  return false;
 }
 
 export function validateCommandArguments(

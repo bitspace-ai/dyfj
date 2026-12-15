@@ -6,6 +6,14 @@ import { createCommandRegistry } from "../registry.ts";
 import { invokeCommand, invokeCommandWithEvent } from "../invoke.ts";
 import type { CommandCall } from "../definition.ts";
 
+// Every call writes its `policy_decision` record before its `tool_call` event;
+// these cases read the tool_call event, the pair's second row.
+function toolCall<T extends { event_type: string }>(events: T[]): T {
+  const found = events.find((event) => event.event_type === "tool_call");
+  assert.ok(found !== undefined, "the call wrote a tool_call event");
+  return found;
+}
+
 function registry(optIn: boolean) {
   const [start] = defineGateTools({
     config: { commands: { full: ["npm", "test"] }, timeoutSeconds: 1800 },
@@ -35,12 +43,12 @@ it("gate opt-in: first full prompts, next uses a mode-only grant, a new session 
   const first = await invokeCommand(commands, call("first"), approve, context);
   assert.equal(first.authzBasis, "policy:allow:operator-approved-opt-in-session-grant");
   assert.equal(prompts, 1);
-  const events: unknown[] = [];
+  const events: Array<{ event_type: string }> = [];
   const second = await invokeCommandWithEvent(commands, call("different reason"), {
     sessionId: "s", traceId: "trace", writeEvent: event => { events.push(event); },
   }, approve, context);
-  assert.equal(events.length, 1);
-  assert.match(JSON.stringify(events[0]), /policy:allow:operator-opt-in-session-grant/);
+  assert.equal(events.length, 2);
+  assert.match(JSON.stringify(toolCall(events)), /policy:allow:operator-opt-in-session-grant/);
   assert.equal(second.authzBasis, "policy:allow:operator-opt-in-session-grant");
   assert.equal(prompts, 1);
   assert.equal(sessionGrants.size, 1);

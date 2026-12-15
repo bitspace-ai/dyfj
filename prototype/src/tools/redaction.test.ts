@@ -19,6 +19,14 @@ import { parseMcpServersConfig } from "../config/mod.ts";
 import { buildLinearIssueCreationCommand } from "../extensions/linear/mod.ts";
 import saveIssueSchema from "../extensions/linear/linear-save-issue-schema.fixture.ts";
 
+// Every call writes its `policy_decision` record before its `tool_call` event;
+// these cases read the tool_call event, the pair's second row.
+function toolCall(events: EventInsert[]): EventInsert {
+  const found = events.find((event) => event.event_type === "tool_call");
+  assert.ok(found !== undefined, "the call wrote a tool_call event");
+  return found;
+}
+
 function readCommand(
   overrides: Partial<CommandDefinition<string>> = {},
 ): CommandDefinition<string> {
@@ -104,7 +112,7 @@ describe("redactCommandArguments (sensitive tool args)", () => {
       },
       () => Promise.resolve({ decision: "approve" }),
     );
-    const args = JSON.parse(events[0].tool_arguments as string);
+    const args = JSON.parse(toolCall(events).tool_arguments as string);
     assert.strictEqual(args.path, "notes.md");
     assert.strictEqual(args.content, "[redacted]");
   });
@@ -162,9 +170,9 @@ describe("redactCommandArguments (sensitive tool args)", () => {
       // denied call's persisted event still redacts content to the sentinel —
       // the raw nested payload never reaches the log or replay.
       assert.strictEqual(result.decision, "deny");
-      const args = JSON.parse(events[0].tool_arguments as string);
+      const args = JSON.parse(toolCall(events).tool_arguments as string);
       assert.strictEqual(args.content, "[redacted]");
-      assert.ok(!(events[0].tool_arguments as string).includes("secret token"));
+      assert.ok(!(toolCall(events).tool_arguments as string).includes("secret token"));
     }
   });
 
@@ -192,7 +200,7 @@ describe("redactCommandArguments (sensitive tool args)", () => {
         events.push(e);
       },
     });
-    assert.deepStrictEqual(JSON.parse(events[0].tool_arguments as string), {
+    assert.deepStrictEqual(JSON.parse(toolCall(events).tool_arguments as string), {
       slug: "project_dyfj",
     });
   });
@@ -220,10 +228,10 @@ describe("redactCommandArguments (sensitive tool args)", () => {
     );
 
     assert.strictEqual(result.decision, "deny");
-    assert.deepStrictEqual(JSON.parse(events[0].tool_arguments as string), {
+    assert.deepStrictEqual(JSON.parse(toolCall(events).tool_arguments as string), {
       slug: "[redacted]",
     });
-    assert.ok(!(events[0].tool_arguments as string).includes("unexpected"));
+    assert.ok(!(toolCall(events).tool_arguments as string).includes("unexpected"));
   });
 });
 
@@ -338,8 +346,8 @@ describe("buildCommandToolCallEventPayload", () => {
       );
     }
     // …but the durable event never persists it.
-    assert.strictEqual(events[0].tool_result, "[redacted]");
-    assert.ok(!(events[0].tool_result as string).includes("ANTHROPIC_API_KEY"));
+    assert.strictEqual(toolCall(events).tool_result, "[redacted]");
+    assert.ok(!(toolCall(events).tool_result as string).includes("ANTHROPIC_API_KEY"));
   });
 });
 

@@ -11,6 +11,32 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- Every native and bridged tool call now writes a `policy_decision` event
+  before its `tool_call` event: one record of what was asked, what decided
+  it, and what the operator answered, projecting the decision contract onto
+  the event columns. `invoke.ts` builds the record from the invocation's own
+  finished evidence (`prototype/src/tools/tool-call-decision-record.ts`):
+  the planner's plan, the approver's verdict (whose `source` now separates a
+  person's answer from the fail-closed default and the unavailable-approver
+  denial), and the invocation's result. An allowed call records
+  `resolution: none` and a final basis equal to its `tool_call` event's
+  `authz_basis`; a policy denial records the plan's outcome; an unknown
+  command records `["unknown"]` effects and the unknown-command basis; a
+  precheck refusal records `policy:deny:precheck`; an approval records
+  `answered/approved/operator`, a session approval its `grantCreated`, and a
+  denial its source. A bridged call's record carries the `acp` route and the
+  turn's runner profile (set on the turn by the Codex bridge), while the
+  runner columns stay ACP-permission-only. Raw arguments never enter the
+  record: it carries the arguments' digest and declared scoping values only,
+  a call whose arguments hold an accessor or a value the canonical serializer
+  refuses records the no-digest and empty-scope forms rather than reading
+  them, and an invalid-arguments denial records the fixed no-plan form
+  instead of reading the rejected arguments again. The record's row files
+  under the operator (`human`, `decide`) when a person answered and under
+  `dyfj-workbench` (`service`, `enforce`) otherwise, and hangs under the
+  tool call's span, so the pair reads as one decision. The agent loop and
+  the other call sites needed no change; every caller of
+  `invokeCommandWithEvent` writes the pair now.
 - Each ACP permission verdict now produces a `policy_decision` event after
   `agent_permission`. A rule denial before asking records `none` and a NULL
   verdict. After an ask, the record distinguishes a policy denial from an

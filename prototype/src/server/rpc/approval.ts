@@ -20,7 +20,9 @@ import { terminalAcpToolKind } from "../../tools/policy-decision.ts";
 export { terminalAcpToolKind };
 
 // Parse the client's response to an `approval` request into a verdict. Anything
-// that is not an explicit approve denies — fail-closed.
+// that is not an explicit approve denies — fail-closed. A parsed answer is a
+// person's, so it carries `source: "operator"`; the decision record files it
+// under the operator rather than the policy.
 export function toApprovalVerdict(response: unknown): ToolApprovalVerdict {
   const r = typeof response === "object" && response !== null
     ? response as Record<string, unknown>
@@ -29,14 +31,15 @@ export function toApprovalVerdict(response: unknown): ToolApprovalVerdict {
     // Only the exact `scope: "session"` widens an approval; anything else
     // approves this call once.
     return r.scope === "session"
-      ? { decision: "approve", scope: "session" }
-      : { decision: "approve" };
+      ? { decision: "approve", scope: "session", source: "operator" }
+      : { decision: "approve", source: "operator" };
   }
   return {
     decision: "deny",
     reason: typeof r.reason === "string"
       ? r.reason
       : "operator denied the tool call",
+    source: "operator",
   };
 }
 
@@ -148,7 +151,13 @@ export function approverOver(
         },
         (): ToolApprovalVerdict => {
           rejectStaleApprovalAfterCancellation();
-          return { decision: "deny", reason: unavailable.tool };
+          // The request could not be asked or answered: the policy denies it,
+          // and the record says the policy answered, not a person.
+          return {
+            decision: "deny",
+            reason: unavailable.tool,
+            source: "policy",
+          };
         },
       ),
     confirmExternalAgentPermission: (prompt, signal) =>

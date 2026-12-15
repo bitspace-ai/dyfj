@@ -22,6 +22,17 @@ import {
   supportsBoundedLinearCreateIssue,
 } from "./linear-tools.ts";
 
+// Every call writes its `policy_decision` record before its `tool_call` event;
+// these cases read the tool_call event, the pair's second row.
+function toolCall(events: readonly unknown[]): Record<string, unknown> {
+  const found = (events as unknown as Array<Record<string, unknown>>).find(
+    (event) => event["event_type"] === "tool_call",
+  );
+  assert.ok(found !== undefined, "the call wrote a tool_call event");
+  return found;
+}
+
+
 const binding: LinearIssueCreationBinding = {
   teamId: "team_fixture_01",
   projects: Object.assign(Object.create(null), {
@@ -312,7 +323,7 @@ for (const upstreamTool of ["create_issue", "save_issue"] as const) {
         result: "SYN-101",
       });
       assert.partialDeepStrictEqual(
-        events[0] as unknown as Record<string, unknown>,
+        toolCall(events) as unknown as Record<string, unknown>,
         {
           tool_arguments:
             '{"title":"[redacted]","description":"[redacted]","project":"[redacted]","priority":"[redacted]","relatedTo":"[redacted]"}',
@@ -321,12 +332,12 @@ for (const upstreamTool of ["create_issue", "save_issue"] as const) {
         },
       );
       assert.strictEqual(
-        String(events[0]?.content),
+        String(toolCall(events)?.content),
         `{"outcome":"created","externalMcp":{"server":"linear","tool":"${upstreamTool}","revision":"2026-07-28","identifier":"SYN-101"}}`,
       );
-      assert.ok(!JSON.stringify(events[0]).includes("must not persist"));
-      assert.ok(!JSON.stringify(events[0]).includes("Synthetic description"));
-      assert.ok(!JSON.stringify(events[0]).includes("fixture-token"));
+      assert.ok(!JSON.stringify(toolCall(events)).includes("must not persist"));
+      assert.ok(!JSON.stringify(toolCall(events)).includes("Synthetic description"));
+      assert.ok(!JSON.stringify(toolCall(events)).includes("fixture-token"));
     });
 
     it("a denied approval never calls the connector", async () => {
@@ -348,11 +359,11 @@ for (const upstreamTool of ["create_issue", "save_issue"] as const) {
       assert.equal(approve.mock.callCount(), 1);
       assert.equal(call.mock.callCount(), 0);
       assert.ok(
-        String(events[0]?.content).includes('"outcome":"error"'),
-        `expected String(events[0]?.content) to include '"outcome":"error"'`,
+        String(toolCall(events)?.content).includes('"outcome":"error"'),
+        `expected String(toolCall(events)?.content) to include '"outcome":"error"'`,
       );
-      assert.ok(!String(events[0]?.content).includes('"identifier"'));
-      assert.strictEqual(events[0]?.tool_is_error, true);
+      assert.ok(!String(toolCall(events)?.content).includes('"identifier"'));
+      assert.strictEqual(toolCall(events)?.tool_is_error, true);
     });
 
     for (const [_name, override] of invalidArgumentCases) {
@@ -394,6 +405,10 @@ for (const upstreamTool of ["create_issue", "save_issue"] as const) {
           authzBasis: "policy:deny:invalid-arguments",
         },
       );
+      // Not one argument getter runs anywhere in the call, including the
+      // decision record: the validator has already refused the arguments, and
+      // the record falls back to the contract's no-digest and empty-scope
+      // forms instead of reading a value that could run an accessor.
       assert.equal(readItem.mock.callCount(), 0);
       assert.equal(approve.mock.callCount(), 0);
       assert.equal(call.mock.callCount(), 0);
@@ -478,7 +493,7 @@ for (const upstreamTool of ["create_issue", "save_issue"] as const) {
             },
           );
           assert.equal(call.mock.callCount(), 1);
-          assert.ok(!String(events[0]?.content).includes('"identifier"'));
+          assert.ok(!String(toolCall(events)?.content).includes('"identifier"'));
         }
       });
     }
@@ -572,7 +587,7 @@ for (const upstreamTool of ["create_issue", "save_issue"] as const) {
           },
         );
         assert.equal(call.mock.callCount(), 1);
-        assert.ok(!String(events[0]?.content).includes('"identifier"'));
+        assert.ok(!String(toolCall(events)?.content).includes('"identifier"'));
       });
     }
 
@@ -591,15 +606,15 @@ for (const upstreamTool of ["create_issue", "save_issue"] as const) {
         });
         assert.equal(call.mock.callCount(), 1);
         assert.ok(
-          String(events[0]?.content).includes('"outcome":"error"'),
-          `expected String(events[0]?.content) to include '"outcome":"error"'`,
+          String(toolCall(events)?.content).includes('"outcome":"error"'),
+          `expected String(toolCall(events)?.content) to include '"outcome":"error"'`,
         );
         assert.ok(!JSON.stringify(result).includes("untrusted details"));
         assert.strictEqual(
-          events[0]?.tool_result,
+          toolCall(events)?.tool_result,
           "Linear issue creation is indeterminate; reconcile in Linear before retrying.",
         );
-        assert.ok(!String(events[0]?.content).includes('"identifier"'));
+        assert.ok(!String(toolCall(events)?.content).includes('"identifier"'));
         for (
           const value of [
             "untrusted details",

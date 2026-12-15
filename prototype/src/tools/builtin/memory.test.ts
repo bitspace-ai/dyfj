@@ -17,6 +17,15 @@ import { evaluateCommandPolicy } from "../policy.ts";
 import { invokeCommand, invokeCommandWithEvent } from "../invoke.ts";
 import { executeReadMemory } from "./memory.ts";
 
+// Every call writes its `policy_decision` record before its `tool_call` event;
+// these cases read the tool_call event, the pair's second row.
+function toolCall<T extends { event_type: string }>(events: T[]): T {
+  const found = events.find((event) => event.event_type === "tool_call");
+  assert.ok(found !== undefined, "the call wrote a tool_call event");
+  return found;
+}
+
+
 function call(
   args: Record<string, unknown> = { slug: "project_dyfj" },
   overrides: Partial<CommandCall> = {},
@@ -101,13 +110,13 @@ describe("search_memory (external recall)", () => {
       spanId: "0123456789abcdef",
       traceFlags: 0,
     });
-    assert.partialDeepStrictEqual(events[0], {
+    assert.partialDeepStrictEqual(toolCall(events), {
       trace_flags: 0,
       span_kind: "client",
       parent_is_remote: false,
     });
-    assert.ok(!Object.hasOwn(events[0], "traceparent"));
-    assert.ok(!Object.hasOwn(events[0], "baggage"));
+    assert.ok(!Object.hasOwn(toolCall(events), "traceparent"));
+    assert.ok(!Object.hasOwn(toolCall(events), "baggage"));
   });
 
   it("denies a malformed call before reaching the recall function", async () => {

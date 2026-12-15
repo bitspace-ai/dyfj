@@ -24,6 +24,14 @@ function call(
   };
 }
 
+// Every call writes its `policy_decision` record before its `tool_call` event;
+// these cases read the tool_call event, the pair's second row.
+function toolCall(events: EventInsert[]): EventInsert {
+  const found = events.find((event) => event.event_type === "tool_call");
+  assert.ok(found !== undefined, "the call wrote a tool_call event");
+  return found;
+}
+
 describe("invalid-arguments feedback", () => {
   // Regression for the recorded read_file failure mode: the model emitted a
   // literal `{}` and the bare verdict ("missing required argument: path")
@@ -183,8 +191,8 @@ describe("invalid-arguments feedback", () => {
     // The event trail shows the exact text the model saw, so a future
     // diagnosis of this failure mode reads the true feedback.
     const reason = result.isError ? result.reason : "";
-    assert.strictEqual(events[0].tool_result, reason);
-    assert.strictEqual(events[0].tool_is_error, true);
+    assert.strictEqual(toolCall(events).tool_result, reason);
+    assert.strictEqual(toolCall(events).tool_is_error, true);
     assert.ok(
       reason.includes(
         "invalid arguments for read_file: missing required argument: path",

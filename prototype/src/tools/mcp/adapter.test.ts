@@ -19,6 +19,17 @@ import {
 import { createCommandRegistry, invokeCommandWithEvent } from "../mod.ts";
 import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 
+// Every call writes its `policy_decision` record before its `tool_call` event;
+// these cases read the tool_call event, the pair's second row.
+function toolCall(events: readonly unknown[]): Record<string, unknown> {
+  const found = (events as Array<Record<string, unknown>>).find(
+    (event) => event["event_type"] === "tool_call",
+  );
+  assert.ok(found !== undefined, "the call wrote a tool_call event");
+  return found;
+}
+
+
 const CONFIG_PATH = "/private/operator/.dyfj/config.toml";
 
 type McpDeps = NonNullable<Parameters<typeof buildExternalMcpCommands>[2]>;
@@ -552,7 +563,7 @@ describe("external MCP command projection", () => {
       ),
       `expected String(invocation.isError ? "" : invocation.result) to include "<untrusted-mcp-result>"`,
     );
-    assert.partialDeepStrictEqual(events[0], {
+    assert.partialDeepStrictEqual(toolCall(events), {
       tool_name: "mcp.linear.get_issue",
       tool_arguments:
         '{"id":"[redacted]","labels":"[redacted]","filter":"[redacted]"}',
@@ -560,15 +571,15 @@ describe("external MCP command projection", () => {
       span_kind: "client",
     });
     assert.ok(
-      String(events[0]?.content).includes('"server":"linear"'),
-      `expected String(events[0]?.content) to include '"server":"linear"'`,
+      String(toolCall(events)?.content).includes('"server":"linear"'),
+      `expected String(toolCall(events)?.content) to include '"server":"linear"'`,
     );
     assert.ok(
-      String(events[0]?.content).includes('"revision":"2026-07-28"'),
-      `expected String(events[0]?.content) to include '"revision":"2026-07-28"'`,
+      String(toolCall(events)?.content).includes('"revision":"2026-07-28"'),
+      `expected String(toolCall(events)?.content) to include '"revision":"2026-07-28"'`,
     );
-    assert.ok(!(JSON.stringify(events[0])).includes("secret-value"));
-    assert.ok(!(JSON.stringify(events[0])).includes("mcp.linear.app"));
+    assert.ok(!(JSON.stringify(toolCall(events))).includes("secret-value"));
+    assert.ok(!(JSON.stringify(toolCall(events))).includes("mcp.linear.app"));
   });
 
   it("write tools always ask and preserve one operator-approved call", async () => {
@@ -691,16 +702,16 @@ describe("external MCP command projection", () => {
       operatorReason: "client error (Error)",
       recordedReason: "client error (Error)",
     });
-    assert.partialDeepStrictEqual(events[0], {
+    assert.partialDeepStrictEqual(toolCall(events), {
       action: "invoke",
       tool_is_error: true,
       tool_result: "client error (Error)",
     });
     assert.ok(
-      String(events[0]?.content).includes('"outcome":"error"'),
-      `expected String(events[0]?.content) to include '"outcome":"error"'`,
+      String(toolCall(events)?.content).includes('"outcome":"error"'),
+      `expected String(toolCall(events)?.content) to include '"outcome":"error"'`,
     );
-    assert.ok(!(JSON.stringify(events[0])).includes("secret-value"));
+    assert.ok(!(JSON.stringify(toolCall(events))).includes("secret-value"));
     assert.ok(!(JSON.stringify(result)).includes("secret-value"));
   });
 });
@@ -1115,7 +1126,7 @@ describe("external MCP failure reasons", () => {
         operatorReason: "operatorReason" in result
           ? result.operatorReason
           : undefined,
-        event: events[0] ?? {},
+        event: toolCall(events) ?? {},
       };
     };
   }

@@ -581,6 +581,13 @@ function parsedArguments(event: EventInsert): Record<string, unknown> {
   return JSON.parse(String(event.tool_arguments));
 }
 
+/** The `tool_call` event of a pair whose first event is its decision record. */
+function toolCallOf(events: EventInsert[]): EventInsert {
+  const found = events.find((event) => event.event_type === "tool_call");
+  assert.ok(found !== undefined, "the invocation wrote a tool_call event");
+  return found;
+}
+
 async function assertRedactionApplied(
   command: CommandDefinition,
 ): Promise<void> {
@@ -594,9 +601,10 @@ async function assertRedactionApplied(
   };
   const denied = harness(command);
   await denied.invoke(args, STRICT, "deny");
-  assert.strictEqual(denied.events.length, 1);
-  const logged = parsedArguments(denied.events[0]);
-  const serialized = JSON.stringify(denied.events[0]);
+  assert.strictEqual(denied.events.length, 2);
+  const toolEvent = toolCallOf(denied.events);
+  const logged = parsedArguments(toolEvent);
+  const serialized = JSON.stringify(toolEvent);
   if (command.redactArguments === true) {
     // Whole-call redaction: declared keys become the sentinel, undeclared
     // keys are dropped.
@@ -625,8 +633,8 @@ async function assertRedactionApplied(
     acceptAnyArguments: true,
   });
   const result = await allowed.invoke({}, OPERATOR, "approve");
-  assert.strictEqual(allowed.events.length, 1);
-  const event = allowed.events[0];
+  assert.strictEqual(allowed.events.length, 2);
+  const event = toolCallOf(allowed.events);
   if (expectedVerdicts(command).operator === "deny") {
     // A command that is always denied never produces a result to redact:
     // its event carries the policy's own deny reason.
@@ -653,8 +661,14 @@ function assertToolCallEvent(
   events: EventInsert[],
   label: string,
 ): void {
-  assert.strictEqual(events.length, 1, label);
-  const [event] = events;
+  // Every invocation writes the pair: the `policy_decision` record first,
+  // then the `tool_call` event it explains.
+  assert.deepStrictEqual(
+    events.map((event) => event.event_type),
+    ["policy_decision", "tool_call"],
+    label,
+  );
+  const [event] = events.slice(1);
   assert.strictEqual(event.event_type, "tool_call", label);
   assert.strictEqual(event.tool_name, command.id, label);
   assert.notDeepStrictEqual(event.tool_call_id, undefined, label);

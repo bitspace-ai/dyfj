@@ -24,6 +24,13 @@ import {
 } from "./definition.ts";
 import { type CommandPolicyContext, evaluateCommandPolicy } from "./policy.ts";
 import { planToolCallDecision, type ToolCallPlan } from "./decide-tool-call.ts";
+import { toolCallDecisionRecord } from "./tool-call-decision-record.ts";
+import {
+  policyDecisionEvent,
+} from "../store/mod.ts";
+import {
+  policyDecisionEventFields,
+} from "./policy-decision.ts";
 import {
   fixedOperatorReason,
   operatorFailureReason,
@@ -40,6 +47,21 @@ export interface CommandEventContext {
   spanId?: string;
   parentSpanId?: string;
   durationMs?: number;
+  /**
+   * Where the decision was made, for the record: `"acp"` with the turn's
+   * runner profile for a bridged tool call, absent for a native turn (which
+   * records `"native"` and no profile).
+   */
+  decisionRoute?: {
+    readonly route: "native" | "acp";
+    readonly runnerProfile?: string;
+  };
+  /**
+   * The operator principal the decision record files under when a person
+   * answered. Absent, the record files an answered decision under the call's
+   * own caller id, the way the `tool_call` event does.
+   */
+  operatorPrincipalId?: string;
   /** Persists the tool_call event (the caller commits it to the journal). */
   writeEvent: (event: EventInsert) => Promise<void> | void;
 }
@@ -66,6 +88,8 @@ const denyToolApproval: ConfirmToolApproval = () =>
   Promise.resolve({
     decision: "deny",
     reason: "tool approval is unavailable on this transport",
+    // No approver answered: the transport's fail-closed default did.
+    source: "policy",
   });
 
 /**
@@ -99,10 +123,19 @@ interface RecordedInvocation<TResult> {
    * `tool_call` event records it (BIT-796).
    */
   askReason?: string;
-  /** The decision this call was planned on, before anyone was asked. */
-  plan?: ToolCallPlan;
-  /** The approver's answer, when `confirmApproval` was called. */
-  verdict?: ToolApprovalVerdict;
+  /**
+   * The invocation's finished decision evidence: the plan that decided the
+   * call, and the approver's answer when the plan said `ask`. The decision
+   * record is built from this after the invocation returns, so the plan and
+   * the answer are read from one place whatever the approval path did with
+   * them. An empty stage marks a call decided before the planner ran (an
+   * unknown command or a precheck refusal): neither has a plan, and the
+   * record falls back to the invocation's own fixed form for those.
+   */
+  stage?: {
+    readonly plan?: ToolCallPlan;
+    readonly verdict?: ToolApprovalVerdict;
+  };
 }
 
 async function invokeRecordingAsk<TResult>(
@@ -120,7 +153,9 @@ async function invokeRecordingAsk<TResult>(
     executionContext,
   );
   const result = recorded.result;
-  if (!result.isError || result.recordedReason !== undefined) return recorded;
+  if (!result.isError || ("recordedReason" in result && result.recordedReason !== undefined)) {
+    return recorded;
+  }
   return {
     ...recorded,
     result: {
@@ -146,6 +181,9 @@ async function runCommand<TResult>(
     | undefined;
   if (!command) {
     return {
+      // A defined, empty stage: the call was decided before the planner ran,
+      // so the record builder's fallback forms its evidence, not `undefined`.
+      stage: {},
       result: {
         decision: "deny",
         authzBasis: "policy:deny:unknown-command",
@@ -169,15 +207,22 @@ async function runCommand<TResult>(
     // A denial carries a plan too, for a call the policy decided and that
     // reached this point; planning it reads nothing past the verdict. A failed
     // pre-check and an unknown command return before the planner, so neither has
-    // one.
-    return {
-      plan: planToolCallDecision(
+    // one. An invalid-arguments denial is the one exception: its plan is the
+    // fixed form instead, because the validator read the call's argument
+    // values to reject them and the record must not read them a second time -
+    // a declared argument holding an accessor would otherwise run that
+    // accessor during recording.
+    const plan = policy.authzBasis === "policy:deny:invalid-arguments"
+      ? undefined
+      : planToolCallDecision(
         command,
         call,
         policy,
         containment,
         policyContext,
-      ),
+      );
+    return {
+      ...(plan === undefined ? {} : { stage: { plan } }),
       result: {
         decision: "deny",
         authzBasis: policy.authzBasis,
@@ -200,6 +245,7 @@ async function runCommand<TResult>(
     }
     if (refusal !== null) {
       return {
+        stage: {},
         result: {
           decision: "deny",
           authzBasis: "policy:deny:precheck",
@@ -286,8 +332,7 @@ async function runApproved<TResult>(
     verdict = answered;
     if (answered.decision !== "approve") {
       return {
-        plan,
-        verdict,
+        stage: { plan, verdict },
         result: {
           decision: "deny",
           authzBasis: "policy:deny:approval-denied",
@@ -326,8 +371,10 @@ async function runApproved<TResult>(
   } catch (error) {
     if (error instanceof CommandExecutionError) {
       return {
-        plan,
-        ...(verdict === undefined ? {} : { verdict }),
+        stage: {
+          plan,
+          ...(verdict === undefined ? {} : { verdict }),
+        },
         result: {
           decision: "allow",
           authzBasis,
@@ -356,8 +403,10 @@ async function runApproved<TResult>(
     throw error;
   }
   return {
-    plan,
-    ...(verdict === undefined ? {} : { verdict }),
+    stage: {
+      plan,
+      ...(verdict === undefined ? {} : { verdict }),
+    },
     result: {
       decision: "allow",
       authzBasis,
@@ -469,14 +518,56 @@ export async function invokeCommandWithEvent<TResult = unknown>(
   confirmApproval: ConfirmToolApproval = denyToolApproval,
   policyContext: CommandPolicyContext = {},
 ): Promise<CommandInvocationResult<TResult>> {
+  const startedAt = Date.now();
   const spanId = context.spanId ?? generateSpanId();
-  const { result, askReason } = await invokeRecordingAsk<TResult>(
+  const { result, askReason, stage } = await invokeRecordingAsk<TResult>(
     registry,
     call,
     confirmApproval,
     policyContext,
     { traceId: context.traceId, spanId, traceFlags: 0 },
   );
+  // Every call writes its decision record beside the tool_call event, in this
+  // order: the record says what was asked and what decided it, the event says
+  // what ran. The record's own row files under the operator when a person
+  // answered, and under the runtime otherwise.
+  const command = registry.lookup(call.commandId);
+  const requestId = generateULID();
+  const decisionRecord = toolCallDecisionRecord({
+    command,
+    call,
+    actor: {
+      principalId: call.caller.principalId,
+      principalType: call.caller.principalType,
+      sessionId: context.sessionId,
+      route: context.decisionRoute?.route ?? "native",
+      ...(context.decisionRoute?.runnerProfile === undefined
+        ? {}
+        : { runnerProfile: context.decisionRoute.runnerProfile }),
+      loopback: policyContext.loopback === true,
+      posture: policyContext.permissionLevel === "operator"
+        ? "operator"
+        : "strict",
+    },
+    plan: stage?.plan,
+    approval: stage?.verdict,
+    result,
+    requestId,
+    durationMs: Date.now() - startedAt,
+  });
+  await context.writeEvent(policyDecisionEvent({
+    ...policyDecisionEventFields(decisionRecord, {
+      eventId: generateULID(),
+      sessionId: context.sessionId,
+      traceId: context.traceId,
+      spanId: generateSpanId(),
+      // The record hangs under the tool call's own span, so the pair reads as
+      // one decision when the spans are walked.
+      parentSpanId: spanId,
+      operatorPrincipalId: context.operatorPrincipalId ??
+        call.caller.principalId,
+    }),
+  }));
   // Payload-bearing arguments (e.g. write_file content) and redactResult
   // results are redacted before the event is persisted, so the durable log and
   // session replay never retain the raw value (CWE-532).
@@ -484,7 +575,7 @@ export async function invokeCommandWithEvent<TResult = unknown>(
     call,
     result,
     { ...context, spanId },
-    registry.lookup(call.commandId),
+    command,
     askReason,
   );
   await context.writeEvent(event);

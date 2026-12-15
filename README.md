@@ -313,9 +313,15 @@ plan (`specs/README.md`, decision D29).
   full. `dispatch/send` already scopes grants by `child`. The schema has the
   `policy_decision` event type. The ACP runner writes one after each
   `agent_permission` verdict. It records the initial ask or denial, who
-  answered or whether the request was cancelled, and the final basis. Native
-  and bridged tool calls still record their basis in `tool_call`. The
-  tool-call path's decision comes from one planner
+  answered or whether the request was cancelled, and the final basis.
+  Every native and bridged tool call writes one too: `invoke.ts` builds the
+  record from the invocation's own finished evidence (`tools/tool-call-decision-record.ts`)
+  and writes it beside the `tool_call` event, the record first, hanging under
+  the tool call's span. Raw arguments never enter the record: it carries the
+  arguments' digest and only declared scoping values, and a call whose
+  arguments are not plain data (an accessor, a value the serializer refuses)
+  records the contract's no-digest and empty-scope forms rather than reading
+  them. The tool-call path's decision comes from one planner
   (`tools/decide-tool-call.ts`): it reads the session's grant registry once,
   builds the key an approval would store, and reports the pre-approval outcome
   with the contract form of the grant on offer. `invoke.ts` acts on that plan
@@ -645,6 +651,12 @@ Reserved space for new questions as they accumulate.
 
 Document revisions only (code and behavior changes live in [CHANGELOG.md](CHANGELOG.md)). The complete history from 2026-04-26 onward is in [docs/revision-history.md](docs/revision-history.md).
 
+- 2026-12-14 - Section 1's decision-record runtime status now records every
+  native and bridged tool call as a `policy_decision` producer: `invoke.ts`
+  writes the record before its `tool_call` event, built from the invocation's
+  finished evidence, carrying the arguments' digest and declared scoping
+  values only and falling back to the contract's no-digest and empty-scope
+  forms when an argument is not plain data (BIT-1006).
 - 2026-12-10 - Updated Section 1 to identify ACP permission requests as the
   first runtime producer of `policy_decision` events (BIT-1007).
 - 2026-12-10 - Section 1's decision-record runtime status now describes the

@@ -1231,8 +1231,13 @@ test("upstream text stays on the live frame and never reaches a durable surface"
   );
   assert.ok(!errors.some((line) => line.includes("a-private-excerpt")));
   const eventRows = await rows(loop);
+  // The call now writes a pair: the `policy_decision` record first, then the
+  // `tool_call` event. Both carry the call id, so the reader picks the event
+  // by type; the record carries no `tool_result` column.
   assert.equal(
-    eventRows.find((row) => row.tool_call_id === "x2")?.tool_result,
+    eventRows.find((row) =>
+      row.event_type === "tool_call" && row.tool_call_id === "x2"
+    )?.tool_result,
     fixed,
   );
   // No column of any event row, `content` included.

@@ -129,9 +129,13 @@ test("invoke runs the command under policy and receipts it", async () => {
     ),
     { id: "comment-1" },
   );
-  assert.deepStrictEqual(events.map((event) => event.tool_name), [
-    "mcp.linear.create_comment",
+  // The pair: the decision record first, then the tool_call event. Both
+  // carry the command id, so the pair reads as one decision.
+  assert.deepStrictEqual(events.map((event) => event.event_type), [
+    "policy_decision",
+    "tool_call",
   ]);
+  assert.strictEqual(events[1].tool_name, "mcp.linear.create_comment");
 });
 
 test("invoke rejects with the reason a denied call gives", async () => {
@@ -143,7 +147,12 @@ test("invoke rejects with the reason a denied call gives", async () => {
     (error: unknown) =>
       error instanceof Error && error.message.includes("operator said no"),
   );
-  assert.deepStrictEqual(events.length, 1);
+  // The pair: the decision record first, then the denied tool_call event.
+  assert.strictEqual(events.length, 2);
+  assert.deepStrictEqual(
+    events.map((event) => event.event_type),
+    ["policy_decision", "tool_call"],
+  );
 });
 
 test("invoke refuses a command outside the resolved Linear set", async () => {
