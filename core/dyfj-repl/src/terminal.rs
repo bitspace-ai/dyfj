@@ -319,6 +319,17 @@ pub fn spawn() -> Result<(mpsc::Sender<Ask>, mpsc::Receiver<ReadOutcome>)> {
                 return;
             }
         };
+        // Keep an ExternalPrinter handle alive for the editor's lifetime so
+        // rustyline's PosixRawReader waits via `select()` on both stdin and
+        // its internal SIGWINCH/SIGINT pipe. Without it, rustyline blocks in a
+        // bare `read(2)` on stdin and only notices SIGWINCH when that read
+        // returns EINTR — which rarely happens under a multi-threaded Tokio
+        // runtime because POSIX delivers SIGWINCH to an arbitrary thread.
+        // A dropped SIGWINCH leaves rustyline's column count stale; with
+        // per-keystroke highlighting redraws, every keystroke past the narrower
+        // edge clears too few rows and duplicates the prompt downward (BIT-1069).
+        // Returns ENOTTY on non-TTY streams, which need no resize tracking.
+        let _sigwinch_select = editor.create_external_printer().ok();
 
         while let Some(ask) = rx.blocking_recv() {
             match ask {
