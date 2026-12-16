@@ -294,6 +294,31 @@ pub fn restore() {
 /// disconnected: the question stays on screen until the operator answers it,
 /// and the main loop reports that the answer was not sent (and, while the
 /// runtime is down, takes a Ctrl-C there as quitting).
+/// True when `err` is the expected non-TTY / unsupported-terminal fallback from
+/// `Editor::create_external_printer()`. Real setup failures (such as `pipe(2)`
+/// returning `EMFILE`) return false and fail startup instead of silently
+/// falling back to bare `read(2)`.
+fn is_not_a_tty_error(err: &ReadlineError) -> bool {
+    match err {
+        #[cfg(unix)]
+        ReadlineError::Errno(errno) => {
+            std::io::Error::from(*errno).raw_os_error() == Some(libc::ENOTTY)
+        }
+        ReadlineError::Io(io_err) => io_err.raw_os_error() == Some(libc::ENOTTY),
+        _ => false,
+    }
+}
+
+fn accept_external_printer<T>(
+    result: rustyline::Result<T>,
+) -> std::result::Result<Option<T>, ReadlineError> {
+    match result {
+        Ok(printer) => Ok(Some(printer)),
+        Err(err) if is_not_a_tty_error(&err) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 pub fn spawn() -> Result<(mpsc::Sender<Ask>, mpsc::Receiver<ReadOutcome>)> {
     let (tx, mut rx) = mpsc::channel::<Ask>(8);
     let (orphan_tx, orphans) = mpsc::channel::<ReadOutcome>(8);
@@ -308,11 +333,30 @@ pub fn spawn() -> Result<(mpsc::Sender<Ask>, mpsc::Receiver<ReadOutcome>)> {
 
     let color = crate::style::color_enabled();
     std::thread::spawn(move || {
-        let mut editor = match ReplEditor::new() {
+        let (mut editor, _sigwinch_select) = match ReplEditor::new() {
             Ok(mut editor) => {
                 editor.set_helper(Some(ReplHelper { color, repl_prompt: true }));
-                let _ = ready_tx.send(Ok(()));
-                editor
+                // Keep an ExternalPrinter handle alive for the editor's lifetime so
+                // rustyline's PosixRawReader waits via `select()` on both stdin and
+                // its internal SIGWINCH/SIGINT pipe. Without it, rustyline blocks in a
+                // bare `read(2)` on stdin and only notices SIGWINCH when that read
+                // returns EINTR — which rarely happens under a multi-threaded Tokio
+                // runtime because POSIX delivers SIGWINCH to an arbitrary thread.
+                // A dropped SIGWINCH leaves rustyline's column count stale; with
+                // per-keystroke highlighting redraws, every keystroke past the narrower
+                // edge clears too few rows and duplicates the prompt downward (BIT-1069).
+                // Only ENOTTY (non-TTY or unsupported TERM) falls back to None; any
+                // real pipe setup failure fails startup before signalling ready.
+                match accept_external_printer(editor.create_external_printer()) {
+                    Ok(sigwinch_select) => {
+                        let _ = ready_tx.send(Ok(()));
+                        (editor, sigwinch_select)
+                    }
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(err.to_string()));
+                        return;
+                    }
+                }
             }
             Err(err) => {
                 let _ = ready_tx.send(Err(err.to_string()));
@@ -421,7 +465,8 @@ fn read(editor: &mut ReplEditor, prompt: &str, remember: bool) -> ReadOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReplHelper, approval_surface_available, differs};
+    use super::{ReplEditor, ReplHelper, accept_external_printer, approval_surface_available, differs};
+    use rustyline::error::ReadlineError;
     use rustyline::highlight::{CmdKind, Highlighter};
 
     #[test]
@@ -489,5 +534,34 @@ mod tests {
         let mut line = saved;
         line.c_line = 1;
         assert!(differs(&line, &saved), "a line-discipline change must be noticed");
+    }
+
+    /// `create_external_printer()` returns `ENOTTY` on non-TTY / unsupported
+    /// streams (which need no resize select loop), while real setup failures
+    /// such as `EMFILE` from `pipe(2)` must propagate rather than silently
+    /// falling back to bare `read(2)`.
+    #[test]
+    fn external_printer_setup_allows_enotty_and_propagates_other_errors() {
+        assert!(matches!(accept_external_printer::<()>(Ok(())), Ok(Some(()))));
+
+        let enotty = ReadlineError::Io(std::io::Error::from_raw_os_error(libc::ENOTTY));
+        assert!(matches!(accept_external_printer::<()>(Err(enotty)), Ok(None)));
+
+        let emfile = ReadlineError::Io(std::io::Error::from_raw_os_error(libc::EMFILE));
+        assert!(
+            accept_external_printer::<()>(Err(emfile)).is_err(),
+            "non-ENOTTY setup failures must fail startup rather than fall back silently"
+        );
+
+        assert!(
+            accept_external_printer::<()>(Err(ReadlineError::Eof)).is_err(),
+            "unexpected readline errors must propagate"
+        );
+
+        // Exercise the real `ReadlineError::Errno(ENOTTY)` returned by
+        // rustyline on non-TTY test streams (or `Ok(Some(_))` on a TTY).
+        let mut editor = ReplEditor::new().expect("create editor");
+        let outcome = accept_external_printer(editor.create_external_printer());
+        assert!(outcome.is_ok(), "expected Ok(Some|None) from real editor, got {outcome:?}");
     }
 }

@@ -1698,6 +1698,21 @@ README are tracked separately in its Revision history section.
 
 ### Fixed
 
+- **Rust REPL input redraw tracks terminal resizes without duplicating wrapped
+  prompt lines (`BIT-1069`).** `core/dyfj-repl/src/terminal.rs` now retains a
+  `rustyline` `ExternalPrinter` handle on the terminal thread for the editor's
+  lifetime (treating only `ENOTTY` on non-TTY or unsupported streams as an
+  expected fallback and failing terminal startup on other pipe setup errors) so
+  `PosixRawReader` waits via `select()` over both `stdin` and its internal
+  `SIGWINCH`/`SIGINT` pipe. Previously, `rustyline` blocked in bare `read(2)` and only noticed `SIGWINCH` on `EINTR`, which POSIX signal delivery
+  in the multi-threaded Tokio process rarely delivered to the terminal thread;
+  narrowing a pane or window while a prompt was open left `rustyline`'s column
+  count stale so per-keystroke highlighting redraws cleared too few rows past
+  the visible right edge and duplicated the prompt downward. Real-PTY
+  regression tests (`core/dyfj-repl/tests/pty_wrap_redraw.rs`) verify fixed-width
+  wrapping and backspacing (both ordinary and `/friction` drafts) as well as
+  open-prompt and mid-draft terminal resizes.
+
 - **Catalog-routed external-agent sessions restore their recorded model on bare
   follow-up turns (`BIT-1039`).** Configuring a catalog ACP model (such as
   `codex-chatgpt/gpt-6.2-sol`) as the runtime default and starting a session
