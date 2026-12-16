@@ -1701,9 +1701,10 @@ README are tracked separately in its Revision history section.
 - **Rust REPL input redraw tracks terminal resizes without duplicating wrapped
   prompt lines (`BIT-1069`).** `core/dyfj-repl/src/terminal.rs` now retains a
   `rustyline` `ExternalPrinter` handle on the terminal thread for the editor's
-  lifetime so `PosixRawReader` waits via `select()` over both `stdin` and its
-  internal `SIGWINCH`/`SIGINT` pipe. Previously, `rustyline` blocked in bare
-  `read(2)` and only noticed `SIGWINCH` on `EINTR`, which POSIX signal delivery
+  lifetime (treating only `ENOTTY` on non-TTY or unsupported streams as an
+  expected fallback and failing terminal startup on other pipe setup errors) so
+  `PosixRawReader` waits via `select()` over both `stdin` and its internal
+  `SIGWINCH`/`SIGINT` pipe. Previously, `rustyline` blocked in bare `read(2)` and only noticed `SIGWINCH` on `EINTR`, which POSIX signal delivery
   in the multi-threaded Tokio process rarely delivered to the terminal thread;
   narrowing a pane or window while a prompt was open left `rustyline`'s column
   count stale so per-keystroke highlighting redraws cleared too few rows past
