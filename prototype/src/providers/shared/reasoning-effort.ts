@@ -68,6 +68,7 @@ const OPENROUTER_MODEL_LEVELS: Readonly<
 > = {
   // DeepSeek publishes low and high for its reasoning models.
   "deepseek/deepseek-v4.1-flash-1017": ["low", "high"],
+  "deepseek/deepseek-v4.1-flash-1214": ["low", "high"],
   "deepseek/deepseek-v4-pro-0813": ["low", "high"],
   // Z.AI's GLM reasoning models publish low and high.
   "z-ai/glm-5.3": ["low", "high"],
