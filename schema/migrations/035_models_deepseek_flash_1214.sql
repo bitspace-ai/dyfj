@@ -1,0 +1,71 @@
+-- The pinned 1214 entry uses the OpenRouter limits and rates documented in
+-- schema/catalog/VERIFICATION-2026-12-15.md.
+-- Keep the 1017 row and its activation so existing sessions can resume on
+-- their recorded slug. Inherit its activation only when inserting 1214.
+
+INSERT INTO models (
+    slug,
+    display_name,
+    provider,
+    api,
+    base_url,
+    tier,
+    context_window,
+    max_output_tokens,
+    cost_input,
+    cost_output,
+    cost_cache_read,
+    cost_cache_write,
+    reasoning,
+    capabilities,
+    architecture,
+    total_params_b,
+    active_params_b,
+    recommended_quant,
+    resident_ram_gib,
+    reasoning_effort_control,
+    active
+) VALUES (
+    'deepseek/deepseek-v4.1-flash-1214',
+    'DeepSeek V4.1 Flash 1214',
+    'openrouter',
+    'openai-completions',
+    'https://openrouter.ai/api/v1',
+    1,
+    1048576,
+    943718,
+    0.150000,
+    0.600000,
+    0.003000,
+    0.000000,
+    TRUE,
+    '["text","code","reasoning","tools","long-context"]',
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    TRUE,
+    COALESCE((SELECT active FROM models
+              WHERE slug = 'deepseek/deepseek-v4.1-flash-1017'), TRUE)
+)
+ON DUPLICATE KEY UPDATE
+    `display_name` = VALUES(`display_name`),
+    `provider` = VALUES(`provider`),
+    `api` = VALUES(`api`),
+    `base_url` = VALUES(`base_url`),
+    `tier` = VALUES(`tier`),
+    `context_window` = VALUES(`context_window`),
+    `max_output_tokens` = VALUES(`max_output_tokens`),
+    `cost_input` = VALUES(`cost_input`),
+    `cost_output` = VALUES(`cost_output`),
+    `cost_cache_read` = VALUES(`cost_cache_read`),
+    `cost_cache_write` = VALUES(`cost_cache_write`),
+    `reasoning` = VALUES(`reasoning`),
+    `capabilities` = VALUES(`capabilities`),
+    `architecture` = VALUES(`architecture`),
+    `total_params_b` = VALUES(`total_params_b`),
+    `active_params_b` = VALUES(`active_params_b`),
+    `recommended_quant` = VALUES(`recommended_quant`),
+    `resident_ram_gib` = VALUES(`resident_ram_gib`),
+    `reasoning_effort_control` = VALUES(`reasoning_effort_control`);

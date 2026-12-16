@@ -11,6 +11,10 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- OpenRouter catalogs now offer the pinned DeepSeek V4.1 Flash 1214 with
+  low and high reasoning effort. Fresh installs seed 1214. Upgrades retain
+  1017 so saved sessions can resume on their recorded model, and initially
+  inherit its activation for 1214. (BIT-1068)
 - Each ACP permission verdict now produces a `policy_decision` event after
   `agent_permission`. A rule denial before asking records `none` and a NULL
   verdict. After an ask, the record distinguishes a policy denial from an

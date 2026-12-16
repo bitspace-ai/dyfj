@@ -20,6 +20,7 @@ test("fresh and upgraded catalogs declare verified low-effort support", async ()
     ["claude-fable-5", 1],
     ["deepseek/deepseek-v4-pro-0813", 1],
     ["deepseek/deepseek-v4.1-flash-1017", 1],
+    [flash1214, 1],
     ["grok-build-0.1", 0],
     ["meta/muse-glimmer-30b", 1],
     ["minimax/minimax-m3", 0],
@@ -40,7 +41,10 @@ test("fresh and upgraded catalogs declare verified low-effort support", async ()
       label,
       undefined,
       async (repository) => {
-        const slugs = expected.map(([s]) => `'${s}'`).join(",");
+        const catalogExpected = label === "fresh reasoning catalog"
+          ? expected.filter(([slug]) => slug !== flash1017)
+          : expected;
+        const slugs = catalogExpected.map(([s]) => `'${s}'`).join(",");
         const query =
           `SELECT slug, reasoning_effort_control, active FROM models WHERE slug IN (${slugs}) ORDER BY slug`;
         const beforeReapply = await queryRows(repository, query, undefined);
@@ -49,8 +53,8 @@ test("fresh and upgraded catalogs declare verified low-effort support", async ()
             r,
           ) => [r.slug, Number(r.reasoning_effort_control)]),
           label === "upgraded reasoning catalog"
-            ? expected.filter(([slug]) => slug !== "meta/muse-glimmer-30b")
-            : expected,
+            ? catalogExpected.filter(([slug]) => slug !== "meta/muse-glimmer-30b")
+            : catalogExpected,
         );
         if (label === "upgraded reasoning catalog") {
           // Historical replay lacks these fresh-catalog rows. Exercise their
@@ -77,7 +81,7 @@ test("fresh and upgraded catalogs declare verified low-effort support", async ()
         const rows = await queryRows(repository, query, undefined);
         assert.deepEqual(
           rows.map((r) => [r.slug, Number(r.reasoning_effort_control)]),
-          expected,
+          catalogExpected,
         );
         assert.ok(rows.every((r) => Number(r.active) === 0));
         const limits = await queryRows(
@@ -613,10 +617,11 @@ const expectedTrimRows = [
 async function assertTrimRows(
   repository: string,
   active: number,
+  slugs = [flash1017, glm53],
 ): Promise<void> {
   const rows = await queryRows(
     repository,
-    `SELECT slug, provider, api, tier, cost_input, cost_output, cost_cache_read, cost_cache_write, context_window, max_output_tokens, capabilities, active FROM models WHERE slug IN ('${flash1017}', '${glm53}') ORDER BY slug`,
+    `SELECT slug, provider, api, tier, cost_input, cost_output, cost_cache_read, cost_cache_write, context_window, max_output_tokens, capabilities, active FROM models WHERE slug IN (${slugs.map((slug) => `'${slug}'`).join(", ")}) ORDER BY slug`,
     undefined,
   );
   const actual = rows.map((row) => [
@@ -636,7 +641,7 @@ async function assertTrimRows(
     Number(row.active),
   ]);
   // The query orders by slug, so sort the expectation the same way.
-  const expected = [...expectedTrimRows].sort((a, b) =>
+  const expected = expectedTrimRows.filter(([slug]) => slugs.includes(String(slug))).sort((a, b) =>
     String(a[0]).localeCompare(String(b[0]))
   ).map((row) => [...row, active]);
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -678,7 +683,7 @@ async function assertTrimRemovals(repository: string): Promise<void> {
   }
 }
 
-test("fresh catalog carries DeepSeek V4.1 Flash 1017 and GLM 5.3 and no trimmed rows", async () => {
+test("fresh catalog retains GLM 5.3 and omits the trimmed rows", async () => {
   const plan = await readSchemaApplyPlan(schemaDir);
   assertSchemaApplyPlan(plan);
   await withSchemaRepository(
@@ -687,7 +692,7 @@ test("fresh catalog carries DeepSeek V4.1 Flash 1017 and GLM 5.3 and no trimmed 
     "fresh trimmed catalog",
     undefined,
     async (repository) => {
-      await assertTrimRows(repository, 1);
+      await assertTrimRows(repository, 1, [glm53]);
       await assertTrimRemovals(repository);
     },
   );
@@ -1365,6 +1370,77 @@ test("migration 034 adds Codex GPT-6.3 Astra, keeps existing Codex rows unchange
         await queryRows(repository, retainedSql, undefined),
         beforePredecessorDisabledRetained,
       );
+    },
+  );
+});
+
+
+const flash1214 = "deepseek/deepseek-v4.1-flash-1214";
+const flash1214Migration = "migrations/035_models_deepseek_flash_1214.sql";
+
+test("fresh catalog includes the pinned DeepSeek Flash 1214 route", async () => {
+  const plan = await readSchemaApplyPlan(schemaDir);
+  assertSchemaApplyPlan(plan);
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.current, ...plan.catalog],
+    "fresh DeepSeek Flash catalog",
+    undefined,
+    async (repository) => {
+      const rows = await queryRows(repository, `
+        SELECT slug, provider, api, context_window, max_output_tokens,
+               cost_input, cost_output, cost_cache_read, cost_cache_write,
+               reasoning_effort_control, active
+        FROM models WHERE slug = '${flash1214}'`, undefined);
+      assert.deepEqual(rows.map((row) => [
+        row.slug, row.provider, row.api, Number(row.context_window),
+        Number(row.max_output_tokens), String(row.cost_input),
+        String(row.cost_output), String(row.cost_cache_read),
+        String(row.cost_cache_write), Number(row.reasoning_effort_control),
+        Number(row.active),
+      ]), [[
+        flash1214, "openrouter", "openai-completions", 1048576, 943718,
+        "0.150000", "0.600000", "0.003000", "0.000000", 1, 1,
+      ]]);
+      await assertSlugAbsent(repository, flash1017);
+    },
+  );
+});
+
+test("migration 035 preserves 1017 and the operator's activation choices", async () => {
+  const plan = await readSchemaApplyPlan(schemaDir);
+  assertSchemaApplyPlan(plan);
+  const index = plan.migrations.indexOf(flash1214Migration);
+  assert.ok(index >= 0, `Missing ${flash1214Migration}`);
+  const sql = await readFile(new URL(flash1214Migration, schemaDir), "utf8");
+  await withSchemaRepository(
+    schemaDir,
+    [...plan.history, ...plan.migrations.slice(0, index)],
+    "upgrading DeepSeek Flash catalog",
+    undefined,
+    async (repository) => {
+      const query = `SELECT slug, active FROM models
+        WHERE slug IN ('${flash1017}', '${flash1214}') ORDER BY slug`;
+      const activity = async () =>
+        (await queryRows(repository, query, undefined)).map((row) => [
+          row.slug, Number(row.active),
+        ]);
+      const setActive = (slug: string, active: boolean) =>
+        runChecked("dolt", [
+          "sql", "-q", `UPDATE models SET active = ${active} WHERE slug = '${slug}'`,
+        ], { cwd: repository, label: "change disposable catalog activation" });
+      const migrate = () =>
+        runChecked("dolt", ["sql"], {
+          cwd: repository, input: sql, label: flash1214Migration,
+        });
+
+      assert.deepEqual(await activity(), [[flash1017, 1]]);
+      await setActive(flash1017, false);
+      await migrate();
+      assert.deepEqual(await activity(), [[flash1017, 0], [flash1214, 0]]);
+      await setActive(flash1017, true);
+      await migrate();
+      assert.deepEqual(await activity(), [[flash1017, 1], [flash1214, 0]]);
     },
   );
 });
