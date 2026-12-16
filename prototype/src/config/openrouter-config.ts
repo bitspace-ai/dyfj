@@ -8,8 +8,8 @@
  *   allow_fallbacks = false
  *   zdr = true
  *
- *   [openrouter.models."deepseek/deepseek-v4.1-flash-1017"]
- *   upstream_order = ["fireworks/fp8"]      # pin one endpoint
+ *   [openrouter.models."deepseek/deepseek-v4.1-flash-1214"]
+ *   upstream_order = ["parasail/fp8"]      # pin one endpoint
  *
  * `upstream_order` is passed to OpenRouter as `provider.order`. A provider
  * name (`Fireworks`) lets OpenRouter pick among that provider's endpoints;

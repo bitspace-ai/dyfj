@@ -1153,7 +1153,8 @@ decides which values it honours, and an unsupported one is an upstream
 rejection rather than a downgrade. `OPENROUTER_MODEL_LEVELS` in
 `src/providers/shared/reasoning-effort.ts` holds the shipped rows' levels,
 checked against OpenRouter's per-model `supported_parameters` and each
-vendor's documentation: `deepseek/deepseek-v4.1-flash-1017`,
+vendor's documentation: `deepseek/deepseek-v4.1-flash-1214`, its retained
+predecessor `deepseek/deepseek-v4.1-flash-1017`,
 `deepseek/deepseek-v4-pro-0813`, `z-ai/glm-5.3` and
 `moonshotai/kimi-k3.1-pro` take `low` and `high`; the two Meta Muse rows and
 `x-ai/grok-4.7` take all four. A slug the table does not name, or a row that

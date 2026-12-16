@@ -50,9 +50,15 @@ zdr = true
 
 # Per-model overrides, keyed by catalog slug. Each field merges over the
 # defaults above, field by field.
-[openrouter.models."deepseek/deepseek-v4.1-flash-1017"]
-upstream_order = ["fireworks/fp8"]
+[openrouter.models."deepseek/deepseek-v4.1-flash-1214"]
+upstream_order = ["parasail/fp8"]
 ```
+
+Fresh catalogs include DeepSeek V4.1 Flash 1214. Upgrades retain 1017 for
+sessions that recorded that model and add 1214 alongside it. Model selection
+and per-model overrides use the full slug. To switch a configured 1017 route
+to 1214, explicitly update the model and confirm that its selected upstream
+is available for 1214.
 
 Each key is optional, and nothing changes when the table is absent (a request
 carries only `max_price`). `upstream_order` holds 1 to 16 entries of at most 64

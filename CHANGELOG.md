@@ -37,6 +37,10 @@ README are tracked separately in its Revision history section.
   tool call's span, so the pair reads as one decision. The agent loop and
   the other call sites needed no change; every caller of
   `invokeCommandWithEvent` writes the pair now.
+- OpenRouter catalogs now offer the pinned DeepSeek V4.1 Flash 1214 with
+  low and high reasoning effort. Fresh installs seed 1214. Upgrades retain
+  1017 so saved sessions can resume on their recorded model, and initially
+  inherit its activation for 1214. (BIT-1068)
 - Each ACP permission verdict now produces a `policy_decision` event after
   `agent_permission`. A rule denial before asking records `none` and a NULL
   verdict. After an ask, the record distinguishes a policy denial from an
@@ -1723,6 +1727,21 @@ README are tracked separately in its Revision history section.
   its release.
 
 ### Fixed
+
+- **Rust REPL input redraw tracks terminal resizes without duplicating wrapped
+  prompt lines (`BIT-1069`).** `core/dyfj-repl/src/terminal.rs` now retains a
+  `rustyline` `ExternalPrinter` handle on the terminal thread for the editor's
+  lifetime (treating only `ENOTTY` on non-TTY or unsupported streams as an
+  expected fallback and failing terminal startup on other pipe setup errors) so
+  `PosixRawReader` waits via `select()` over both `stdin` and its internal
+  `SIGWINCH`/`SIGINT` pipe. Previously, `rustyline` blocked in bare `read(2)` and only noticed `SIGWINCH` on `EINTR`, which POSIX signal delivery
+  in the multi-threaded Tokio process rarely delivered to the terminal thread;
+  narrowing a pane or window while a prompt was open left `rustyline`'s column
+  count stale so per-keystroke highlighting redraws cleared too few rows past
+  the visible right edge and duplicated the prompt downward. Real-PTY
+  regression tests (`core/dyfj-repl/tests/pty_wrap_redraw.rs`) verify fixed-width
+  wrapping and backspacing (both ordinary and `/friction` drafts) as well as
+  open-prompt and mid-draft terminal resizes.
 
 - **Catalog-routed external-agent sessions restore their recorded model on bare
   follow-up turns (`BIT-1039`).** Configuring a catalog ACP model (such as
