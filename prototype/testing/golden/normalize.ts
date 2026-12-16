@@ -132,7 +132,12 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       }
       const out: Record<string, unknown> = {};
       for (const [childKey, child] of Object.entries(value)) {
-        out[childKey] = walk(child, childKey);
+        const stableChild = childKey === "content" &&
+            (value as Record<string, unknown>).event_type === "policy_decision" &&
+            typeof child === "string"
+          ? child.replace(/^(\{"durationMs":)\d+(?=[,}])/, '$1"<DURATION>"')
+          : child;
+        out[childKey] = walk(stableChild, childKey);
       }
       return out;
     }

@@ -17,6 +17,7 @@
  */
 
 import { realpath } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { processEnv } from "../../src/config/env.ts";
 import type { ModelScript, ModelServer } from "../servers/model-server.ts";
 import type { LinearMcpFake } from "./linear-mcp.ts";
@@ -174,7 +175,9 @@ export async function startHarness(options: {
   workspaceFiles: Record<string, string>;
 }): Promise<Harness> {
   const runtime = await startDisposableRuntime({
-    ...options, root: processEnv.get("DYFJ_GOLDEN_ROOT"),
+    ...options,
+    root: processEnv.get("DYFJ_GOLDEN_ROOT"),
+    serverEntry: fileURLToPath(new URL("./server.ts", import.meta.url)),
   });
   const {
     root, workspace, fixture, query, modelServer, linear, launch, server, close,

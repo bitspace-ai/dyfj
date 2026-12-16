@@ -61,6 +61,14 @@ function call(
   };
 }
 
+// Every call writes its `policy_decision` record before its `tool_call` event;
+// these cases read the tool_call event, which is the pair's second row.
+function toolCall(events: EventInsert[]): EventInsert {
+  const found = events.find((event) => event.event_type === "tool_call");
+  assert.ok(found !== undefined, "the call wrote a tool_call event");
+  return found;
+}
+
 describe("invokeCommand approval (ask) flow", () => {
   function writeFileCommand(
     executor: CommandDefinition<string>["executor"] = (c) =>
@@ -201,8 +209,11 @@ describe("invokeCommand approval (ask) flow", () => {
       },
       () => Promise.resolve({ decision: "deny", reason: "operator said no" }),
     );
-    assert.deepStrictEqual(events.length, 1);
-    assert.partialDeepStrictEqual(events[0], {
+    assert.deepStrictEqual(
+      events.map((event) => event.event_type),
+      ["policy_decision", "tool_call"],
+    );
+    assert.partialDeepStrictEqual(toolCall(events), {
       action: "deny",
       authz_basis: "policy:deny:approval-denied",
       tool_is_error: true,
@@ -232,12 +243,12 @@ describe("invokeCommand approval (ask) flow", () => {
         },
         () => Promise.resolve(verdict),
       );
-      assert.strictEqual(events[0].authz_basis, basis);
+      assert.strictEqual(toolCall(events).authz_basis, basis);
       assert.ok(
-        String(events[0].content).endsWith(
+        String(toolCall(events).content).endsWith(
           " (asked: policy:ask:default: command requires operator approval)",
         ),
-        String(events[0].content),
+        String(toolCall(events).content),
       );
     });
   }
@@ -266,7 +277,7 @@ describe("invokeCommand approval (ask) flow", () => {
       },
     );
     assert.strictEqual(result.decision, "allow");
-    assert.ok(!String(events[0].content).includes("asked:"));
+    assert.ok(!String(toolCall(events).content).includes("asked:"));
   });
 
   it("an ask reason is scrubbed and capped before it is recorded", async () => {
@@ -294,8 +305,8 @@ describe("invokeCommand approval (ask) flow", () => {
       },
       () => Promise.resolve({ decision: "approve" }),
     );
-    const asked = /\(asked: (.*)\)$/s.exec(String(events[0].content))?.[1];
-    assert.ok(asked !== undefined, String(events[0].content));
+    const asked = /\(asked: (.*)\)$/s.exec(String(toolCall(events).content))?.[1];
+    assert.ok(asked !== undefined, String(toolCall(events).content));
     assert.ok(!asked.includes("\n"));
     assert.ok(new TextEncoder().encode(asked).byteLength <= OPERATOR_REASON_MAX_BYTES);
   });
@@ -478,8 +489,12 @@ describe("invokeCommand pre-flight check (BIT-826)", () => {
         events.push(event);
       },
     });
-    assert.strictEqual(events.length, 1, "one event, as for any refusal");
-    assert.partialDeepStrictEqual(events[0], {
+    assert.deepStrictEqual(
+      events.map((event) => event.event_type),
+      ["policy_decision", "tool_call"],
+      "the decision record beside the refusal",
+    );
+    assert.partialDeepStrictEqual(toolCall(events), {
       event_type: "tool_call",
       action: "deny",
       resource: "command:write_file",
@@ -657,8 +672,11 @@ describe("invokeCommandWithEvent", () => {
       isError: false,
       result: "# project_dyfj",
     });
-    assert.deepStrictEqual(events.length, 1);
-    assert.partialDeepStrictEqual(events[0], {
+    assert.deepStrictEqual(
+      events.map((event) => event.event_type),
+      ["policy_decision", "tool_call"],
+    );
+    assert.partialDeepStrictEqual(toolCall(events), {
       event_type: "tool_call",
       action: "invoke",
       tool_name: "memory.read",
@@ -695,7 +713,7 @@ describe("invokeCommandWithEvent", () => {
       isError: true,
     });
     assert.strictEqual(executed, false);
-    assert.partialDeepStrictEqual(events[0], {
+    assert.partialDeepStrictEqual(toolCall(events), {
       event_type: "tool_call",
       action: "deny",
       tool_name: "memory.read",
@@ -913,8 +931,8 @@ describe("read_file → tool_call event containment", () => {
 
     // The event copy is capped well below the column limit, independently of
     // the model-facing value, with a marker recording the true size.
-    assert.deepStrictEqual(events.length, 1);
-    const toolResult = events[0].tool_result as string;
+    assert.deepStrictEqual(events.length, 2);
+    const toolResult = toolCall(events).tool_result as string;
     assert.ok(
       (new TextEncoder().encode(toolResult).byteLength) <=
         EVENT_RESULT_MAX_BYTES,

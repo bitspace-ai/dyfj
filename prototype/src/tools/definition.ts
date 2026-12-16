@@ -362,6 +362,12 @@ export interface ToolApprovalVerdict {
   reason?: string;
   /** On an approval: also allow this exact call for the rest of the session. */
   scope?: "session";
+  /**
+   * Who gave the answer, for the decision record: `"operator"` when a person
+   * answered, `"policy"` when the approver was unavailable and denied. Absent
+   * means `"operator"` for an approve and `"policy"` for a deny.
+   */
+  source?: "operator" | "policy";
 }
 
 /**

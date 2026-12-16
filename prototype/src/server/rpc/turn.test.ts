@@ -797,7 +797,11 @@ test("server asks the client to approve a mutating tool mid-turn; approve flows 
   const { verdict } = await callRpc(handlers(toolApprovalProbe), "turn", {
     prompt: "edit notes",
   }, ctx) as { verdict: unknown };
-  assert.deepStrictEqual(verdict, { decision: "approve" });
+  // A parsed answer is a person's, so it carries `source: "operator"`.
+  assert.deepStrictEqual(verdict, {
+    decision: "approve",
+    source: "operator",
+  });
   assert.partialDeepStrictEqual(ctx.asked[0] as Record<string, unknown>, {
     commandId: "write_file",
     arguments: { path: "notes.md" },
@@ -810,7 +814,11 @@ test("a client denial flows back as a deny verdict", async () => {
   }, client(() => ({ decision: "deny", reason: "not now" }))) as {
     verdict: unknown;
   };
-  assert.deepStrictEqual(verdict, { decision: "deny", reason: "not now" });
+  assert.deepStrictEqual(verdict, {
+    decision: "deny",
+    reason: "not now",
+    source: "operator",
+  });
 });
 
 test("an interrupted approval aborts the server-side turn signal", async () => {

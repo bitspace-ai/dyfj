@@ -118,3 +118,21 @@ test("the runtime's code fingerprint is masked by key, keeping unknown visible",
     { fingerprint: { head: "unknown", contentHash: "unknown" } },
   );
 });
+
+test("masks elapsed time in policy decision content only", () => {
+  const content = '{"durationMs":9,"finalOutcome":"allow","version":1}';
+  const n = createNormalizer();
+  deepStrictEqual(
+    n.normalize([
+      { event_type: "policy_decision", content },
+      { event_type: "tool_call", content },
+    ]),
+    [
+      {
+        event_type: "policy_decision",
+        content: '{"durationMs":"<DURATION>","finalOutcome":"allow","version":1}',
+      },
+      { event_type: "tool_call", content },
+    ],
+  );
+});

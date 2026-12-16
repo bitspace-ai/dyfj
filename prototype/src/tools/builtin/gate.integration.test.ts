@@ -8,6 +8,15 @@ import { createCommandRegistry } from "../registry.ts";
 import { invokeCommandWithEvent } from "../invoke.ts";
 import type { CommandCall } from "../definition.ts";
 
+// Every call writes its `policy_decision` record before its `tool_call` event;
+// these cases read the tool_call event, the pair's second row.
+function toolCall<T extends { event_type: string }>(events: T[]): T {
+  const found = events.find((event) => event.event_type === "tool_call");
+  assert.ok(found !== undefined, "the call wrote a tool_call event");
+  return found;
+}
+
+
 const call = (id: string, args: Record<string, unknown>): CommandCall => ({
   commandId: id, callId: "c", caller: { principalId: "m", principalType: "agent" }, arguments: args,
 });
@@ -89,14 +98,19 @@ for (const cancel of [false, true]) {
 it("gate start: records exactly one tool_call with mode and paths", async () => {
   const h = await fixture("console.log('ok')");
   try {
-    const events: unknown[] = [];
+    const events: Array<{ event_type: string }> = [];
     await invokeCommandWithEvent(h.registry, call("gate/start", { mode: "full", reason: "test" }), {
       sessionId: "one", traceId: "trace", writeEvent: event => { events.push(event); },
     }, async () => ({ decision: "approve" }), { permissionLevel: "operator", loopback: true });
-    assert.equal(events.length, 1);
-    assert.match(JSON.stringify(events[0]), /gate\/start/);
-    assert.match(JSON.stringify(events[0]), /full/);
-    assert.match(JSON.stringify(events[0]), /paths/);
+    // The pair every call writes: the decision record, then the tool_call.
+    assert.equal(events.length, 2);
+    assert.deepStrictEqual(
+      events.map((event) => event.event_type),
+      ["policy_decision", "tool_call"],
+    );
+    assert.match(JSON.stringify(toolCall(events)), /gate\/start/);
+    assert.match(JSON.stringify(toolCall(events)), /full/);
+    assert.match(JSON.stringify(toolCall(events)), /paths/);
   } finally { await h.close(); }
 });
 

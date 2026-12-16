@@ -764,7 +764,7 @@ export async function serveWorkbenchUnix(
 
 // Boot the engine: resolve config and secrets, build the store, check its
 // columns, and serve over the default per-user socket until stopped.
-async function main(): Promise<void> {
+export async function main(frictionNow?: () => Date): Promise<void> {
   const socketPath = resolveSocketPath();
   const autostarted = process.argv.slice(2).includes("--autostarted");
   ensureSocketDir(socketPath);
@@ -872,6 +872,7 @@ async function main(): Promise<void> {
       engineConfig: config,
       policy,
       externalMcpCommands: externalMcp.commands,
+      frictionNow,
       frictionIssueId: processEnv.get("DYFJ_FRICTION_ISSUE_ID")?.trim() ||
         undefined,
       autostarted,

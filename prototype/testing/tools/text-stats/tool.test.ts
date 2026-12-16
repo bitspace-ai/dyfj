@@ -69,8 +69,13 @@ test("an invocation returns the stats and logs no text", async () => {
     isError: false,
     result: "characters: 13\nwords: 2\nlines: 1",
   });
-  assert.deepStrictEqual(events.length, 1);
-  assert.deepStrictEqual(JSON.parse(String(events[0].tool_arguments)), {
+  // Every call writes its `policy_decision` record before its `tool_call`
+  // event; these cases read the tool_call event, the pair's second row.
+  assert.deepStrictEqual(
+    events.map((event) => event.event_type),
+    ["policy_decision", "tool_call"],
+  );
+  assert.deepStrictEqual(JSON.parse(String(events[1].tool_arguments)), {
     text: REDACTED,
   });
 });

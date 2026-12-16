@@ -80,12 +80,15 @@ test("rpcToolApprover approves only an explicit approval", async () => {
         return answer;
       },
     })({} as Parameters<ReturnType<typeof rpcToolApprover>>[0]);
+  // A parsed answer is a person's, so it carries `source: "operator"`.
   assert.deepStrictEqual(await ask(Promise.resolve({ decision: "approve" })), {
     decision: "approve",
+    source: "operator",
   });
   assert.deepStrictEqual(await ask(Promise.resolve({ decision: "deny" })), {
     decision: "deny",
     reason: "operator denied the tool call",
+    source: "operator",
   });
   assert.deepStrictEqual(await ask(Promise.reject(new Error("no client"))), {
     decision: "deny",

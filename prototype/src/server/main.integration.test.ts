@@ -577,7 +577,8 @@ test("a headless turn's parked approval is answered by a client on the socket", 
     { answered: true },
   );
   const receipt = await turn.result as unknown as { verdict: unknown };
-  assert.deepStrictEqual(receipt.verdict, { decision: "approve" });
+  // A parsed answer is a person's, so it carries `source: "operator"`.
+  assert.deepStrictEqual(receipt.verdict, { decision: "approve", source: "operator" });
   // The park and its answer are in the log.
   assert.equal(await store.events.countBySession(sessionId), 2);
 });

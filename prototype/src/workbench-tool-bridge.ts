@@ -172,6 +172,12 @@ export interface BridgeTurn {
   traceId: string;
   /** The span the `tool_call` events are recorded under. */
   parentSpanId: string;
+  /**
+   * The turn's runner profile, recorded on each bridged call's decision
+   * record as the `acp` route's profile. Absent, the record carries the route
+   * and no profile.
+   */
+  runnerProfile?: string;
   /** Commits one `tool_call` event to the session's journal. */
   writeEvent: (event: EventInsert) => Promise<void> | void;
 }
@@ -577,6 +583,14 @@ export class WorkbenchToolBridge {
         sessionId,
         traceId: turn.traceId,
         parentSpanId: turn.parentSpanId,
+        // A bridged call is decided through Workbench's rulebook but asked of
+        // the external route's operator, so its decision record says so.
+        decisionRoute: {
+          route: "acp",
+          ...(turn.runnerProfile === undefined
+            ? {}
+            : { runnerProfile: turn.runnerProfile }),
+        },
         writeEvent: turn.writeEvent,
       },
       confirmApproval,
@@ -735,6 +749,7 @@ export async function bindCodexTurn(
       bridge.activate(sessionId, {
         commands,
         confirmApproval: input.approver?.confirmToolApproval,
+        runnerProfile: input.runner.profile,
         policy: {
           permissionLevel: input.permissionLevel ?? "strict",
           loopback: true,

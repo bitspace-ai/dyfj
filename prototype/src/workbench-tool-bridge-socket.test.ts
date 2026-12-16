@@ -198,8 +198,13 @@ describe("the Workbench tool bridge", { skip: skip ?? false }, () => {
         arguments: { id: "BIT-1" },
       }]);
       assert.equal(t.asked.length, 0);
-      assert.equal(t.events.length, 1);
-      const event = t.events[0] as unknown as Record<string, unknown>;
+      // Every call writes its `policy_decision` record before its `tool_call`
+      // event; these cases read the tool_call event, the pair's second row.
+      assert.deepStrictEqual(
+        t.events.map((event) => event.event_type),
+        ["policy_decision", "tool_call"],
+      );
+      const event = t.events[1] as unknown as Record<string, unknown>;
       assert.equal(event.session_id, "session-read");
       assert.equal(event.tool_name, "mcp.linear.get_issue");
       assert.equal(event.trace_id, "0".repeat(32));
@@ -224,7 +229,8 @@ describe("the Workbench tool bridge", { skip: skip ?? false }, () => {
       assert.equal(t.asked.length, 1);
       assert.equal(t.asked[0].commandId, "mcp.linear.save_comment");
       assert.deepEqual(t.ran, []);
-      const event = t.events[0] as unknown as Record<string, unknown>;
+      const toolCall = t.events.find((each) => each.event_type === "tool_call");
+      const event = toolCall as unknown as Record<string, unknown>;
       assert.equal(event.authz_basis, "policy:deny:approval-denied");
     } finally {
       await client.close();
@@ -246,7 +252,8 @@ describe("the Workbench tool bridge", { skip: skip ?? false }, () => {
       assert.deepEqual(t.ran.map((each) => each.commandId), [
         "mcp.linear.save_comment",
       ]);
-      const event = t.events[0] as unknown as Record<string, unknown>;
+      const toolCall = t.events.find((each) => each.event_type === "tool_call");
+      const event = toolCall as unknown as Record<string, unknown>;
       assert.equal(event.authz_basis, "policy:allow:operator-approved");
     } finally {
       await client.close();

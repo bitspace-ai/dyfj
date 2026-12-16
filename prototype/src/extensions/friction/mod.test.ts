@@ -190,13 +190,18 @@ test("friction/post numbers comments and preserves write approval", async () => 
   assert.partialDeepStrictEqual(approvals[0] as Record<string, unknown>, {
     commandId: "mcp.linear.create_comment",
   });
-  assert.deepStrictEqual(receiptEvents.map((event) => event.tool_name), [
+  // Every call writes its `policy_decision` record before its `tool_call`
+  // event; these cases read the tool_call events, the pairs' second rows.
+  const toolCalls = receiptEvents.filter((event) =>
+    event.event_type === "tool_call"
+  );
+  assert.deepStrictEqual(toolCalls.map((event) => event.tool_name), [
     "mcp.linear.get_issue",
     "mcp.linear.list_comments",
     "mcp.linear.create_comment",
   ]);
   assert.partialDeepStrictEqual(
-    receiptEvents[2] as unknown as Record<string, unknown>,
+    toolCalls[2] as unknown as Record<string, unknown>,
     {
       authz_basis: "policy:allow:operator-approved",
       tool_arguments: '{"issueId":"[redacted]","body":"[redacted]"}',

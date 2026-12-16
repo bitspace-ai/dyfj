@@ -134,8 +134,12 @@ test("a headless turn parks, an attached client answers, and the turn resumes", 
     { answered: true },
   );
   const receipt = await turn.result as unknown as { verdict: unknown };
-  // The answer went through the same fail-closed parsing a client's does.
-  assert.deepStrictEqual(receipt.verdict, { decision: "approve" });
+  // The answer went through the same fail-closed parsing a client's does; a
+  // verdict parsed from a client's answer names the operator as its source.
+  assert.deepStrictEqual(receipt.verdict, {
+    decision: "approve",
+    source: "operator",
+  });
   assert.deepStrictEqual(
     (await callRpc(composed.handlers, "approvals/pending", {
       sessionId: turn.sessionId,
@@ -198,6 +202,7 @@ test("a wrong approval id is refused, and so is a second answer", async () => {
   assert.deepStrictEqual(receipt.verdict, {
     decision: "deny",
     reason: "not now",
+    source: "operator",
   });
 });
 

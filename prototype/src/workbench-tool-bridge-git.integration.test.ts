@@ -53,10 +53,16 @@ test("a bridged git call records exactly one git tool_call event", { skip: socke
     try {
       client = await connect(bridge, bound.workbenchTools.token);
       await client.callTool({ name: "git", arguments: { subcommand: "commit", message: "test" } });
-      assert.equal(events.length, 1);
-      assert.equal(events[0].event_type, "tool_call");
-      assert.equal(events[0].tool_name, "git");
-      assert.equal(events[0].authz_basis, "policy:deny:approval-denied");
+      // Every call writes its `policy_decision` record before its `tool_call`
+      // event; the assertions read the tool_call, the pair's second row.
+      assert.equal(events.length, 2);
+      assert.deepStrictEqual(
+        events.map(event => event.event_type),
+        ["policy_decision", "tool_call"],
+      );
+      assert.equal(events[1].event_type, "tool_call");
+      assert.equal(events[1].tool_name, "git");
+      assert.equal(events[1].authz_basis, "policy:deny:approval-denied");
     } finally { release(); }
   } finally { await client?.close(); await bridge.close(); await rm(root, { recursive: true, force: true }); }
 });

@@ -57,6 +57,7 @@ export type Query = (
 /** Everything a child launch needs, fixed once the harness is up. */
 export interface LaunchContext {
   root: string;
+  serverEntry?: string;
   containChildren?: boolean;
   workspace: string;
   baseEnv: Record<string, string>;
@@ -231,7 +232,7 @@ export async function startEngineServer(
     process.execPath,
     [
       ...nodePermissionArgs(RUNTIME_NODE_PERMISSION_FLAGS),
-      `${prototypeRoot}/src/server/main.ts`,
+      launch.serverEntry ?? `${prototypeRoot}/src/server/main.ts`,
     ],
     {
       cwd: dir,
@@ -302,6 +303,7 @@ export async function startDisposableRuntime(options: {
   script: ModelScript;
   workspaceFiles: Record<string, string>;
   root?: string;
+  serverEntry?: string;
   fixtureUnderRoot?: boolean;
   containChildren?: boolean;
   signal?: AbortSignal;
@@ -361,6 +363,7 @@ export async function startDisposableRuntime(options: {
 
     const launch: LaunchContext = {
       root,
+      serverEntry: options.serverEntry,
       containChildren: options.containChildren,
       workspace,
       baseEnv: {
