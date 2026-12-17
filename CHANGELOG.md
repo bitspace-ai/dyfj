@@ -1379,6 +1379,23 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **Thirteen dependency updates in one change (`BIT-1072`).** In the root npm
+  workspace (`package.json`, `prototype/package.json`, and `package-lock.json`),
+  `@types/node` moves from `26.6.11` to `26.6.12`,
+  `@modelcontextprotocol/client` and `@modelcontextprotocol/server` move from
+  `2.4.0` to `2.5.0` (updating shared `@modelcontextprotocol/core` to `2.5.0`
+  and adding transitive `@opentelemetry/api` `1.9.1`),
+  `@agentclientprotocol/sdk` moves from `2.12.0` to `2.15.0`, and `mysql2`
+  moves from `3.24.6` to `3.26.6` (updating transitive `sql-escaper` from
+  `1.5.2` to `1.10.5` and dropping `named-placeholders`). In `core/Cargo.lock`,
+  `unicode-width` moves from `0.2.2` to `0.2.3`, `sha2` from `0.11.1` to
+  `0.11.3`, `rand` from `0.10.4` to `0.10.5`, `tokio` from `1.54.1` to
+  `1.54.2`, and `serde` (`serde_core`, `serde_derive`) from `1.0.229` to
+  `1.0.230`. In `.github/workflows/`, `actions/setup-node` moves from `7.1.0`
+  to `7.2.0` (`gate.yml`) and both `github/codeql-action/init` and
+  `github/codeql-action/analyze` move together from `4.39.5` to `4.39.6`
+  (`codeql.yml`).
+
 - **A tool call's decision is planned in one function (`BIT-1005`).** The
   session-grant computation that sat inside the approval path in
   `prototype/src/tools/invoke.ts` moved to
