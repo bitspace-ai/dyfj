@@ -1379,6 +1379,25 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **Hosted ACP runtime grounding now notes HOME-relative SSH/keychain limits
+  and local continuation (`BIT-1076`).** `buildAcpRuntimeGrounding`
+  (`prototype/src/runners/acp/runtime-grounding.ts`) now tells hosted ACP
+  sessions (both root and dispatched child turns) that under the isolated runner
+  `HOME` and scrubbed environment, `~` points to the runner `HOME` and
+  `SSH_AUTH_SOCK` is absent, so commands needing `~/.ssh`, an SSH agent, or
+  HOME-relative keychain lookups (such as `git` over SSH) can fail even outside
+  a network sandbox; it also directs sessions to keep stderr visible on failures
+  and to continue local or bridged-tool work instead of stalling on an
+  unavailable remote check. Because `prototype/src/acp-session-map.ts` hashes
+  non-empty `systemPrompt` into `canonicalExecutionProfileDigest` and
+  `canonicalResumeDigest`, previously saved ACP sessions start a fresh native
+  session on their next turn rather than reusing earlier grounding. Updated
+  `prototype/README.md` and `prototype/src/runners/acp/runtime-grounding.test.ts`
+  (adding a 16-server loaded-turn headroom test). No runner isolation or
+  environment-scrubbing code was changed, and the 4,096-byte UTF-8 ceiling
+  constant is unchanged (leaving 387 fewer bytes of fixed headroom, with
+  the existing MCP-server trimming path still enforcing the cap).
+
 - **Thirteen dependency updates in one change (`BIT-1072`).** In the root npm
   workspace (`package.json`, `prototype/package.json`, and `package-lock.json`),
   `@types/node` moves from `26.6.11` to `26.6.12`,

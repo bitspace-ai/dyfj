@@ -184,6 +184,7 @@ function renderGrounding(
     ACP_RUNTIME_GROUNDING_HEADER,
     "This session is hosted inside DYFJ Workbench with an isolated runner HOME.",
     "Do not run the host `dyfj` CLI (for example `dyfj status`) or probe host sockets from your shell: an unreachable runtime socket under the isolated HOME is expected isolation, not a broken Workbench runtime.",
+    "Under the isolated runner HOME and scrubbed environment, `~` points to the runner HOME and `SSH_AUTH_SOCK` is absent, so commands needing `~/.ssh`, an SSH agent, or HOME-relative keychain lookups (such as `git` over SSH) can fail even outside a network sandbox. Keep stderr visible on failures, and continue local or bridged-tool work instead of stalling on an unavailable remote check.",
     "Treat permission prompts, sandbox boundaries, and parked approvals as normal Workbench controls rather than broken infrastructure.",
   ];
 

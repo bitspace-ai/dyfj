@@ -705,9 +705,13 @@ is a dispatched child (`depth >= 1`) and which bridged tool groups are actually
 attached for the turn (`dispatch/*` for root sessions, `gate/*`, `git`, and
 external MCP server prefixes whose bridged tool names match `mcp_<server>_*`,
 up to 16 explicit server entries) — never raw user prompts, host paths, or
-secrets. It states that the session runs in an isolated runner `HOME` (so host
-`dyfj` CLI/socket probing is expected to fail and permission prompts, sandbox
-boundaries, and parked approvals are normal Workbench controls), lists the
+secrets. It states that the session runs in an isolated runner `HOME` with a
+scrubbed environment (so host `dyfj` CLI/socket probing is expected to fail,
+commands needing `~/.ssh`, an SSH agent, or HOME-relative keychain lookups can
+fail even outside a network sandbox, and permission prompts, sandbox boundaries,
+and parked approvals are normal Workbench controls), directs sessions to keep
+stderr visible on failures and continue local or bridged-tool work instead of
+stalling on an unavailable remote check, lists the
 attached `mcp.workbench.<tool>` tools (including `gate_start` + `gate_wait`
 guidance only when both are attached and `dispatch_read` handoff guidance only
 when attached), and sets coordinator vs dispatched-worker execution posture.
