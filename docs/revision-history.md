@@ -948,7 +948,6 @@ Full revision history of the root `README.md` operating context. Code and behavi
   historical `2.5.0` maintainer acceptance records (BIT-1060).
 - 2026-12-14 - The configuration guide now describes the shadow decision-gate
   engine hooks: what `[decisions] mode = "shadow"` evaluates and records, the
-  redaction and bounding invariants of the state packet, the fail-open
-  contract, and that shadow mode sends bounded prompt/summary excerpts to
-  TypeSafe under its own (opt-in ZDR) data-retention terms
+  packet's size and content limits, fail-open recording, and the prompt and
+  conversation excerpts sent to TypeSafe
   (`docs/configuration-and-security.md`, BIT-1013).

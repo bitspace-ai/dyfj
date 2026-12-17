@@ -658,7 +658,7 @@ Document revisions only (code and behavior changes live in [CHANGELOG.md](CHANGE
   values only and falling back to the contract's no-digest and empty-scope
   forms when an argument is not plain data (BIT-1006).
 - 2026-12-14 - The operational reference now covers the shadow decision-gate
-  engine hooks (`[decisions] mode = "shadow"`): bounded redacted state
+  engine hooks (`[decisions] mode = "shadow"`): size-bounded state
   packets, `pre_turn`/`post_tool` evaluation, fail-open recording, and the
   TypeSafe egress and `TYPESAFE_API_KEY` credential
   (`docs/configuration-and-security.md`, BIT-1013).

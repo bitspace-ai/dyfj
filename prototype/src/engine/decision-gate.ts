@@ -1,24 +1,7 @@
 /**
- * The shadow decision hooks (decision-gate spec section 5): the bounded state
- * packet a decision model is asked about, the initial question vectors, and
- * the fail-open runner that evaluates them without ever changing a turn.
- *
- * Shadow mode is one-directional. The engine hands this module the turn's
- * state and a configured `DecisionGate`; the module builds a redacted state
- * packet, asks the gate, and writes one `decision_evaluated` event. Nothing
- * here reads a gate answer back into routing, tools, messages or the turn's
- * exit status: a gate that times out, errors or is cancelled leaves the turn
- * exactly as it was, with an error event as the only trace. An aborted turn
- * skips the hook without recording anything, because a cancelled turn owes
- * the log no evaluation.
- *
- * Redaction is structural, not filter-shaped. The packet is constructed only
- * from fields that are already argument-free and result-free: the active
- * model, transcript token figures, bounded message prefixes, the turn's own
- * `recentToolCalls` (command id, step, outcome) and its scrubbed
- * `lastStepFailure`. The in-memory tool history - which can hold unredacted
- * payloads - is never read, and no raw tool result or argument appears in a
- * packet or in an event's `content`.
+ * Shadow evaluations record measurements independently of the turn's decisions.
+ * The packet projects conversation text and tool metadata for the external
+ * backend. The event stores the packet's digest and the evaluation outcome.
  */
 import { createHash } from "node:crypto";
 import {
@@ -29,13 +12,13 @@ import {
 } from "../contract/mod.ts";
 import type { WorkbenchMessage } from "../providers/mod.ts";
 import { generateSpanId, generateULID, sanitizeBoundaryText } from "../kernel/mod.ts";
-import { clipToUtf8Bytes } from "../kernel/mod.ts";
+import { CONVERSATION_SUMMARY_MARKER } from "../context/mod.ts";
 import { decisionEvaluatedEvent } from "../store/events/builders.ts";
 import type { EventInsert } from "../store/generated/rows.ts";
 import { classifyErrorKind } from "./errors.ts";
 import { writeMaybe } from "./event-writes.ts";
 import type { RoutedTurn } from "./routed-turn.ts";
-import { commitEvent, type TurnState } from "./turn-state.ts";
+import { commitEvent, type TurnSession, type TurnState } from "./turn-state.ts";
 
 export type { DecisionGateServices } from "./runtime-types.ts";
 import type { DecisionGateServices } from "./runtime-types.ts";
@@ -64,19 +47,18 @@ export interface DecisionStatePacket {
 
 /** The bounded prefix carried for the turn's current user prompt. */
 const PROMPT_PREFIX_BYTES = 4 * 1024;
-/** How many recent conversation turns the packet summarizes. */
-const RECENT_TURNS = 3;
+/** Number of recent transcript messages sampled for the packet. */
+const RECENT_MESSAGES = 3;
 /** The bounded prefix carried for each recent conversation message. */
 const RECENT_MESSAGE_BYTES = 512;
-/** Per-message share of the ceiling when the packet must shrink to fit. */
-const SHRINK_DIVISOR = 4;
 
 /**
  * `text` as a sanitized bounded prefix, or undefined when it holds no
  * non-whitespace content.
  */
 function boundedPrefix(text: string, maxBytes: number): string | undefined {
-  const sanitized = sanitizeBoundaryText(text, maxBytes).trim();
+  if (maxBytes === 0) return undefined;
+  const sanitized = sanitizeBoundaryText(text.slice(0, maxBytes), maxBytes).trim();
   return sanitized === "" ? undefined : sanitized;
 }
 
@@ -85,8 +67,12 @@ function recentTurnsSummary(
   conversation: readonly WorkbenchMessage[],
   maxBytes: number,
 ): Array<{ role: string; prefix?: string }> {
-  return conversation.slice(-RECENT_TURNS).map((message) => {
-    const prefix = boundedPrefix(message.content, maxBytes);
+  return conversation.slice(-RECENT_MESSAGES).map((message) => {
+    // A pinned compression summary can contain older tool output.
+    const metadataOnly = message.role === "tool" ||
+      (message.role === "assistant" && (message.toolCalls?.length ?? 0) > 0) ||
+      message.content.startsWith(CONVERSATION_SUMMARY_MARKER);
+    const prefix = metadataOnly ? undefined : boundedPrefix(message.content, maxBytes);
     return {
       role: message.role,
       ...(prefix === undefined ? {} : { prefix }),
@@ -96,20 +82,15 @@ function recentTurnsSummary(
 
 /** The `estimated_transcript_tokens` field: the engine's 4-char estimate. */
 function estimatedTranscriptTokens(
-  state: TurnState,
   conversation: readonly WorkbenchMessage[],
 ): number {
-  const characters = state.session.prompt.length +
-    conversation.reduce((total, message) => total + message.content.length, 0);
+  const characters = conversation.reduce((total, message) => total + message.content.length, 0);
   return Math.ceil(characters / 4);
 }
 
 /**
- * Build the bounded state packet for one hook point. Pure over its inputs:
- * it reads the turn state's already-redacted fields and nothing else. The
- * serialized packet is clipped to `maxStateBytes` on a UTF-8 character
- * boundary, and the digest is computed over the final bytes, so the digest
- * always matches what the gate receives.
+ * Shrink optional fields before serializing so the byte ceiling preserves
+ * valid JSON, even when escaping expands the message prefixes.
  */
 export function buildDecisionStatePacket(input: {
   readonly hookPoint: DecisionHookPoint;
@@ -123,25 +104,13 @@ export function buildDecisionStatePacket(input: {
   readonly signals?: ToolStepShadowSignals;
 }): DecisionStatePacket {
   const { state } = input;
-  const perMessageBytes = Math.max(
-    64,
-    Math.floor(input.maxStateBytes / SHRINK_DIVISOR),
-  );
   const fields: Record<string, unknown> = {
     hook_point: input.hookPoint,
     active_model_slug: state.selectedForEvents?.slug ?? null,
     active_model_tier: state.selectedForReceipt?.tier ?? null,
     mode: "shadow",
-    estimated_transcript_tokens: estimatedTranscriptTokens(
-      state,
-      input.conversation,
-    ),
+    estimated_transcript_tokens: estimatedTranscriptTokens(input.conversation),
     context_window: input.contextWindow ?? null,
-    last_user_prompt: boundedPrefix(state.session.prompt, PROMPT_PREFIX_BYTES),
-    recent_turns_summary: recentTurnsSummary(
-      input.conversation,
-      perMessageBytes,
-    ),
     recent_tool_calls: state.recentToolCalls.map((call) => ({
       step: call.step,
       commandId: call.commandId,
@@ -151,7 +120,6 @@ export function buildDecisionStatePacket(input: {
       ? null
       : {
         commandId: state.lastStepFailure.commandId,
-        reason: state.lastStepFailure.reason,
         refused: state.lastStepFailure.refused,
       },
   };
@@ -164,13 +132,30 @@ export function buildDecisionStatePacket(input: {
       step_error_count: input.signals.stepErrorCount,
     };
   }
-  const full = JSON.stringify(fields);
-  const clipped = clipToUtf8Bytes(full, input.maxStateBytes) ?? full;
-  return {
-    state: clipped,
-    state_sha256: createHash("sha256").update(clipped, "utf8").digest("hex"),
-    state_bytes: new TextEncoder().encode(clipped).byteLength,
-  };
+  let textBudget = PROMPT_PREFIX_BYTES;
+  for (;;) {
+    const packet = JSON.stringify({
+      ...fields,
+      last_user_prompt: boundedPrefix(state.session.prompt, textBudget),
+      recent_turns_summary: recentTurnsSummary(input.conversation, Math.min(textBudget, RECENT_MESSAGE_BYTES)),
+    });
+    const bytes = Buffer.byteLength(packet);
+    if (bytes <= input.maxStateBytes) {
+      return {
+        state: packet,
+        state_sha256: createHash("sha256").update(packet, "utf8").digest("hex"),
+        state_bytes: bytes,
+      };
+    }
+    if (textBudget > 0) {
+      textBudget = Math.floor(textBudget / 2);
+    } else if ("recent_tool_calls" in fields) {
+      delete fields["recent_tool_calls"];
+      delete fields["last_step_failure"];
+    } else {
+      throw new RangeError("Decision packet metadata exceeds the byte ceiling");
+    }
+  }
 }
 
 // ─── the initial question vectors ────────────────────────────────────────────
@@ -276,8 +261,8 @@ interface ContentBase {
   mode: "shadow";
   hook_point: DecisionHookPoint;
   question_versions: Record<string, string>;
-  state_sha256: string;
-  state_bytes: number;
+  state_sha256: string | null;
+  state_bytes: number | null;
   active_model: string | null;
   tool_step: number;
 }
@@ -297,7 +282,7 @@ type ErrorContent = ContentBase & {
 function baseContent(
   state: TurnState,
   hookPoint: DecisionHookPoint,
-  packet: DecisionStatePacket,
+  packet: DecisionStatePacket | undefined,
   versions: Readonly<Record<string, string>>,
   toolStep: number,
 ): ContentBase {
@@ -305,8 +290,8 @@ function baseContent(
     mode: "shadow",
     hook_point: hookPoint,
     question_versions: { ...versions },
-    state_sha256: packet.state_sha256,
-    state_bytes: packet.state_bytes,
+    state_sha256: packet?.state_sha256 ?? null,
+    state_bytes: packet?.state_bytes ?? null,
     active_model: state.selectedForEvents?.slug ?? null,
     tool_step: toolStep,
   };
@@ -346,11 +331,8 @@ function decisionEventRow(
 }
 
 /**
- * Build the packet, evaluate it and record the outcome - success or failure -
- * as one best-effort `decision_evaluated` event. Never throws: a gate
- * rejection is the expected failure shape here, recorded as
- * `status: "error"` with the classified error class and nothing of the
- * provider's own text. The caller's turn is untouched whatever happens.
+ * Record packet preparation and backend failures by class. Caller cancellation
+ * ends the evaluation without a decision event.
  */
 export async function runShadowEvaluation(input: {
   readonly services: DecisionGateServices;
@@ -360,31 +342,38 @@ export async function runShadowEvaluation(input: {
   readonly conversation: readonly WorkbenchMessage[];
   readonly contextWindow: number | undefined;
   readonly signals?: ToolStepShadowSignals;
+  readonly signal?: AbortSignal;
 }): Promise<void> {
-  const { services, state, store, hookPoint } = input;
+  const { services, state, store, hookPoint, signal } = input;
+  if (signal?.aborted) return;
   const questions = hookPoint === "pre_turn"
     ? buildPreTurnQuestions()
     : buildPostToolQuestions();
   const versions = hookPoint === "pre_turn"
     ? PRE_TURN_QUESTION_VERSIONS
     : POST_TOOL_QUESTION_VERSIONS;
-  const packet = buildDecisionStatePacket({
-    hookPoint,
-    state,
-    maxStateBytes: services.config.maxStateBytes,
-    contextWindow: input.contextWindow,
-    conversation: input.conversation,
-    ...(input.signals === undefined ? {} : { signals: input.signals }),
-  });
   const toolStep = state.toolSteps;
+  let packet: DecisionStatePacket | undefined;
   let evaluation: DecisionEvaluation;
   try {
-    evaluation = await services.gate.evaluate({
+    packet = buildDecisionStatePacket({
       hookPoint,
-      state: packet.state,
-      questions,
+      state,
+      maxStateBytes: services.config.maxStateBytes,
+      contextWindow: input.contextWindow,
+      conversation: input.conversation,
+      ...(input.signals === undefined ? {} : { signals: input.signals }),
     });
+    evaluation = await services.gate.evaluate({ hookPoint, state: packet.state, questions }, signal);
+    if (
+      evaluation.hookPoint !== hookPoint ||
+      Object.keys(evaluation.answers).length !== Object.keys(questions).length ||
+      Object.entries(questions).some(([key, question]) => evaluation.answers[key]?.type !== question.type)
+    ) {
+      throw new TypeError("Decision evaluation does not match its questions");
+    }
   } catch (error: unknown) {
+    if (signal?.aborted) return;
     // The class label is a fixed literal from the classifier's table, never
     // the error's own message: a provider failure text can quote what it
     // received, and this row must carry no packet content beyond the digest.
@@ -406,6 +395,7 @@ export async function runShadowEvaluation(input: {
     );
     return;
   }
+  if (signal?.aborted) return;
   await writeMaybe(
     () => commitEvent(store, decisionEventRow(
       state,
@@ -437,6 +427,10 @@ export function decisionHookEnabled(
     services.config.hooks.includes(hook);
 }
 
+export function isCompanionDecisionTurn(session: TurnSession): boolean {
+  return !session.isNextWork && !session.usesRepoAskContext && session.workletId === undefined;
+}
+
 /**
  * The `pre_turn` hook: run after the transcript is loaded and before the
  * agent loop starts. Skipped for a cancelled turn, which owes the log no
@@ -448,9 +442,8 @@ export async function runPreTurnShadow(input: {
   readonly store: Parameters<typeof commitEvent>[0];
   readonly conversation: readonly WorkbenchMessage[];
   readonly contextWindow: number | undefined;
-  readonly aborted: boolean;
+  readonly signal?: AbortSignal;
 }): Promise<void> {
-  if (input.aborted) return;
   await runShadowEvaluation({
     services: input.services,
     state: input.state,
@@ -458,6 +451,7 @@ export async function runPreTurnShadow(input: {
     hookPoint: "pre_turn",
     conversation: input.conversation,
     contextWindow: input.contextWindow,
+    ...(input.signal === undefined ? {} : { signal: input.signal }),
   });
 }
 
@@ -468,30 +462,29 @@ export async function runPreTurnShadow(input: {
  */
 export async function decidePostToolShadow(
   turn: RoutedTurn,
+  conversation: readonly WorkbenchMessage[],
   step: {
     readonly allRepeats: boolean;
     readonly approvalDenied: boolean;
-    readonly stepResults: readonly { readonly isError: boolean }[];
   },
+  stepErrorCount: number,
 ): Promise<void> {
   const services = turn.ports.decisionGate;
-  if (!decisionHookEnabled(services, "post_tool")) return;
+  if (!isCompanionDecisionTurn(turn.state.session) || !decisionHookEnabled(services, "post_tool")) return;
   await runPostToolShadow({
     services,
     state: turn.state,
     store: turn.ports.store,
-    conversation: turn.input.conversationMessages ?? [],
+    conversation,
     contextWindow: turn.route.selected.contextWindow,
     signals: {
       toolSteps: turn.state.toolSteps,
       maxToolSteps: turn.state.stepBudget.softLimit,
       allRepeats: step.allRepeats,
       approvalDenied: step.approvalDenied,
-      stepErrorCount: step.stepResults.filter(
-        (summary) => summary.isError,
-      ).length,
+      stepErrorCount,
     },
-    aborted: turn.input.abortSignal?.aborted === true,
+    ...(turn.input.abortSignal === undefined ? {} : { signal: turn.input.abortSignal }),
   });
 }
 
@@ -506,9 +499,8 @@ export async function runPostToolShadow(input: {
   readonly conversation: readonly WorkbenchMessage[];
   readonly contextWindow: number | undefined;
   readonly signals: ToolStepShadowSignals;
-  readonly aborted: boolean;
+  readonly signal?: AbortSignal;
 }): Promise<void> {
-  if (input.aborted) return;
   await runShadowEvaluation({
     services: input.services,
     state: input.state,
@@ -517,5 +509,6 @@ export async function runPostToolShadow(input: {
     conversation: input.conversation,
     contextWindow: input.contextWindow,
     signals: input.signals,
+    ...(input.signal === undefined ? {} : { signal: input.signal }),
   });
 }

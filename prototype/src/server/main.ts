@@ -571,7 +571,7 @@ export interface WorkbenchUnixServer {
  * nothing and evaluates nothing. The TypeSafe backend is the only provider;
  * its endpoint is pinned in the adapter and its credential is read through
  * the boot's `Env` at call time, so a missing `TYPESAFE_API_KEY` degrades to
- * recorded `status: "error"` events, never to a failed turn.
+ * recorded `status: "error"` events.
  */
 function buildDecisionGateServices(
   config: WorkbenchConfig["decisions"],

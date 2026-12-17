@@ -34,6 +34,7 @@ import { completeTurn, failTurn, finalize } from "./finalize.ts";
 import { resolveWorkspaceTrust } from "./workspace-trust.ts";
 import {
   decisionHookEnabled,
+  isCompanionDecisionTurn,
   runPreTurnShadow,
 } from "./decision-gate.ts";
 
@@ -179,11 +180,8 @@ async function runNativeWorkbenchRuntime(
     );
     session.log(`Route:  ${state.routingReason}\n`);
     const messages = await loadTranscript(routed);
-    // The pre_turn shadow hook: companion turns only, never a worklet, and
-    // never when the turn is already cancelled. Shadow mode records the
-    // gate's answers and changes nothing the loop below reads.
     if (
-      !session.isNextWork && !state.session.usesRepoAskContext &&
+      isCompanionDecisionTurn(session) &&
       decisionHookEnabled(ports.decisionGate, "pre_turn")
     ) {
       await runPreTurnShadow({
@@ -192,7 +190,7 @@ async function runNativeWorkbenchRuntime(
         store: ports.store,
         conversation: messages,
         contextWindow: route.selected.contextWindow,
-        aborted: runtimeInput.abortSignal?.aborted === true,
+        ...(runtimeInput.abortSignal === undefined ? {} : { signal: runtimeInput.abortSignal }),
       });
     }
     const outcome = await agentLoop(routed, messages);

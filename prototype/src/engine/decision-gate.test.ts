@@ -20,7 +20,6 @@ import {
   type DecisionAnswer,
   type DecisionEvaluation,
   type DecisionGate,
-  type DecisionHookPoint,
   type DecisionRequest,
   type WorkbenchRuntimeEvent,
 } from "../contract/mod.ts";
@@ -30,7 +29,6 @@ import {
   engineServices,
   type EngineRun,
   eventRows,
-  LOCAL_MODEL,
   runTurn,
 } from "../../testing/builders/engine.ts";
 import type { ScriptedExchange } from "../../testing/fakes/scripted-http-transport.ts";
@@ -42,7 +40,7 @@ import {
   PRE_TURN_QUESTION_VERSIONS,
   type DecisionGateServices,
 } from "./decision-gate.ts";
-import { classifyErrorKind } from "./errors.ts";
+import { formatSummaryMessage } from "../context/mod.ts";
 import { newTurnState, type TurnSession, type TurnState } from "./turn-state.ts";
 import { BudgetTracker } from "../budget/mod.ts";
 import { createCommandRegistry } from "../tools/mod.ts";
@@ -54,6 +52,7 @@ interface StubGateOptions {
   readonly probability?: number;
   /** Make `evaluate` fail with this error instead of answering. */
   readonly failWith?: Error;
+  readonly onEvaluate?: (signal: AbortSignal | undefined) => void;
 }
 
 function stubGate(options: StubGateOptions = {}): DecisionGate & {
@@ -66,15 +65,30 @@ function stubGate(options: StubGateOptions = {}): DecisionGate & {
     requests,
     async evaluate(
       request: DecisionRequest,
+      signal?: AbortSignal,
     ): Promise<DecisionEvaluation> {
       requests.push(request);
+      options.onEvaluate?.(signal);
       if (options.failWith !== undefined) throw options.failWith;
       const answers: Record<string, DecisionAnswer> = {};
-      for (const key of Object.keys(request.questions)) {
-        answers[key] = {
-          type: "predicate",
-          probability: options.probability ?? 0.5,
-        };
+      for (const [key, question] of Object.entries(request.questions)) {
+        switch (question.type) {
+          case "predicate":
+            answers[key] = { type: "predicate", probability: options.probability ?? 0.5 };
+            break;
+          case "score":
+            answers[key] = { type: "score", score: 0 };
+            break;
+          case "choice": {
+            const criteria = Object.keys(question.criteria);
+            answers[key] = {
+              type: "choice",
+              choice: criteria[0],
+              probabilities: Object.fromEntries(criteria.map((item, index) => [item, index === 0 ? 1 : 0])),
+            };
+            break;
+          }
+        }
       }
       return {
         provider: "stub-jev",
@@ -140,6 +154,7 @@ const LIST = (id: string, path = ".") => ({
 interface LoopRun {
   run: EngineRun;
   frames: WorkbenchRuntimeEvent[];
+  decisionResources: string[];
   result?: Awaited<ReturnType<typeof runTurn>>;
   /** null on the success path; the thrown error otherwise. */
   error: unknown;
@@ -152,17 +167,24 @@ async function loopTurn(
     readonly gate?: DecisionGate;
     readonly hooks?: readonly ("pre_turn" | "post_tool")[];
     readonly workbenchInput?: Parameters<typeof runTurn>[1];
+    readonly gateConfig?: Partial<DecisionGateServices["config"]>;
   } = {},
 ): Promise<LoopRun> {
   const { root, dispose } = await tempRoot();
   const run = engineServices(exchanges);
   if (input.gate !== undefined) {
-    withGate(run, gateServices(input.gate, input.hooks ?? [
-      "pre_turn",
-      "post_tool",
-    ]));
+    const services = gateServices(input.gate, input.hooks ?? ["pre_turn", "post_tool"]);
+    withGate(run, { ...services, config: { ...services.config, ...input.gateConfig } });
   }
   const frames: WorkbenchRuntimeEvent[] = [];
+  const decisionResources: string[] = [];
+  const commit = run.store.journal.commit.bind(run.store.journal);
+  mock.method(run.store.journal, "commit", (...args: Parameters<typeof commit>) => {
+    for (const row of args[0].events ?? []) {
+      if (row.event_type === "decision_evaluated") decisionResources.push(String(row.resource));
+    }
+    return commit(...args);
+  });
   try {
     const result = await runTurn(run, {
       prompt: "explore",
@@ -172,9 +194,9 @@ async function loopTurn(
         onRuntimeEvent: (event) => void frames.push(event),
       },
     });
-    return { run, frames, result, error: null };
+    return { run, frames, decisionResources, result, error: null };
   } catch (error) {
-    return { run, frames, error };
+    return { run, frames, decisionResources, error };
   } finally {
     await dispose();
   }
@@ -182,43 +204,14 @@ async function loopTurn(
 
 type EventRow = Record<string, unknown>;
 
-/**
- * The turn's `decision_evaluated` rows, in commit order. `events.bySession`
- * omits the `resource` column (store behavior pinned by the store's own
- * tests), so each row is tagged with the hook point of the request whose
- * state digest it carries - the digest ties a row to its packet, and the
- * packets carry their hook point.
- */
 async function decisionRows(
   run: EngineRun,
   frames: WorkbenchRuntimeEvent[],
-  gate: { requests?: DecisionRequest[] },
 ): Promise<EventRow[]> {
-  const sessionId = frames.find((frame) => frame.type === "sessionStart")
-    ?.sessionId;
+  const sessionId = frames.find((frame) => frame.type === "sessionStart")?.sessionId;
   assert.ok(sessionId !== undefined, "the turn announced its session");
   const rows = await eventRows(run, sessionId) as unknown as EventRow[];
-  const decisions = rows.filter(
-    (row) => row["event_type"] === "decision_evaluated",
-  );
-  const requests = gate.requests ?? [];
-  const hookByDigest = new Map<string, DecisionHookPoint>();
-  for (const request of requests) {
-    hookByDigest.set(
-      createHash("sha256").update(request.state, "utf8").digest("hex"),
-      request.hookPoint,
-    );
-  }
-  return decisions.map((row) => {
-    const content = JSON.parse(String(row["content"])) as Record<
-      string,
-      unknown
-    >;
-    return {
-      ...row,
-      "resource": hookByDigest.get(String(content["state_sha256"])),
-    };
-  });
+  return rows.filter((row) => row["event_type"] === "decision_evaluated");
 }
 
 // ─── the state packet ────────────────────────────────────────────────────────
@@ -277,16 +270,13 @@ function packetTurnState(): TurnState {
   return newTurnState(session, createCommandRegistry());
 }
 
-test("the state packet is byte-bounded and carries no arguments or results", () => {
+test("the state packet includes tool metadata and loop signals", () => {
   const state = packetTurnState();
   state.selectedForEvents = {
     slug: "local-chat",
     provider: "local",
     api: "chat",
   };
-  const giant = "x".repeat(50_000);
-  state.systemPrompt = giant;
-  state.modelPrompt = `${giant} END`;
   state.recentToolCalls = [{
     step: 1,
     commandId: "read_file",
@@ -302,7 +292,7 @@ test("the state packet is byte-bounded and carries no arguments or results", () 
     state,
     maxStateBytes: 2_048,
     contextWindow: 32_768,
-    conversation: [{ role: "user", content: giant }],
+    conversation: [{ role: "user", content: "inspect the workspace" }],
     signals: {
       toolSteps: state.toolSteps,
       maxToolSteps: state.session.maxToolSteps,
@@ -335,7 +325,44 @@ test("the state packet is byte-bounded and carries no arguments or results", () 
     approval_denied: false,
     step_error_count: 0,
   });
-  assert.ok(!packet.state.includes("x".repeat(10_000)));
+});
+
+test("shadow packets omit replayed tool text and compressed transcript summaries", () => {
+  for (const hookPoint of ["pre_turn", "post_tool"] as const) {
+    const state = packetTurnState();
+    const packet = buildDecisionStatePacket({
+      hookPoint,
+      state,
+      maxStateBytes: 16_384,
+      contextWindow: undefined,
+      conversation: [
+        formatSummaryMessage("compression-sentinel"),
+        {
+          role: "assistant",
+          content: "tool-call-text-sentinel",
+          toolCalls: [{ id: "c1", name: "read_file", arguments: { path: "argument-sentinel" } }],
+        },
+        { role: "tool", toolCallId: "c1", name: "read_file", content: "result-sentinel" },
+      ],
+    });
+    assert.ok(!packet.state.includes("sentinel"));
+  }
+});
+
+test("the smallest packet ceiling preserves valid JSON with escaping and multibyte text", () => {
+  const giant = ('"\\😀').repeat(4096);
+  const state = packetTurnState();
+  const packet = buildDecisionStatePacket({
+    hookPoint: "pre_turn",
+    state: { ...state, session: { ...state.session, prompt: giant } },
+    maxStateBytes: 1024,
+    contextWindow: undefined,
+    conversation: [{ role: "user", content: giant }],
+  });
+  const content = JSON.parse(packet.state);
+  assert.equal(content.hook_point, "pre_turn");
+  assert.ok(packet.state_bytes <= 1024);
+  assert.equal(packet.state_bytes, Buffer.byteLength(packet.state));
 });
 
 test("pre_turn packets carry no loop signals", () => {
@@ -379,7 +406,7 @@ test("question versions are deterministic sha256 digests per question", () => {
 
 test("a configured turn records pre_turn and post_tool shadow evaluations", async () => {
   const gate = stubGate();
-  const { run, frames, result, error } = await loopTurn([
+  const { run, frames, decisionResources, result, error } = await loopTurn([
     toolReply([LIST("c1")]),
     chatReply({ content: "done exploring" }),
   ], { gate });
@@ -399,11 +426,10 @@ test("a configured turn records pre_turn and post_tool shadow evaluations", asyn
     "escalate_now",
     "loop_stalled",
   ]);
-  const rows = await decisionRows(run, frames, gate);
+  const rows = await decisionRows(run, frames);
   assert.equal(rows.length, 2);
-  const pre = rows.find((row) => row["resource"] === "pre_turn");
-  const post = rows.find((row) => row["resource"] === "post_tool");
-  assert.ok(pre !== undefined && post !== undefined);
+  const [pre, post] = rows;
+  assert.deepEqual(decisionResources, ["pre_turn", "post_tool"]);
   for (const row of [pre, post]) {
     assert.equal(row["provider"], "stub-jev");
     assert.equal(row["model_id"], "stub-model");
@@ -449,12 +475,10 @@ test("a configured turn records pre_turn and post_tool shadow evaluations", asyn
     );
     assert.equal(content["state_bytes"], Buffer.byteLength(request.state));
   }
-  assert.deepEqual(preContent["answers"], {
-    blast_radius: { type: "predicate", probability: 0.5 },
-    missing_spec: { type: "predicate", probability: 0.5 },
-    needs_frontier: { type: "predicate", probability: 0.5 },
-    suggested_lane: { type: "predicate", probability: 0.5 },
-  });
+  const answers = preContent["answers"] as Record<string, DecisionAnswer>;
+  assert.equal(answers.blast_radius.type, "score");
+  assert.equal(answers.suggested_lane.type, "choice");
+  assert.deepEqual(answers.missing_spec, { type: "predicate", probability: 0.5 });
 });
 
 test("a failing gate records error events and leaves the turn untouched", async () => {
@@ -473,7 +497,7 @@ test("a failing gate records error events and leaves the turn untouched", async 
   assert.equal(shadowed.result?.text, ok.result?.text);
   assert.deepStrictEqual(shadowed.result?.stopReason, ok.result?.stopReason);
   assert.deepStrictEqual(shadowed.result?.agent, ok.result?.agent);
-  const rows = await decisionRows(shadowed.run, shadowed.frames, gate);
+  const rows = await decisionRows(shadowed.run, shadowed.frames);
   assert.equal(rows.length, 2);
   for (const row of rows) {
     const content = JSON.parse(String(row["content"])) as Record<
@@ -491,36 +515,108 @@ test("a failing gate records error events and leaves the turn untouched", async 
     assert.equal(row["tokens_output"], "");
     assert.equal(row["duration_ms"], "");
   }
-  void classifyErrorKind;
 });
 
-test("an unconfigured turn makes zero gate calls and writes zero events", async () => {
+test("a turn without a gate writes no decision events", async () => {
   const { run, frames } = await loopTurn([
     toolReply([LIST("c1")]),
     chatReply({ content: "done exploring" }),
   ]);
-  const rows = await decisionRows(run, frames, { requests: [] });
+  const rows = await decisionRows(run, frames);
   assert.equal(rows.length, 0);
 });
 
 test("hooks outside the configured list are not evaluated", async () => {
   const gate = stubGate();
-  const { run, frames } = await loopTurn([
+  const { run, frames, decisionResources } = await loopTurn([
     toolReply([LIST("c1")]),
     chatReply({ content: "done exploring" }),
   ], { gate, hooks: ["post_tool"] });
   assert.equal(gate.requests.length, 1);
   assert.equal(gate.requests[0].hookPoint, "post_tool");
-  const rows = await decisionRows(run, frames, gate);
+  const rows = await decisionRows(run, frames);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].resource, "post_tool");
+  assert.deepEqual(decisionResources, ["post_tool"]);
 });
 
-// Keep every import honest.
-export type { DecisionGateServices };
-void mock;
-void enginePorts;
-void LOCAL_MODEL;
-void join;
-void tempRoot;
-void withGate;
+test("both hooks use the loaded transcript without exposing replayed tool results", async () => {
+  const gate = stubGate();
+  const { error, result } = await loopTurn([
+    toolReply([LIST("c2")]),
+    chatReply({ content: "done exploring" }),
+  ], {
+    gate,
+    workbenchInput: {
+      conversationMessages: [
+        { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "read_file", arguments: {} }] },
+        { role: "tool", toolCallId: "c1", name: "read_file", content: "replayed-result-sentinel" },
+        { role: "assistant", content: "ordinary prior reply" },
+      ],
+    },
+  });
+  assert.equal(error, null);
+  assert.equal(result?.text, "done exploring");
+  assert.equal(gate.requests.length, 2);
+  for (const request of gate.requests) {
+    assert.ok(request.state.includes("ordinary prior reply"));
+    assert.ok(!request.state.includes("replayed-result-sentinel"));
+  }
+});
+
+test("packet preparation failure is fail-open and records no packet digest", async () => {
+  const gate = stubGate();
+  const { run, frames, result } = await loopTurn([chatReply({ content: "done" })], {
+    gate,
+    hooks: ["pre_turn"],
+    gateConfig: { maxStateBytes: 1 },
+  });
+  assert.equal(result?.text, "done");
+  assert.deepEqual(gate.requests, []);
+  const [row] = await decisionRows(run, frames);
+  const content = JSON.parse(String(row.content));
+  assert.equal(content.status, "error");
+  assert.equal(content.state_sha256, null);
+  assert.equal(content.state_bytes, null);
+});
+
+test("disabled and empty-hook configurations make no evaluations", async () => {
+  for (const gateConfig of [{ mode: "off" }, { hooks: [] }] as const) {
+    const gate = stubGate();
+    const { result, decisionResources } = await loopTurn(
+      [chatReply({ content: "done" })],
+      { gate, gateConfig },
+    );
+    assert.equal(result?.text, "done");
+    assert.deepEqual(gate.requests, []);
+    assert.deepEqual(decisionResources, []);
+  }
+});
+
+test("cancellation during evaluation reaches the backend and writes no event", async () => {
+  const controller = new AbortController();
+  const gate = stubGate({
+    onEvaluate(signal) {
+      assert.equal(signal, controller.signal);
+      controller.abort();
+    },
+  });
+  const { run, frames, decisionResources } = await loopTurn(
+    [chatReply({ content: "done" })],
+    { gate, workbenchInput: { abortSignal: controller.signal } },
+  );
+  assert.equal(gate.requests.length, 1);
+  assert.deepEqual(decisionResources, []);
+  assert.deepEqual(await decisionRows(run, frames), []);
+});
+
+test("repo ask turns skip both shadow hooks", async () => {
+  const gate = stubGate();
+  const { result, error, decisionResources } = await loopTurn([
+    toolReply([LIST("c1")]),
+    chatReply({ content: "done exploring" }),
+  ], { gate, workbenchInput: { mode: "ask" } });
+  assert.equal(error, null);
+  assert.equal(result?.text, "done exploring");
+  assert.deepEqual(gate.requests, []);
+  assert.deepEqual(decisionResources, []);
+});
