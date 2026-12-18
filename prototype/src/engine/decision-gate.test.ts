@@ -155,6 +155,7 @@ interface LoopRun {
   run: EngineRun;
   frames: WorkbenchRuntimeEvent[];
   decisionResources: string[];
+  decisionApis: Array<string | null>;
   result?: Awaited<ReturnType<typeof runTurn>>;
   /** null on the success path; the thrown error otherwise. */
   error: unknown;
@@ -178,10 +179,14 @@ async function loopTurn(
   }
   const frames: WorkbenchRuntimeEvent[] = [];
   const decisionResources: string[] = [];
+  const decisionApis: Array<string | null> = [];
   const commit = run.store.journal.commit.bind(run.store.journal);
   mock.method(run.store.journal, "commit", (...args: Parameters<typeof commit>) => {
     for (const row of args[0].events ?? []) {
-      if (row.event_type === "decision_evaluated") decisionResources.push(String(row.resource));
+      if (row.event_type === "decision_evaluated") {
+        decisionResources.push(String(row.resource));
+        decisionApis.push(row.api ?? null);
+      }
     }
     return commit(...args);
   });
@@ -194,9 +199,9 @@ async function loopTurn(
         onRuntimeEvent: (event) => void frames.push(event),
       },
     });
-    return { run, frames, decisionResources, result, error: null };
+    return { run, frames, decisionResources, decisionApis, result, error: null };
   } catch (error) {
-    return { run, frames, decisionResources, error };
+    return { run, frames, decisionResources, decisionApis, error };
   } finally {
     await dispose();
   }
@@ -499,12 +504,15 @@ test("a failing gate records error events and leaves the turn untouched", async 
   assert.deepStrictEqual(shadowed.result?.agent, ok.result?.agent);
   const rows = await decisionRows(shadowed.run, shadowed.frames);
   assert.equal(rows.length, 2);
+  assert.deepEqual(shadowed.decisionApis, ["systemone", "systemone"]);
   for (const row of rows) {
     const content = JSON.parse(String(row["content"])) as Record<
       string,
       unknown
     >;
     assert.equal(content["status"], "error");
+    assert.equal(row["provider"], "stub-jev");
+    assert.equal(row["model_id"], "stub-model");
     // The stub's failure is a plain Error: the class column carries the
     // fixed classifier label, never the provider's own message.
     assert.equal(row["provider_error_class"], "Error");

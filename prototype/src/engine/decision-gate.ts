@@ -299,6 +299,7 @@ function baseContent(
 
 /** The event row for one evaluation outcome. */
 function decisionEventRow(
+  services: DecisionGateServices,
   state: TurnState,
   hookPoint: DecisionHookPoint,
   content: OkContent | ErrorContent,
@@ -318,9 +319,9 @@ function decisionEventRow(
     resource: hookPoint,
     authz_basis: "system",
     ...session.authnEventFields,
-    model_id: evaluation?.model ?? null,
-    provider: evaluation?.provider ?? null,
-    api: evaluation === undefined ? null : "systemone",
+    model_id: evaluation?.model ?? services.gate.model,
+    provider: evaluation?.provider ?? services.gate.provider,
+    api: "systemone",
     tokens_input: evaluation?.usage.inputTokens ?? null,
     tokens_output: evaluation?.usage.outputTokens ?? null,
     cost_total: evaluation?.usage.costUsd ?? null,
@@ -380,6 +381,7 @@ export async function runShadowEvaluation(input: {
     const errorClass = classifyErrorKind(error);
     await writeMaybe(
       () => commitEvent(store, decisionEventRow(
+        services,
         state,
         hookPoint,
         {
@@ -398,6 +400,7 @@ export async function runShadowEvaluation(input: {
   if (signal?.aborted) return;
   await writeMaybe(
     () => commitEvent(store, decisionEventRow(
+      services,
       state,
       hookPoint,
       {

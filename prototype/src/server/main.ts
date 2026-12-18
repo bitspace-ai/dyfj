@@ -577,24 +577,18 @@ function buildDecisionGateServices(
   config: WorkbenchConfig["decisions"],
   env: Env,
   policy?: RuntimePolicy,
+  http?: HttpTransport,
 ): DecisionGateServices | undefined {
-  if (
-    config === null || config.mode !== "shadow" ||
-    (config.hooks.length === 0)
-  ) {
-    return undefined;
-  }
+  if (config === null || config.mode !== "shadow" || config.hooks.length === 0) return undefined;
+  const delegate = http === undefined ? undefined : (input: string | URL | Request, init?: RequestInit) =>
+    http(input instanceof Request ? input.url : String(input), init ?? {});
   return {
     config,
     gate: createTypeSafeJevGate(
       { model: config.model, timeoutMs: config.timeoutMs },
       // The boot's egress policy gates the pinned endpoint like every other
       // provider call; the adapter reads the credential through `env`.
-      {
-        fetch: guardedFetch(policy ?? baseRuntimePolicy()),
-        env,
-        clock: systemClock,
-      },
+      { fetch: guardedFetch(policy ?? baseRuntimePolicy(), delegate), env, clock: systemClock },
     ),
   };
 }
@@ -716,6 +710,7 @@ export async function serveWorkbenchUnix(
         options.engineConfig?.decisions ?? null,
         options.env ?? processEnv,
         options.policy,
+        options.http,
       ),
     );
   const lifetime = new RuntimeLifetime({
