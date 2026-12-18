@@ -26,6 +26,43 @@ describe("buildAcpRuntimeGrounding", () => {
     assert.doesNotMatch(text, /External MCP servers/);
   });
 
+  it("documents host-credential isolation and local continuation under the isolated runner HOME", () => {
+    for (const isDispatchedChild of [false, true]) {
+      const text = buildAcpRuntimeGrounding({ isDispatchedChild });
+      assert.ok(Buffer.byteLength(text, "utf8") <= MAX_ACP_RUNTIME_GROUNDING_BYTES);
+      assert.match(text, /`~` points to the runner HOME/);
+      assert.match(text, /~\/\.ssh/);
+      assert.match(text, /SSH_AUTH_SOCK/);
+      assert.match(text, /keychain/);
+      assert.match(text, /outside a network sandbox/);
+      assert.match(text, /stderr/);
+      assert.match(text, /unavailable remote check/);
+    }
+  });
+
+  it("fits a loaded root turn with all tool groups and 16 MCP servers within the 4,096-byte cap without trimming", () => {
+    const servers = Array.from({ length: MAX_GROUNDING_MCP_SERVERS }, (_, i) => {
+      const server = `server_${String(i).padStart(2, "0")}`;
+      return { name: `mcp_${server}_call`, commandId: `mcp.${server}.call` };
+    });
+    const text = buildAcpRuntimeGrounding({
+      bridgedTools: [
+        { name: "dispatch_start", commandId: "dispatch/start" },
+        { name: "dispatch_wait", commandId: "dispatch/wait" },
+        { name: "dispatch_read", commandId: "dispatch/read" },
+        { name: "dispatch_send", commandId: "dispatch/send" },
+        { name: "gate_start", commandId: "gate/start" },
+        { name: "gate_wait", commandId: "gate/wait" },
+        { name: "gate_cancel", commandId: "gate/cancel" },
+        { name: "git", commandId: "git" },
+        ...servers,
+      ],
+    });
+    assert.ok(Buffer.byteLength(text, "utf8") <= MAX_ACP_RUNTIME_GROUNDING_BYTES);
+    assert.match(text, /`server_15` \(`mcp_server_15_\*`\)/);
+    assert.doesNotMatch(text, /and \d+ more/);
+  });
+
   it("includes only the bridged tool groups actually attached for the turn", () => {
     const text = buildAcpRuntimeGrounding({
       bridgedTools: [
