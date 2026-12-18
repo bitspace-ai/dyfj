@@ -932,8 +932,8 @@ Full revision history of the root `README.md` operating context. Code and behavi
 - 2026-12-10 - The configuration guide and schema README document migration
   033, the `decisionEvaluatedEvent` builder, and the producer conventions for
   completed and failed evaluations. The schema requires a non-NULL `resource`
-  and permits NULL `content`. Engine hooks for recording evaluations are
-  follow-up work.
+  and permits NULL `content`. (The engine hooks that record evaluations
+  landed later; see the 2026-12-14 entry.)
 - 2026-12-10 - Section 1's decision-record runtime status now describes the
   tool-call path's planner as it stands: one planner
   (`tools/decide-tool-call.ts`) reads the session's grant registry once, builds
@@ -946,3 +946,8 @@ Full revision history of the root `README.md` operating context. Code and behavi
   version in the `codex-chatgpt` route documentation from `2.12.1` to `2.14.1`
   (lockfile resolving `@openai/codex` to `0.177.3`), while preserving the
   historical `2.5.0` maintainer acceptance records (BIT-1060).
+- 2026-12-14 - The configuration guide now describes the shadow decision-gate
+  engine hooks: what `[decisions] mode = "shadow"` evaluates and records, the
+  packet's size and content limits, fail-open recording, and the prompt and
+  conversation excerpts sent to TypeSafe
+  (`docs/configuration-and-security.md`, BIT-1013).

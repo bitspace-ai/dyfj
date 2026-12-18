@@ -45,6 +45,7 @@ import {
   StepLimitHandoffIncompleteError,
   ToolStepLimitConclusionError,
 } from "./errors.ts";
+import { decidePostToolShadow } from "./decision-gate.ts";
 import { writeMaybe } from "./event-writes.ts";
 import { writeStepBudgetEvent, stepBudgetRecord } from "./step-budget-events.ts";
 import {
@@ -156,7 +157,7 @@ export async function agentLoop(
       break;
     }
     const progressed = noteToolProgress(state, step, progressSeen, seenToolCalls);
-    await decideStepBudget(turn, step, progressed);
+    await decideStepBudget(turn, messages, step, progressed);
     result = await followUp(turn, result, messages, step, streaming);
     captureTurnState(state, result);
     result = abortedIfCancelled(turn, result);
@@ -323,16 +324,15 @@ function noteToolProgress(
  */
 async function decideStepBudget(
   turn: RoutedTurn,
+  messages: readonly WorkbenchMessage[],
   step: ToolStep,
   progressed: boolean,
 ): Promise<void> {
   const { state, input } = turn;
-  const { session } = state;
-  const budget = state.stepBudget;
-  // A step whose every call failed is not forward progress, even though the
-  // runaway guard counts a new failed call as a new call.
-  const productive = progressed &&
-    !step.stepResults.every((result) => failedToolResult(result));
+  const { session, stepBudget: budget } = state;
+  const stepErrorCount = step.stepResults.filter(failedToolResult).length;
+  await decidePostToolShadow(turn, messages, step, stepErrorCount);
+  const productive = progressed && stepErrorCount < step.stepResults.length;
   const decision = budget.decide({
     step: state.toolSteps,
     productive,

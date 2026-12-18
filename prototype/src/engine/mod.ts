@@ -56,6 +56,7 @@ export {
 } from "./build-context.ts";
 export { agentLoop, toolStepToMessages } from "./agent-loop.ts";
 export { runWorkbenchRuntime } from "./native-runner.ts";
+export { type DecisionGateServices } from "./decision-gate.ts";
 export {
   catalogListing,
   catalogModelRow,

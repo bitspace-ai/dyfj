@@ -11,6 +11,14 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Shadow decision-gate engine hooks (BIT-1013).** With `[decisions]`
+  enabled in shadow mode, companion turns ask built-in questions at
+  `pre_turn` and `post_tool` and record outcomes as `decision_evaluated` events.
+  The bounded JSON packet includes model and transcript statistics, selected
+  conversation prefixes, tool metadata, and post-tool loop signals. Tool
+  messages, assistant tool-call messages, and compression summaries contribute
+  roles only. Evaluations record errors by class and leave routing and tool
+  decisions unchanged. The backend receives turn cancellation.
 - Every native and bridged tool call now writes a `policy_decision` event
   before its `tool_call` event: one record of what was asked, what decided
   it, and what the operator answered, projecting the decision contract onto
@@ -82,7 +90,8 @@ README are tracked separately in its Revision history section.
 - **The `decision_evaluated` event type.** The store can persist the outcome
   of a decision gate's typed questions about a turn. The intended use is to
   calibrate thresholds against recorded answers before using them to route
-  turns. Engine hooks for recording evaluations are follow-up work.
+  turns. The engine hooks that record evaluations landed with the shadow
+  decision-gate hooks above.
   The schema change is one enum value and no new table
   (`schema/migrations/033_events_decision_evaluated.sql`, folded into
   `schema/current/001_structure.sql`; `prototype/src/store/generated/rows.ts`

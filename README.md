@@ -657,6 +657,11 @@ Document revisions only (code and behavior changes live in [CHANGELOG.md](CHANGE
   finished evidence, carrying the arguments' digest and declared scoping
   values only and falling back to the contract's no-digest and empty-scope
   forms when an argument is not plain data (BIT-1006).
+- 2026-12-14 - The operational reference now covers the shadow decision-gate
+  engine hooks (`[decisions] mode = "shadow"`): size-bounded state
+  packets, `pre_turn`/`post_tool` evaluation, fail-open recording, and the
+  TypeSafe egress and `TYPESAFE_API_KEY` credential
+  (`docs/configuration-and-security.md`, BIT-1013).
 - 2026-12-10 - Updated Section 1 to identify ACP permission requests as the
   first runtime producer of `policy_decision` events (BIT-1007).
 - 2026-12-10 - Section 1's decision-record runtime status now describes the

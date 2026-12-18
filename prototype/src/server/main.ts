@@ -24,7 +24,11 @@ import { codexExtraPathReporter } from "../codex-runner-bin.ts";
 
 import { dirname } from "node:path";
 import process from "node:process";
-import type { HttpTransport, WorkbenchModel } from "../providers/mod.ts";
+import {
+  createTypeSafeJevGate,
+  type HttpTransport,
+  type WorkbenchModel,
+} from "../providers/mod.ts";
 import {
   checkColumnsAtBoot,
   countWorkbenchSessionEvents,
@@ -63,6 +67,7 @@ import {
   baseRuntimePolicy,
   type CodeFingerprint,
   codeFingerprint,
+  guardedFetch,
   type DispatchConfig,
   type Env,
   loadConfig,
@@ -83,8 +88,10 @@ import {
   WorkspaceProfiles,
   workspaceProfilePrograms,
 } from "../config/mod.ts";
+import { systemClock } from "../kernel/mod.ts";
 import { summarizeError, type WorkbenchSessionEvent } from "../contract/mod.ts";
 import {
+  type DecisionGateServices,
   type ExternalAgentRunner,
   loadModelCatalog,
   runWorkbenchRuntime,
@@ -253,6 +260,7 @@ export interface WorkbenchUnixServerOptions {
       | "openRouterConfig"
       | "compressionTriggerTokens"
       | "operatorInstructions"
+      | "decisions"
     >
   >;
   /** Process-owned ACP warm-session map. Created by the server when omitted. */
@@ -481,6 +489,7 @@ function composeTurnRuntime(
   http?: HttpTransport,
   gate?: GateRuntimePorts,
   workspaceConfig?: WorkspaceProfiles,
+  decisionGate?: DecisionGateServices,
 ): TurnRuntime {
   const reportExtraPathDropped = codexExtraPathReporter(line => console.error(line));
   const externalAgentRunner: ExternalAgentRunner = {
@@ -535,6 +544,7 @@ function composeTurnRuntime(
         }),
       ...(dispatch === undefined ? {} : { dispatch }),
       ...(gate === undefined ? {} : { gate }),
+      ...(decisionGate === undefined ? {} : { decisionGate }),
       ...(workspaceConfig === undefined ? {} : { workspaceConfig }),
       externalAgentRunner,
       ...(env === undefined ? {} : { env }),
@@ -552,6 +562,35 @@ export interface WorkbenchUnixServer {
    */
   startHeadlessTurn: HeadlessTurns["start"];
   close(options?: { disconnectPeers?: boolean }): Promise<void>;
+}
+
+/**
+ * The shadow decision gate for the engine, composed once at boot from the
+ * resolved `[decisions]` config: absent when the section is unset,
+ * `mode = "off"`, or no hook is enabled, so a boot without the section pays
+ * nothing and evaluates nothing. The TypeSafe backend is the only provider;
+ * its endpoint is pinned in the adapter and its credential is read through
+ * the boot's `Env` at call time, so a missing `TYPESAFE_API_KEY` degrades to
+ * recorded `status: "error"` events.
+ */
+function buildDecisionGateServices(
+  config: WorkbenchConfig["decisions"],
+  env: Env,
+  policy?: RuntimePolicy,
+  http?: HttpTransport,
+): DecisionGateServices | undefined {
+  if (config === null || config.mode !== "shadow" || config.hooks.length === 0) return undefined;
+  const delegate = http === undefined ? undefined : (input: string | URL | Request, init?: RequestInit) =>
+    http(input instanceof Request ? input.url : String(input), init ?? {});
+  return {
+    config,
+    gate: createTypeSafeJevGate(
+      { model: config.model, timeoutMs: config.timeoutMs },
+      // The boot's egress policy gates the pinned endpoint like every other
+      // provider call; the adapter reads the credential through `env`.
+      { fetch: guardedFetch(policy ?? baseRuntimePolicy(), delegate), env, clock: systemClock },
+    ),
+  };
 }
 
 function buildDispatchService(
@@ -667,6 +706,12 @@ export async function serveWorkbenchUnix(
       options.http,
       options.gate,
       options.workspaceConfig,
+      buildDecisionGateServices(
+        options.engineConfig?.decisions ?? null,
+        options.env ?? processEnv,
+        options.policy,
+        options.http,
+      ),
     );
   const lifetime = new RuntimeLifetime({
     autostarted: options.autostarted === true,

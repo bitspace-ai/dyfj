@@ -1,4 +1,5 @@
 import type { GateRuntimePorts } from "../tools/mod.ts";
+import type { DecisionGateServices } from "./runtime-types.ts";
 /**
  * The engine-owned state of one native turn (specs/01-architecture.md §5.1).
  *
@@ -88,6 +89,12 @@ export interface NativeTurnPorts {
   /** The publish tools' config and ticket registry (BIT-786); see `ToolCatalogPorts`. */
   publish?: PublishEnginePorts;
   gate?: GateRuntimePorts;
+  /**
+   * The shadow decision gate and its resolved `[decisions]` config; absent
+   * (no section, `mode = "off"`, or no enabled hooks) nothing is evaluated
+   * and no `decision_evaluated` event is written.
+   */
+  decisionGate?: DecisionGateServices;
   /** The coordinator dispatch tools' service (BIT-907); see `ToolCatalogPorts`. */
   dispatch?: DispatchEnginePorts;
   /** The runtime policy memory recall is checked against; the base when absent. */
