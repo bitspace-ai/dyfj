@@ -942,7 +942,7 @@
           {
             "id": "remote_git",
             "title": "Run Remote Git Operation (host-side, over ssh)",
-            "description": "Run one bounded remote git operation host-side over SSH: `ls-remote` (list remote refs) or `fetch` (sync one remote's remote-tracking refs). Arguments are typed: a configured remote name and, for `ls-remote`, optional ref patterns — never flags, a URL or a refspec. `fetch` updates only `refs/remotes/<remote>/*` (no tags, submodules, `FETCH_HEAD` or local branches) and prunes only with `prune: true`. `push` is unavailable; only ssh remotes are reached, and a config-rewritten endpoint is refused. Uses the operator's own SSH credential source; prefer it over shell git. Always asks.",
+            "description": "Run one bounded remote git operation host-side over SSH: `ls-remote` (list remote refs) or `fetch` (sync one remote's remote-tracking refs). Arguments are typed: a configured remote name and, for `ls-remote`, optional ref patterns — never flags, a URL or a refspec. `fetch` updates only `refs/remotes/<remote>/*` (no tags, submodules, `FETCH_HEAD` or local branches) and prunes only with `prune: true`. `push` is unavailable; only ssh remotes are reached, and rewrites detected at resolution time are refused. Uses the operator's own SSH credential source; prefer it over shell git. Always asks.",
             "inputSchema": {
               "type": "object",
               "required": [
@@ -2377,7 +2377,7 @@
           {
             "id": "remote_git",
             "title": "Run Remote Git Operation (host-side, over ssh)",
-            "description": "Run one bounded remote git operation host-side over SSH: `ls-remote` (list remote refs) or `fetch` (sync one remote's remote-tracking refs). Arguments are typed: a configured remote name and, for `ls-remote`, optional ref patterns — never flags, a URL or a refspec. `fetch` updates only `refs/remotes/<remote>/*` (no tags, submodules, `FETCH_HEAD` or local branches) and prunes only with `prune: true`. `push` is unavailable; only ssh remotes are reached, and a config-rewritten endpoint is refused. Uses the operator's own SSH credential source; prefer it over shell git. Always asks.",
+            "description": "Run one bounded remote git operation host-side over SSH: `ls-remote` (list remote refs) or `fetch` (sync one remote's remote-tracking refs). Arguments are typed: a configured remote name and, for `ls-remote`, optional ref patterns — never flags, a URL or a refspec. `fetch` updates only `refs/remotes/<remote>/*` (no tags, submodules, `FETCH_HEAD` or local branches) and prunes only with `prune: true`. `push` is unavailable; only ssh remotes are reached, and rewrites detected at resolution time are refused. Uses the operator's own SSH credential source; prefer it over shell git. Always asks.",
             "inputSchema": {
               "type": "object",
               "required": [

@@ -19,7 +19,7 @@
  *   refspec. The URL comes from the repository's own `remote.<name>.url`.
  * - **The endpoint is checked, not assumed.** The URL must be an SSH URL, and
  *   `git ls-remote --get-url` must report the same endpoint: a `url.*.insteadOf`
- *   rewrite (repository config a sandboxed command could write) is refused.
+ *   rewrite detected at resolution time is refused.
  *   Only the ssh transport is allowed, so `ext::` and `file://` are refused
  *   whatever a config says.
  * - **`fetch` changes only `<remote>`'s remote-tracking namespace.** The child
@@ -42,8 +42,8 @@
  * Stated limits: the credential source is the operator's explicit setting
  * (`[remote_git] ssh_auth_sock` / `DYFJ_REMOTE_GIT_SSH_AUTH_SOCK`), never an
  * ambient `SSH_AUTH_SOCK`: a runtime forwards no ambient socket into a pane's
- * children, and the socket a pane exported dies with that pane. Unset means
- * host-HOME key files only; a configured path that is not a live Unix socket
+ * children. Without a configured socket, ssh uses the non-agent authentication
+ * allowed by the host ssh configuration. A socket that does not accept connections
  * at call time is refused with a diagnostic naming the setting, never echoed
  * back and never replaced by an ambient socket. The child is host git, like
  * the publish tool, so the operator's own git and ssh configuration is outside
@@ -51,6 +51,7 @@
  */
 
 import { statSync } from "node:fs";
+import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
 import type { Env } from "../../config/mod.ts";
 import { pathFreeReason } from "../../kernel/mod.ts";
@@ -283,12 +284,12 @@ export function isSshRemoteUrl(url: string): boolean {
     if (slash <= 0) return false;
     const authority = rest.slice(0, slash);
     const path = rest.slice(slash + 1);
-    if (path === "") return false;
+    if (path === "" || authority.startsWith("-")) return false;
     const at = authority.lastIndexOf("@");
     const hostPort = at === -1 ? authority : authority.slice(at + 1);
     const colon = hostPort.lastIndexOf(":");
     const host = colon === -1 ? hostPort : hostPort.slice(0, colon);
-    if (host === "") return false;
+    if (!validSshHost(host)) return false;
     if (colon !== -1) {
       const port = hostPort.slice(colon + 1);
       if (!/^[1-9][0-9]{0,4}$/u.test(port) || Number(port) > 65535) return false;
@@ -301,11 +302,15 @@ export function isSshRemoteUrl(url: string): boolean {
   if (colon <= 0) return false;
   const hostPart = url.slice(0, colon);
   const path = url.slice(colon + 1);
-  if (path === "") return false;
+  if (path === "" || path.startsWith(":") || hostPart.startsWith("-")) return false;
   if (hostPart.includes("/") || hostPart.includes("\\")) return false;
   const at = hostPart.lastIndexOf("@");
   const host = at === -1 ? hostPart : hostPart.slice(at + 1);
-  return host !== "";
+  return validSshHost(host);
+}
+
+function validSshHost(host: string): boolean {
+  return /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/u.test(host);
 }
 
 /**
@@ -319,29 +324,28 @@ export interface SshAgentChoice {
   readonly configured?: string;
 }
 
-/**
- * Decide whether a resolved agent value may be forwarded. Only a path that is
- * a Unix socket right now is: a stale path, a regular file or a directory is
- * refused rather than handed to ssh (which would fail with a less clear
- * message), and the diagnostic names it.
- */
-export function checkSshAgent(value: string | undefined): SshAgentChoice {
+/** A socket inode can outlive its listener. Probe without sending agent data. */
+export async function checkSshAgent(value: string | undefined): Promise<SshAgentChoice> {
   if (value === undefined || value === "") return {};
+  const unavailable = { configured: value };
   try {
-    if (statSync(value).isSocket()) return { socket: value, configured: value };
+    if (!statSync(value).isSocket()) return unavailable;
+    return await new Promise<SshAgentChoice>((resolve) => {
+      const socket = createConnection({ path: value });
+      const finish = (available: boolean) => {
+        socket.destroy();
+        resolve(available ? { configured: value, socket: value } : unavailable);
+      };
+      socket.once("connect", () => finish(true));
+      socket.once("error", () => finish(false));
+      socket.setTimeout(500, () => finish(false));
+    });
   } catch {
-    // Missing or unreadable: configured but unusable.
+    return unavailable;
   }
-  return { configured: value };
 }
 
-/**
- * The refusal for an explicitly configured socket that is not a Unix socket
- * right now (missing, stale, a regular file or a directory). It names the
- * setting, never the path, and is undefined when nothing is configured or the
- * socket is live. Never falls back to an ambient agent or silently omits the
- * socket.
- */
+/** Name the setting without echoing the configured path. */
 export function configuredAgentRefusal(
   agent: SshAgentChoice,
 ): string | undefined {
@@ -393,13 +397,12 @@ export function sshFailureNote(
     return "no SSH agent socket was forwarded: the configured remote_git " +
       "socket ([remote_git] ssh_auth_sock / DYFJ_REMOTE_GIT_SSH_AUTH_SOCK) is " +
       "not a live Unix socket (it may be stale or point at a file or " +
-      "directory), so ssh could only offer key files from the host HOME";
+      "directory)";
   }
   return "no SSH agent socket was forwarded to this git child " +
     "(DYFJ_REMOTE_GIT_SSH_AUTH_SOCK is unset and no ambient SSH_AUTH_SOCK is " +
-    "read), so ssh could only offer key files from the host HOME; host-side " +
-    "git runs with the host's own ssh and asks the operator's credential " +
-    "source for a key";
+    "read). The host-side git process uses the non-agent authentication allowed by " +
+    "the host ssh configuration";
 }
 
 /** The runner remote-git children use; injectable so unit tests spawn nothing. */
@@ -546,8 +549,8 @@ async function resolveRemoteTarget(
         "reaches only ssh remotes",
     };
   }
-  // A `url.<base>.insteadOf` entry (repository config a sandboxed command can
-  // write, or any other) rewrites the endpoint git would really contact.
+  // The trusted layout protects shared config from sandbox writes. Check
+  // the effective URL at resolution time, including host-configured rewrites.
   const effective = await readOutput(run, root, [
     "ls-remote",
     "--get-url",
@@ -566,9 +569,9 @@ async function resolveRemoteTarget(
 }
 
 /** Resolve the agent choice once per call from the injected seam. */
-function resolveAgent(
+async function resolveAgent(
   deps: RemoteGitDeps,
-): SshAgentChoice {
+): Promise<SshAgentChoice> {
   if (deps.resolveSshAuthSock !== undefined) {
     return deps.resolveSshAuthSock(deps.env ?? { get: () => undefined }) ?? {};
   }
@@ -593,7 +596,7 @@ export async function executeRemoteGit(
   if (planned.error !== undefined) return planned.error;
   const request = planned.request;
 
-  const agent = resolveAgent(deps);
+  const agent = await resolveAgent(deps);
   const refusal = configuredAgentRefusal(agent);
   if (refusal !== undefined) return `error: ${refusal}`;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
@@ -627,7 +630,7 @@ const DESCRIPTION =
   "optional ref patterns — never flags, a URL or a refspec. `fetch` updates " +
   "only `refs/remotes/<remote>/*` (no tags, submodules, `FETCH_HEAD` or local " +
   "branches) and prunes only with `prune: true`. `push` is unavailable; only " +
-  "ssh remotes are reached, and a config-rewritten endpoint is refused. Uses " +
+  "ssh remotes are reached, and rewrites detected at resolution time are refused. Uses " +
   "the operator's own SSH credential source; prefer it over shell git. Always " +
   "asks.";
 
@@ -726,7 +729,7 @@ export function defineRemoteGit(
     precheck: async (call) => {
       const planned = parseRemoteGitArguments(call.arguments);
       if (planned.error !== undefined) return planned.error;
-      const agent = resolveAgent(deps);
+      const agent = await resolveAgent(deps);
       const refusal = configuredAgentRefusal(agent);
       if (refusal !== undefined) return `this remote git call cannot run: ${refusal}`;
       const target = await resolveRemoteTarget(deps, planned.request, agent);

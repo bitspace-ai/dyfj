@@ -18,8 +18,8 @@ README are tracked separately in its Revision history section.
   are typed: a configured remote name and, for `ls-remote`, ref patterns —
   never flags, a URL or a refspec. Only SSH remotes are reached: the remote's
   URL is read from the repository's shared config file, must be an SSH URL, and
-  is refused if `url.*.insteadOf` rewrites the endpoint; the child allows only
-  the ssh transport (`GIT_ALLOW_PROTOCOL=ssh`, `protocol.allow=never`,
+  is refused if Git reports a `url.*.insteadOf` rewrite at resolution time.
+  The child allows only SSH (`GIT_ALLOW_PROTOCOL=ssh`, `protocol.allow=never`,
   `protocol.ssh.allow=always`). `fetch` passes an explicit refspec
   `+refs/heads/*:refs/remotes/<remote>/*` with `--refmap=`, `--no-tags`,
   `--no-prune-tags`, `--no-recurse-submodules`, `--no-write-fetch-head` and
@@ -29,11 +29,10 @@ README are tracked separately in its Revision history section.
   (`readPublishGitLayout`), pins `core.sshCommand` to `ssh -o BatchMode=yes`,
   and passes only the shared git child environment plus the operator's
   explicitly configured SSH agent socket (`[remote_git] ssh_auth_sock` /
-  `DYFJ_REMOTE_GIT_SSH_AUTH_SOCK`), when that path is a live Unix socket — no
-  runtime credential reaches the child, and an ambient `SSH_AUTH_SOCK` is never
-  read. A configured socket that is not a live Unix socket fails the call with
-  a diagnostic naming the setting (never the path) and no ambient fallback; the
-  socket path reaches only the `remote_git` child process tree through
+  `DYFJ_REMOTE_GIT_SSH_AUTH_SOCK`), after a Unix socket connection probe
+  succeeds. The tool ignores ambient `SSH_AUTH_SOCK`. A missing or unresponsive
+  socket fails the call with a diagnostic naming the setting. The socket
+  path reaches only the `remote_git` child process tree through
   `SSH_AUTH_SOCK`. A public-key authentication denial carries a diagnostic
   naming the credential source. The tool always
   asks the operator under both postures, is never grantable for a session, and

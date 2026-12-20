@@ -60,11 +60,20 @@ test("binds git alone for a Codex workspace", async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("omits remote_git without explicit loopback even with workspace anchors", async () => {
+  for (const transport of [{}, { loopback: false }]) {
+    const bound = await bindCodexTurn(capture().dependency, "session",
+      { runner, workspaceRoot: "/workspace", ...transport },
+      { env, rootAnchors: new RootAnchors() });
+    assert.deepEqual(bound?.bridgedTools.map(tool => tool.name), ["git"]);
+  }
+});
+
 test("offers host-side remote_git with workspace anchors, asking under both postures", async () => {
   const root = await mkdtemp(join(tmpdir(), "bridge-git-"));
   try {
     const h = capture();
-    const bound = await bindCodexTurn(h.dependency, "session", { runner, workspaceRoot: root }, { env, rootAnchors: new RootAnchors() });
+    const bound = await bindCodexTurn(h.dependency, "session", { runner, workspaceRoot: root, loopback: true }, { env, rootAnchors: new RootAnchors() });
     assert.ok(bound, "workspace with anchors must bind remote_git");
     bound.activate("trace", "span", async () => {});
     assert.deepEqual(bridgedTools(h.turn().commands).map(tool => tool.name), ["git", "remote_git"]);
@@ -84,19 +93,19 @@ test("offers host-side remote_git with workspace anchors, asking under both post
     }
     // Without anchors the tool is simply not offered: it verifies layout first.
     const h2 = capture();
-    const withoutAnchors = await bindCodexTurn(h2.dependency, "session", { runner, workspaceRoot: root }, { env });
+    const withoutAnchors = await bindCodexTurn(h2.dependency, "session", { runner, workspaceRoot: root, loopback: true }, { env });
     assert.deepEqual(withoutAnchors?.bridgedTools.map(tool => tool.name), ["git"]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("threads the configured SSH agent socket to remote_git only, and refuses an unusable one at the bridge", async () => {
+test("refuses an unusable configured SSH agent socket at the bridge", async () => {
   const root = await mkdtemp(join(tmpdir(), "bridge-git-"));
   try {
     const h = capture();
     const bound = await bindCodexTurn(
       h.dependency,
       "session",
-      { runner, workspaceRoot: root },
+      { runner, workspaceRoot: root, loopback: true },
       {
         env,
         rootAnchors: new RootAnchors(),

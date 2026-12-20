@@ -731,8 +731,8 @@ workspace also supplies the native `git` tool and starts the bridge without
 MCP or dispatch. Codex sees `git`, `remote_git` (host-side bounded remote git:
 `ls-remote` and `fetch` over SSH, always asking the operator, never granted for
 a session; it verifies the trusted workspace layout, pins `core.sshCommand` to a
-non-interactive host `ssh`, allows only the ssh transport, refuses a
-config-rewritten endpoint, and updates only `refs/remotes/<remote>/*` with no
+non-interactive host `ssh`, allows only the ssh transport, refuses endpoint
+rewrites detected at resolution time, and updates only `refs/remotes/<remote>/*` with no
 tags, submodules or `FETCH_HEAD`), `dispatch_start`, `dispatch_wait`,
 `dispatch_read` and `dispatch_send`, plus `gate_start`, `gate_wait` and
 `gate_cancel` only when `[gate]` is configured. Bash and file tools are not bridged.

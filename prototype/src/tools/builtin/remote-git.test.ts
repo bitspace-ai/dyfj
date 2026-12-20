@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
@@ -90,7 +90,9 @@ async function fixture(): Promise<{
   const shim = join(bin, "ssh");
   await writeFile(
     shim,
-    `#!/bin/sh\nGIT_CONFIG_GLOBAL=/dev/null exec git-upload-pack '${remote}'\n`,
+    `#!/bin/sh
+if [ "\${SSH_AUTH_SOCK+x}" ] || [ "\${DYFJ_REMOTE_GIT_SSH_AUTH_SOCK+x}" ]; then exit 91; fi
+GIT_CONFIG_GLOBAL=/dev/null exec git-upload-pack '${remote}'\n`,
   );
   chmodSync(shim, 0o755);
   return {
@@ -283,6 +285,13 @@ describe("remote git: ssh url validation", () => {
         "file:///repo.git",
         "/abs/repo.git",
         "ext::sh -c evil",
+        "ext::foo",
+        "fd::3",
+        "-oProxyCommand=x:repo",
+        "git@-host:repo",
+        "ssh://-oProxyCommand=x/repo.git",
+        "ssh://user@-host/repo.git",
+        "ssh://host:22:22/repo.git",
         "ssh://host",
         "ssh:///repo.git",
         "ssh://host:99999/repo.git",
@@ -323,11 +332,11 @@ describe("remote git: child environment", () => {
     const dir = await mkdtemp(join(tmpdir(), "dyfj-remote-git-agent-"));
     try {
       const stale = join(dir, "stale.sock");
-      assert.deepStrictEqual(checkSshAgent(undefined), {});
-      assert.deepStrictEqual(checkSshAgent(""), {});
-      assert.deepStrictEqual(checkSshAgent(stale), { configured: stale });
+      assert.deepStrictEqual(await checkSshAgent(undefined), {});
+      assert.deepStrictEqual(await checkSshAgent(""), {});
+      assert.deepStrictEqual(await checkSshAgent(stale), { configured: stale });
       await writeFile(stale, "");
-      assert.deepStrictEqual(checkSshAgent(stale), { configured: stale });
+      assert.deepStrictEqual(await checkSshAgent(stale), { configured: stale });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -340,7 +349,7 @@ describe("remote git: child environment", () => {
       const plain = join(dir, "not-a-socket");
       await writeFile(plain, "");
       for (const path of [stale, plain, dir]) {
-        const env = remoteGitChildEnv(source, checkSshAgent(path));
+        const env = remoteGitChildEnv(source, await checkSshAgent(path));
         assert.ok(!("SSH_AUTH_SOCK" in env), "no socket is forwarded");
         const refusal = configuredAgentRefusal({
           configured: path,
@@ -361,19 +370,26 @@ describe("remote git: child environment", () => {
     }
   });
 
-  it("forwards a configured agent only while it is really a Unix socket", {
+  it("forwards a listening socket and refuses its stale inode after close", {
     skip: socketSkip,
   }, async () => {
     const dir = await mkdtemp(join(tmpdir(), "dyfj-remote-git-agent-"));
     try {
       const live = join(dir, "live.sock");
+      const stale = join(dir, "stale.sock");
       const server = createServer();
       await new Promise<void>((resolve) => server.listen(live, resolve));
       try {
-        assert.deepStrictEqual(checkSshAgent(live), { socket: live, configured: live });
+        assert.deepStrictEqual(await checkSshAgent(live), { socket: live, configured: live });
+        // Node unlinks the original name on close. Keep the inode under another name.
+        await rename(live, stale);
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
+      assert.ok((await stat(stale)).isSocket());
+      const choice = await checkSshAgent(stale);
+      assert.deepEqual(choice, { configured: stale });
+      assert.match(configuredAgentRefusal(choice) ?? "", /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK/u);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -724,9 +740,8 @@ describe("remote git: a controlled fixture over a fake ssh bridge", () => {
         }),
       });
       assert.match(text, /^exit 0\b/u, text);
-      assert.match(text, /refs\/heads\/main/u);
-      assert.match(text, /refs\/heads\/feature\/x/u);
-      assert.match(text, /refs\/tags\/v1/u);
+      const refs = text.trim().split("\n").slice(1).map(line => line.split("\t")[1]);
+      assert.deepEqual(refs.sort(), ["HEAD", "refs/heads/feature/x", "refs/heads/main", "refs/tags/v1"]);
     } finally {
       await f.cleanup();
     }

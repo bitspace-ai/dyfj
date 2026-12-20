@@ -119,10 +119,10 @@ level = "strict"
 # dies with the pane, and the runtime does not forward it. The socket must be
 # live when a call runs (start the agent before the call; a socket path that
 # dies with a pane needs a persistent agent, e.g. one started at login). Unset
-# means no socket is forwarded and ssh can offer only host-HOME key files. A
-# configured path that is not a live Unix socket fails the call with a message
-# naming the setting and never echoed back; the tool never falls back to an
-# ambient agent. Only the remote_git child process tree receives the socket
+# means no agent socket is forwarded. SSH uses the non-agent authentication
+# allowed by the host ssh configuration. A failed socket probe stops the call
+# with a message naming the setting without echoing the path. There is no
+# ambient fallback. Only the remote_git child process tree receives the socket
 # path through SSH_AUTH_SOCK.
 # ssh_auth_sock = "~/.ssh/agent.sock"
 

@@ -126,6 +126,14 @@ describe("remote_git SSH agent configuration", () => {
     );
   });
 
+  it("reports an invalid section with only the config filename", async () => {
+    await assert.rejects(loadConfig({
+      env: new MapEnv({ HOME: "/fixture-home" }),
+      readTextFile: async () => "(toml)",
+      parseToml: () => ({ remote_git: "invalid" }),
+    }), /must be a table in config\.toml/u);
+  });
+
   it("loadConfig reads the setting from the file, lets the env override it, and reads no ambient SSH_AUTH_SOCK", async () => {
     const env = new MapEnv({
       HOME: "/fixture-home",

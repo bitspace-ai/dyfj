@@ -80,8 +80,9 @@ export async function bindExternalAgentTools(
     ...dependencies.gate,
     config: gateSectionFor(resolved, dependencies.gate.config),
   };
+  const loopback = context.authContext.transport === "loopback";
   let dispatch;
-  if (context.authContext.transport === "loopback" &&
+  if (loopback &&
       input.runner.profile === "codex-chatgpt" && dependencies.toolBridge !== undefined &&
       dependencies.dispatch !== undefined) {
     const depth = context.resolvedDepth ?? await resolveExternalAgentDispatchDepth({
@@ -104,10 +105,10 @@ export async function bindExternalAgentTools(
   return await bindCodexTurn(
     dependencies.toolBridge,
     context.parentSessionId,
-    { ...input, dispatch },
+    { ...input, dispatch, loopback },
     {
       ...dependencies,
-      ...(input.remoteGitSshAuthSock === undefined
+      ...(!loopback || input.remoteGitSshAuthSock === undefined
         ? {}
         : { remoteGitSshAuthSock: input.remoteGitSshAuthSock }),
       ...(gate === undefined ? {} : { gate }),

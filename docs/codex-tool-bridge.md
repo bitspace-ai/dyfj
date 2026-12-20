@@ -24,8 +24,8 @@ git on the host, outside Codex's sandbox and isolated `HOME`, so a session can
 reach an SSH remote with the operator's credential source without forwarding
 `SSH_AUTH_SOCK` into Codex. Its arguments are the remote name and, for
 `ls-remote`, ref patterns — never flags, a URL or a refspec; only ssh remotes
-are reached, a `url.*.insteadOf` endpoint rewrite is refused, the workspace's
-trusted git layout is verified first, `core.sshCommand` is pinned to
+are reached. The tool verifies the trusted git layout and refuses endpoint
+rewrites by `url.*.insteadOf` detected at resolution time. It pins `core.sshCommand` to
 non-interactive SSH with agent forwarding and connection reuse disabled,
 and every call asks the operator (`ask` under both
 postures, never grantable for a session). Its credential source is the

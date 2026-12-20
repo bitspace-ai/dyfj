@@ -556,7 +556,7 @@ export async function loadConfig(
     config.openRouterConfig = parseOpenRouterConfig(table, path);
     config.decisions = parseDecisionsConfig(table, path);
     config.workspaces = parseWorkspacesConfig(table, path, env);
-    const remoteGit = parseRemoteGitConfig(table, path, env);
+    const remoteGit = parseRemoteGitConfig(table, configLabel(path), env);
     config.remoteGitSshAuthSock = remoteGit.sshAuthSock;
     const fileCompressionTrigger = readNumber(
       table,

@@ -678,6 +678,8 @@ export function codexWorkbenchToolsConfig(
 
 /** What `bindCodexTurn` reads from an external-agent turn. */
 export interface CodexTurnTools {
+  /** Host SSH requires a confirmed loopback transport. */
+  loopback?: boolean;
   runner: { profile: string };
   /** The resolved primary workspace, never an added directory. */
   workspaceRoot?: string;
@@ -736,7 +738,7 @@ export async function bindCodexTurn(
     : defineGit(input.workspaceRoot, ports);
   // Host-side remote git (ls-remote, fetch) needs the runtime's workspace-root
   // anchors, like the file tools; without them it is simply not offered.
-  const remoteGit = input.workspaceRoot === undefined ||
+  const remoteGit = input.loopback !== true || input.workspaceRoot === undefined ||
       ports.rootAnchors === undefined
     ? undefined
     : defineRemoteGit(input.workspaceRoot, {

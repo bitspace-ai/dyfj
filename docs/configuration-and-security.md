@@ -270,18 +270,21 @@ to the path of a persistent SSH agent socket. See the example in
 absolute or start with `~/`. After expansion against `HOME`,
 the limit is 107 UTF-8 bytes on Linux and 103 elsewhere. Control characters,
 `.` or `..` segments and trailing slashes are invalid. Malformed values,
-including an empty environment override, fail boot with a path-free diagnostic.
+including an empty environment override, fail boot without echoing the
+configured socket value.
 
 An ambient `SSH_AUTH_SOCK` is never read: a pane's socket is per-session and
 dies with the pane, and the runtime does not forward it. The socket must be a
 live Unix socket when a call runs, so start a persistent agent (for example
-one started at login) before calling the tool. Unset means no socket is
-forwarded and ssh can offer only host-HOME key files. A configured path that is
+one started at login) before calling the tool. Without a configured socket,
+Workbench forwards no agent socket and ssh uses the non-agent authentication
+allowed by the host ssh configuration. The tool probes the socket with a
+500 ms connection timeout before approval and again before execution. A path that is
 missing, stale, a file or a directory fails the call (and its precheck) with a
 message naming the setting, never echoing the path, and the tool never falls
 back to an ambient agent. Only the `remote_git` child process tree receives
 the configured socket path through `SSH_AUTH_SOCK`. Codex, its ACP process,
-`bash` and other tools do not receive it.
+and the `bash` and local `git` tool children do not receive it.
 
 ## Decision gate (`[decisions]`)
 
