@@ -42,6 +42,8 @@ import {
   reconstructAcpContinuityPrompt,
   runExternalAgentWorkbenchRuntime,
 } from "./external-agent-runtime.ts";
+import { RootAnchors } from "./tools/mod.ts";
+import type { BridgeTurn } from "./workbench-tool-bridge.ts";
 import type { WorkbenchMessage } from "./providers/mod.ts";
 import { fetchWorkbenchSessionEvents, MemoryStore } from "./store/mod.ts";
 
@@ -652,6 +654,48 @@ describe("external-agent turn-kind idle limits", () => {
       await rm(workspace, { recursive: true, force: true });
     }
   }
+
+  it("binds the anchored workspace and configured remote git socket to a Codex turn", async () => {
+    await withTurnHarness({}, async ({ store, workspace }) => {
+      const turns: BridgeTurn[] = [];
+      await runExternalAgentWorkbenchRuntime({
+        mode: "turn",
+        prompt: "inspect remote refs",
+        routingOptions: {},
+        runner: { kind: "acp", profile: "codex-chatgpt" },
+        workspaceRoot: workspace,
+        trustWorkspaceInstructions: true,
+        remoteGitSshAuthSock: `${workspace}/missing.sock`,
+      }, {
+        store,
+        rootAnchors: new RootAnchors(),
+        toolBridge: {
+          toolTimeoutSeconds: 20,
+          bridge: async () => ({
+            socketPath: "/unused",
+            bind: () => "token",
+            activate: (_id, turn) => {
+              turns.push(turn);
+              return () => {};
+            },
+          }),
+        },
+        resolveProfile: (_slug, ws) => codexKeyProfile(ws),
+        runAgent: async () => ({
+          text: "done", stopReason: "stop", capabilities: [], elapsedMs: 1,
+        }),
+      });
+      const remote = turns[0]?.commands.find((command) => command.id === "remote_git");
+      assert.ok(remote);
+      const refusal = await remote.precheck?.({
+        commandId: "remote_git",
+        callId: "c1",
+        caller: { principalId: "model", principalType: "agent" },
+        arguments: { operation: "ls-remote" },
+      });
+      assert.match(refusal ?? "", /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK/u);
+    });
+  });
 
   const DISPATCH_RECORD: DispatchRecord = {
     parentSessionId: "01PARENT000000000000000001",

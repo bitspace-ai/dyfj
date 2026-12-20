@@ -23,14 +23,15 @@
  *   Only the ssh transport is allowed, so `ext::` and `file://` are refused
  *   whatever a config says.
  * - **`fetch` changes only `<remote>`'s remote-tracking namespace.** The child
- *   gets an explicit refspec, `+refs/heads/*:refs/remotes/<remote>/*`, so a
- *   repository's own `remote.<name>.fetch` cannot redirect the destination;
+ *   gets `--refmap=` to ignore configured fetch mappings and an explicit
+ *   refspec, `+refs/heads/*:refs/remotes/<remote>/*`. The flags
  *   `--no-tags`, `--no-prune-tags`, `--no-recurse-submodules`,
  *   `--no-write-fetch-head` and the matching config keys keep tags, submodules
  *   and `FETCH_HEAD` out of it. Prune runs only when the call asks.
  * - **The worktree is verified first** with `readPublishGitLayout` (BIT-786):
  *   anchored workspace root, trusted layout, no `include`, no per-worktree
- *   config. Children are pinned through `GIT_DIR`/`GIT_WORK_TREE`.
+ *   config. After discovery, resolution and execution share the same
+ *   `GIT_DIR` and `GIT_WORK_TREE` pins.
  * - **Every child environment is an allowlist** (the shared git child base —
  *   no runtime credentials), plus the operator's SSH agent socket when one is
  *   configured and is really a Unix socket.
@@ -254,6 +255,7 @@ export function buildRemoteGitArgv(
   }
   return [
     "fetch",
+    "--refmap=",
     "--no-tags",
     "--no-prune-tags",
     "--no-recurse-submodules",
@@ -375,15 +377,8 @@ export function remoteGitChildEnv(
 }
 
 /** The ssh failure shapes that a credential diagnostic explains. */
-const SSH_AUTH_FAILURE =
-  /Permission denied \(publickey|Could not read from remote repository|Host key verification failed|Connection refused|Connection timed out|Connection closed by|Could not resolve hostname/u;
+const SSH_AUTH_FAILURE = /Permission denied \(publickey/u;
 
-/**
- * A one-sentence diagnostic for an ssh failure that is about credentials or
- * reachability, or undefined for any other failure. It names what the child
- * had: a forwarded agent socket, a configured value that was not a socket, or
- * neither.
- */
 export function sshFailureNote(
   stderr: string,
   agent: SshAgentChoice,
@@ -434,10 +429,10 @@ export interface RemoteGitDeps {
   resolveSshAuthSock?: SshAuthSockResolver;
 }
 
-/** A resolved target: the anchored root, its trusted layout, and the endpoint. */
+/** A resolved target: the anchored root, a layout-pinned runner and the endpoint. */
 interface ResolvedTarget {
   root: string;
-  layout: GitLayout;
+  run: RemoteGitRunner;
   url: string;
 }
 
@@ -456,13 +451,25 @@ function realRunner(
     });
 }
 
-/** The git call every resolution step makes, on one runner. */
-function readOutput(
+async function readOutput(
   run: RemoteGitRunner,
   root: string,
   args: readonly string[],
-): Promise<BoundedResult> {
-  return run(args, root, REMOTE_GIT_TIMEOUT_MS);
+  timeoutMs: number,
+): Promise<BoundedResult | { refusal: string }> {
+  try {
+    const result = await run(args, root, Math.min(10_000, timeoutMs));
+    const step = args[0] === "config" ? "reading remote config" : "resolving the remote URL";
+    if (result.timedOut || result.code === null) {
+      return { refusal: `${step} timed out` };
+    }
+    if (result.code !== 0 && !(args[0] === "config" && result.code === 1)) {
+      return { refusal: `${step} failed (git exit ${result.code})` };
+    }
+    return result;
+  } catch (error) {
+    return { refusal: `cannot run git: ${pathFreeReason(error)}` };
+  }
 }
 
 /**
@@ -474,8 +481,8 @@ function readOutput(
 async function resolveRemoteTarget(
   deps: RemoteGitDeps,
   request: RemoteGitRequest,
-  run: RemoteGitRunner,
-  layoutRun: RemoteGitRunner,
+  agent: SshAgentChoice,
+  timeoutMs = REMOTE_GIT_TIMEOUT_MS,
 ): Promise<ResolvedTarget | { refusal: string }> {
   let root: string;
   try {
@@ -487,6 +494,8 @@ async function resolveRemoteTarget(
       }`,
     };
   }
+  const childEnv = remoteGitChildEnv(deps.env, agent);
+  const layoutRun = deps.run ?? realRunner(childEnv);
   const readLayout = deps.readLayout ??
     ((at: string) => readPublishGitLayout(at, { run: layoutRun }));
   let layout: GitLayout;
@@ -498,6 +507,11 @@ async function resolveRemoteTarget(
         `checkout: ${pathFreeReason(error)}`,
     };
   }
+  const run = deps.run ?? realRunner(childEnv, {
+    GIT_DIR: layout.gitDir,
+    GIT_WORK_TREE: layout.topLevel,
+    GIT_CEILING_DIRECTORIES: dirname(layout.topLevel),
+  });
   // The remote's URL is read from the shared config FILE only: an include is
   // refused by the layout check above, and no global or system config names
   // this repository's remote.
@@ -507,7 +521,8 @@ async function resolveRemoteTarget(
     join(layout.commonDir, "config"),
     "--get-all",
     `remote.${request.remote}.url`,
-  ]);
+  ], timeoutMs);
+  if ("refusal" in listed) return listed;
   const urls = listed.code === 0
     ? listed.stdout.split("\n").map((line) => line.trim()).filter((line) =>
       line !== ""
@@ -538,15 +553,16 @@ async function resolveRemoteTarget(
     "--get-url",
     "--",
     url,
-  ]);
-  if (effective.code !== 0 || effective.stdout.trim() !== url) {
+  ], timeoutMs);
+  if ("refusal" in effective) return effective;
+  if (effective.stdout.trim() !== url) {
     return {
       refusal: `remote "${request.remote}"'s url is rewritten by git ` +
         "configuration (url.*.insteadOf), so the endpoint git would contact is " +
         "not the one the repository names; refusing to use a rewritten endpoint",
     };
   }
-  return { root, layout, url };
+  return { root, run, url };
 }
 
 /** Resolve the agent choice once per call from the injected seam. */
@@ -560,18 +576,6 @@ function resolveAgent(
     return checkSshAgent(deps.sshAuthSock);
   }
   return {};
-}
-
-/** The environment and runner pair one call uses, from the injected seam. */
-function callRunners(
-  deps: RemoteGitDeps,
-  agent: SshAgentChoice,
-): { childEnv: Record<string, string>; layoutRun: RemoteGitRunner } {
-  const childEnv = remoteGitChildEnv(deps.env, agent);
-  return {
-    childEnv,
-    layoutRun: deps.run ?? realRunner(childEnv),
-  };
 }
 
 /**
@@ -592,24 +596,15 @@ export async function executeRemoteGit(
   const agent = resolveAgent(deps);
   const refusal = configuredAgentRefusal(agent);
   if (refusal !== undefined) return `error: ${refusal}`;
-  const { childEnv, layoutRun } = callRunners(deps, agent);
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const timeoutMs = options.timeoutMs ?? REMOTE_GIT_TIMEOUT_MS;
 
-  const target = await resolveRemoteTarget(deps, request, layoutRun, layoutRun);
+  const target = await resolveRemoteTarget(deps, request, agent, timeoutMs);
   if ("refusal" in target) return `error: ${target.refusal}`;
 
-  // The operation child reads the repository the pins name rather than
-  // rediscovering one through pointer files a sandboxed command can write.
-  const pinned = deps.run ??
-    realRunner(childEnv, {
-      GIT_DIR: target.layout.gitDir,
-      GIT_WORK_TREE: target.layout.topLevel,
-      GIT_CEILING_DIRECTORIES: dirname(target.layout.topLevel),
-    });
   let res: BoundedResult;
   try {
-    res = await pinned(buildRemoteGitArgv(request, target.url), target.root, timeoutMs);
+    res = await target.run(buildRemoteGitArgv(request, target.url), target.root, timeoutMs);
   } catch (error) {
     return `error: cannot run git: ${pathFreeReason(error)}`;
   }
@@ -734,13 +729,7 @@ export function defineRemoteGit(
       const agent = resolveAgent(deps);
       const refusal = configuredAgentRefusal(agent);
       if (refusal !== undefined) return `this remote git call cannot run: ${refusal}`;
-      const { layoutRun } = callRunners(deps, agent);
-      const target = await resolveRemoteTarget(
-        deps,
-        planned.request,
-        layoutRun,
-        layoutRun,
-      );
+      const target = await resolveRemoteTarget(deps, planned.request, agent);
       return "refusal" in target
         ? `this remote git call cannot run: ${target.refusal}`
         : null;

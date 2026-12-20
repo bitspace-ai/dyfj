@@ -261,15 +261,16 @@ ANTHROPIC_API_KEY="op://<vault>/<item>/credential" \
 
 ## Host-side remote git (`[remote_git]`)
 
-`remote_git` (`ls-remote`, `fetch` over SSH) runs git on the host with the
-operator's credential source. Set `ssh_auth_sock` in the `[remote_git]` table
+`remote_git` (`ls-remote`, `fetch` over SSH) runs on the host for loopback turns
+with a resolved, anchored workspace root. Set `ssh_auth_sock` in the `[remote_git]` table
 to the path of a persistent SSH agent socket. See the example in
 [`config.example.toml`](../prototype/config.example.toml).
 
-`DYFJ_REMOTE_GIT_SSH_AUTH_SOCK` overrides the file layer. The value is an
-absolute path or one starting with `~/` (expanded against `HOME`), at most
-4,096 UTF-8 bytes, with no control characters, no `.` or `..` segments and no
-trailing slash; malformed values fail boot loudly with path-free diagnostics.
+`DYFJ_REMOTE_GIT_SSH_AUTH_SOCK` overrides the file layer. The path must be
+absolute or start with `~/`. After expansion against `HOME`,
+the limit is 107 UTF-8 bytes on Linux and 103 elsewhere. Control characters,
+`.` or `..` segments and trailing slashes are invalid. Malformed values,
+including an empty environment override, fail boot with a path-free diagnostic.
 
 An ambient `SSH_AUTH_SOCK` is never read: a pane's socket is per-session and
 dies with the pane, and the runtime does not forward it. The socket must be a
@@ -278,9 +279,9 @@ one started at login) before calling the tool. Unset means no socket is
 forwarded and ssh can offer only host-HOME key files. A configured path that is
 missing, stale, a file or a directory fails the call (and its precheck) with a
 message naming the setting, never echoing the path, and the tool never falls
-back to an ambient agent. The configured value and the chosen socket reach only
-the `remote_git` child's `SSH_AUTH_SOCK`: they are not forwarded into Codex,
-its ACP process, `bash`, or any other tool child.
+back to an ambient agent. Only the `remote_git` child process tree receives
+the configured socket path through `SSH_AUTH_SOCK`. Codex, its ACP process,
+`bash` and other tools do not receive it.
 
 ## Decision gate (`[decisions]`)
 

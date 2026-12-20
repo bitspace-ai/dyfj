@@ -439,7 +439,7 @@ async function buildCompanionContext(
     env: ports.env,
     // Operator-configured SSH agent socket for host-side remote_git, resolved
     // at the boundary (loopback only). An ambient SSH_AUTH_SOCK is never read.
-    ...(input.remoteGitSshAuthSock === undefined
+    ...(transport !== "loopback" || input.remoteGitSshAuthSock === undefined
       ? {}
       : { remoteGitSshAuthSock: input.remoteGitSshAuthSock }),
     ...(ports.dialExecutor === undefined
@@ -465,6 +465,7 @@ async function buildCompanionContext(
   state.commandRegistry = buildToolCatalog(
     toolPorts,
     {
+      loopback: transport === "loopback",
       allowedMemorySlugs: memoryIndex.map((entry) => entry.slug),
       // Workspace file, exec and git tools, scoped to the resolved root.
       workspaceRoot: state.workspaceRoot,

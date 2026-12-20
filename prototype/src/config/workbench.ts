@@ -444,7 +444,7 @@ function applyEnvLayer(config: WorkbenchConfig, env: Env): void {
     );
   }
   const envRemoteGitSock = env.get(schemaEnvVar("remoteGitSshAuthSock"));
-  if (envRemoteGitSock !== undefined && envRemoteGitSock !== "") {
+  if (envRemoteGitSock !== undefined) {
     config.remoteGitSshAuthSock = validateRemoteGitSshAuthSock(
       envRemoteGitSock,
       env,

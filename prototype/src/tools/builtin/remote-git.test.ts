@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { createServer } from "node:net";
 import { describe, it } from "node:test";
@@ -90,7 +90,7 @@ async function fixture(): Promise<{
   const shim = join(bin, "ssh");
   await writeFile(
     shim,
-    `#!/bin/sh\nexec git-upload-pack '${remote}'\n`,
+    `#!/bin/sh\nGIT_CONFIG_GLOBAL=/dev/null exec git-upload-pack '${remote}'\n`,
   );
   chmodSync(shim, 0o755);
   return {
@@ -112,10 +112,11 @@ function childPath(bin: string): string {
   return [bin, execPath, process.env.PATH ?? ""].join(":");
 }
 
-function fixtureEnv(bin: string): MapEnv {
+function fixtureEnv(bin: string, extra: Record<string, string> = {}): MapEnv {
   return new MapEnv({
+    ...extra,
     PATH: childPath(bin),
-    HOME: process.env.HOME ?? "/nonexistent",
+    HOME: dirname(bin),
     USER: process.env.USER ?? "fixture",
   });
 }
@@ -158,6 +159,7 @@ describe("remote git: request parsing and argv", () => {
     }, "ssh://host/repo.git");
     assert.deepStrictEqual(argv, [
       "fetch",
+      "--refmap=",
       "--no-tags",
       "--no-prune-tags",
       "--no-recurse-submodules",
@@ -377,9 +379,9 @@ describe("remote git: child environment", () => {
     }
   });
 
-  it("never exposes the configured setting or the chosen socket to other child environments", () => {
+  it("keeps both socket settings out of bash and forwards only the chosen socket to remote git", () => {
     // A runtime that holds the explicit setting and an ambient pane socket:
-    // bash/git children get neither, and the remote-git child gets the socket
+    // bash children get neither, and the remote-git child gets the socket
     // only through SSH_AUTH_SOCK, never the DYFJ_* setting.
     const runtime = new MapEnv({
       PATH: "/usr/bin:/bin",
@@ -496,8 +498,14 @@ describe("remote git: child environment", () => {
     }
   });
 
+  it("does not diagnose repository or connection errors as authentication failures", () => {
+    for (const reason of ["ERROR: Repository not found", "Connection refused", "Could not resolve hostname"]) {
+      assert.equal(sshFailureNote(reason + "\nfatal: Could not read from remote repository.", {}), undefined);
+    }
+  });
+
   it("explains an ssh authentication failure in terms of the credential source", () => {
-    const failed = "fatal: Could not read from remote repository.\n";
+    const failed = "Permission denied (publickey).\nfatal: Could not read from remote repository.\n";
     const withoutAgent = sshFailureNote(failed, {});
     assert.match(withoutAgent ?? "", /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK/u);
     assert.match(withoutAgent ?? "", /host-side git/u);
@@ -517,6 +525,46 @@ describe("remote git: target resolution and executor (stub runner)", () => {
     branchRef: "refs/heads/main",
     head: "0123456789abcdef0123456789abcdef01234567",
   };
+
+  for (const step of ["config", "ls-remote"]) {
+    it(`reports ${step} failures and bounds local resolution in both call paths`, async () => {
+      const dir = await mkdtemp(join(tmpdir(), "remote-resolution-"));
+      try {
+        const call = {
+          commandId: "remote_git",
+          callId: "c1",
+          caller: { principalId: "model", principalType: "agent" as const },
+          arguments: { operation: "fetch" },
+        };
+        const cases = [
+          [result("", 3), /failed/u],
+          [result("", 128), /failed/u],
+          [{ ...result(""), code: null, timedOut: true }, /timed out/u],
+          [new Error("spawn failed"), /cannot run git/u],
+        ] as const;
+        for (const [failure, expected] of cases) {
+          const limits: number[] = [];
+          const deps = {
+            workspaceRoot: dir,
+            rootAnchors: new RootAnchors(),
+            readLayout: async () => LAYOUT,
+            run: async (args: readonly string[], _cwd: string, timeout: number) => {
+              limits.push(timeout);
+              if (args[0] !== step) return result("ssh://host/repo.git");
+              if (failure instanceof Error) throw failure;
+              return failure;
+            },
+          };
+          assert.match(await executeRemoteGit(call.arguments, deps, { timeoutMs: 250 }), expected);
+          const tool = defineRemoteGit(dir, deps);
+          assert.match(await tool.precheck?.(call) ?? "", expected);
+          assert.deepEqual(limits, step === "config" ? [250, 10_000] : [250, 250, 10_000, 10_000]);
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
 
   function stub(answers: {
     url?: string;
@@ -670,8 +718,7 @@ describe("remote git: a controlled fixture over a fake ssh bridge", () => {
       const text = await executeRemoteGit({ operation: "ls-remote" }, {
         workspaceRoot: f.local,
         rootAnchors: new RootAnchors(),
-        env: new MapEnv({
-          PATH: childPath(f.bin),
+        env: fixtureEnv(f.bin, {
           SSH_AUTH_SOCK: join(f.local, "unused-pane.sock"),
           DYFJ_REMOTE_GIT_SSH_AUTH_SOCK: join(f.local, "ungranted-agent.sock"),
         }),
@@ -685,10 +732,32 @@ describe("remote git: a controlled fixture over a fake ssh bridge", () => {
     }
   });
 
+  it("checks rewrites against the verified git directory even if discovery would find another", { skip: !posix }, async () => {
+    const f = await fixture();
+    try {
+      git(["-C", f.local, "config", "url.ssh://elsewhere/.insteadOf", "ssh://fixturehost/"]);
+      const gitDir = join(f.local, ".git");
+      const root = join(f.dir, "src");
+      const text = await executeRemoteGit({ operation: "ls-remote" }, {
+        workspaceRoot: root,
+        rootAnchors: new RootAnchors(),
+        env: fixtureEnv(f.bin),
+        readLayout: async () => ({
+          gitDir, commonDir: gitDir, topLevel: root, branchRef: "refs/heads/main",
+          head: git(["-C", f.local, "rev-parse", "HEAD"]).trim(),
+        }),
+      });
+      assert.match(text, /rewritten/u);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
   it("fetches only into the selected remote-tracking namespace, with no tags or local branches", { skip: !posix }, async () => {
     const f = await fixture();
     try {
       // Hostile repository configuration a sandboxed command could try.
+      git(["-C", f.local, "config", "remote.ssh://fixturehost/remote.git.fetch", "+refs/heads/*:refs/heads/hostile/*"]);
       git(["-C", f.local, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/hostile/*"]);
       git(["-C", f.local, "config", "remote.origin.tagOpt", "--tags"]);
       git(["-C", f.local, "config", "remote.origin.mirror", "true"]);

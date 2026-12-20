@@ -83,7 +83,7 @@ export interface ToolCatalogPorts {
    * The operator's configured SSH agent socket for host-side `remote_git`
    * ([remote_git] ssh_auth_sock / DYFJ_REMOTE_GIT_SSH_AUTH_SOCK), resolved at
    * the boundary. Absent leaves no socket forwarded; an ambient
-   * `SSH_AUTH_SOCK` is never read. Passed to the `remote_git` child only.
+   * `SSH_AUTH_SOCK` is never read. Passed only to the `remote_git` process tree.
    */
   remoteGitSshAuthSock?: string;
   /**
@@ -129,6 +129,8 @@ export interface PublishCatalogPorts {
 
 /** Resolved settings that shape the builtin tools. */
 export interface ToolCatalogConfig {
+  /** Host SSH is available only on a confirmed loopback turn. */
+  loopback?: boolean;
   /** When set, register the workspace file, exec and git tools rooted here. */
   workspaceRoot?: string;
   /**
@@ -220,8 +222,8 @@ export const BUILTIN_TOOLS: readonly ToolCatalogEntry[] = [
   workspaceTool(defineGit),
   // Host-side bounded remote git (ls-remote, fetch): needs the root anchors
   // because it verifies the workspace's git layout before a child runs.
-  ({ workspaceRoot, rootAnchors, env, remoteGitSshAuthSock }) => {
-    if (workspaceRoot === undefined) return undefined;
+  ({ workspaceRoot, rootAnchors, env, remoteGitSshAuthSock, loopback }) => {
+    if (!loopback || workspaceRoot === undefined) return undefined;
     if (rootAnchors === undefined) {
       throw new Error(
         "tool catalog: the remote git tool needs root anchors",

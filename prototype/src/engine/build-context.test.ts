@@ -6,6 +6,8 @@
  */
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mock, test } from "node:test";
@@ -14,6 +16,7 @@ import {
   enginePorts,
   tempWorkspace,
 } from "../../testing/builders/engine.ts";
+import { unixSocketBindSkip } from "../../testing/unix-socket-bind.ts";
 import type { Env } from "../config/mod.ts";
 import type {
   HistoryOmissionProjection,
@@ -806,11 +809,27 @@ test("a remote companion turn is not offered workbench.models", async () => {
   assert.strictEqual(state.commandRegistry.lookup("workbench.models"), undefined);
 });
 
-test("remote_git takes its SSH agent socket from the configured value, never ambient SSH_AUTH_SOCK", async () => {
+test("a remote turn with a workspace cannot use host SSH", async () => {
   await using root = await tempWorkspace();
+  const { state } = await runContext({
+    rootOverride: root.root,
+    authContext: REMOTE,
+  });
+  assert.equal(state.commandRegistry.lookup("remote_git"), undefined);
+});
+
+test("remote_git takes its SSH agent socket from the configured value, never ambient SSH_AUTH_SOCK", {
+  skip: await unixSocketBindSkip(),
+}, async () => {
+  await using root = await tempWorkspace({}, "rg-");
+  const ambient = path.join(root.root, "a.sock");
+  const configured = path.join(root.root, "missing.sock");
+  await using server = createServer();
+  server.listen(ambient);
+  await once(server, "listening");
   const { state } = await runContext(
-    { rootOverride: root.root, remoteGitSshAuthSock: "/run/stable-agent.sock" },
-    enginePorts({ env: { SSH_AUTH_SOCK: "/tmp/ambient-pane.sock" } }),
+    { rootOverride: root.root, remoteGitSshAuthSock: configured },
+    enginePorts({ env: { SSH_AUTH_SOCK: ambient } }),
   );
   const command = state.commandRegistry.lookup("remote_git");
   assert.ok(command !== undefined, "expected remote_git on a workspace turn");
@@ -825,7 +844,7 @@ test("remote_git takes its SSH agent socket from the configured value, never amb
   });
   assert.ok(typeof refusal === "string");
   assert.match(refusal, /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK/);
-  assert.ok(!refusal.includes("/run/stable-agent.sock"));
+  assert.ok(!refusal.includes(configured));
 });
 
 test("remote_git ignores an ambient SSH_AUTH_SOCK when no socket is configured", async () => {

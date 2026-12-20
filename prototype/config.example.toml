@@ -111,9 +111,9 @@ level = "strict"
 # Host-side remote git (`remote_git`: ls-remote and fetch over SSH) runs git on
 # the host with the operator's credential source. Name ONE stable SSH agent
 # socket here for it to use, as an absolute path or one starting with "~/"
-# (expanded against HOME), at most 4096 bytes, with no control characters, no
-# "." or ".." segments and no trailing slash. Env override:
-# DYFJ_REMOTE_GIT_SSH_AUTH_SOCK.
+# (expanded against HOME). The expanded limit is 107 UTF-8 bytes on Linux
+# and 103 elsewhere. No control characters, "." or ".." segments or trailing
+# slash. An empty DYFJ_REMOTE_GIT_SSH_AUTH_SOCK override fails boot.
 #
 # An ambient SSH_AUTH_SOCK is never read: a pane's socket is per-session and
 # dies with the pane, and the runtime does not forward it. The socket must be
@@ -122,8 +122,8 @@ level = "strict"
 # means no socket is forwarded and ssh can offer only host-HOME key files. A
 # configured path that is not a live Unix socket fails the call with a message
 # naming the setting and never echoed back; the tool never falls back to an
-# ambient agent. The value reaches only the remote_git child's SSH_AUTH_SOCK,
-# never Codex, bash or any other tool child.
+# ambient agent. Only the remote_git child process tree receives the socket
+# path through SSH_AUTH_SOCK.
 # ssh_auth_sock = "~/.ssh/agent.sock"
 
 [paid]

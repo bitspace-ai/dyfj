@@ -39,6 +39,24 @@ describe("remote_git SSH agent configuration", () => {
     );
   });
 
+  it("limits the expanded socket path in UTF-8 bytes", () => {
+    const limit = process.platform === "linux" ? 107 : 103;
+    const env = new MapEnv({ HOME: "/home" });
+    const name = "x".repeat(limit - 8) + "é";
+    assert.equal(validateRemoteGitSshAuthSock(`~/${name}`, env), `/home/${name}`);
+    for (const path of [`~/${name}x`, `/home/${name}x`]) {
+      assert.throws(() => validateRemoteGitSshAuthSock(path, env), /exceeds .* bytes/u);
+    }
+  });
+
+  it("rejects an empty override even when the file supplies a socket", async () => {
+    await assert.rejects(loadConfig({
+      env: new MapEnv({ HOME: "/fixture-home", DYFJ_REMOTE_GIT_SSH_AUTH_SOCK: "" }),
+      readTextFile: async () => "(toml)",
+      parseToml: () => ({ remote_git: { ssh_auth_sock: "~/.ssh/agent.sock" } }),
+    }), /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK must not be empty/u);
+  });
+
   it("refuses a malformed value by name without echoing the value", () => {
     for (
       const value of [

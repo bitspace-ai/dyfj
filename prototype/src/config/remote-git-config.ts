@@ -16,21 +16,22 @@
  * live Unix socket when a call runs is forwarded to the child.
  *
  * The value is a path (absolute, or `~/` expanded against HOME): at most
- * 4,096 UTF-8 bytes, no control characters, no `.` or `..` segments, no
- * trailing slash. Malformed values fail boot loudly and path-free, naming the
+ * 107 UTF-8 bytes on Linux or 103 elsewhere, no control characters,
+ * no `.` or `..` segments, no trailing slash. Malformed values fail boot loudly and path-free, naming the
  * setting, not the value. A configured path that is not a socket at call time
  * fails the call with a message naming the setting — the tool never falls
  * back to an ambient agent or silently omits the socket.
  */
 
 import { isAbsolute, resolve } from "node:path";
+import process from "node:process";
 import { type Env, processEnv } from "./env.ts";
 
 /** The environment variable that binds this setting (CONFIG_SCHEMA). */
 export const REMOTE_GIT_SSH_AUTH_SOCK_ENV = "DYFJ_REMOTE_GIT_SSH_AUTH_SOCK";
 
 /** Max UTF-8 byte length for a configured socket path. */
-export const MAX_REMOTE_GIT_SOCKET_PATH_BYTES = 4_096;
+export const MAX_REMOTE_GIT_SOCKET_PATH_BYTES = process.platform === "linux" ? 107 : 103;
 
 /** The config.toml keys the `[remote_git]` table accepts. */
 const REMOTE_GIT_KEYS: ReadonlySet<string> = new Set(["ssh_auth_sock"]);
@@ -58,11 +59,6 @@ export function validateRemoteGitSshAuthSock(
       `config: ${source} must not contain control characters`,
     );
   }
-  if (Buffer.byteLength(raw, "utf8") > MAX_REMOTE_GIT_SOCKET_PATH_BYTES) {
-    throw new Error(
-      `config: ${source} exceeds ${MAX_REMOTE_GIT_SOCKET_PATH_BYTES} bytes`,
-    );
-  }
   if (raw.split(/[\\/]/u).some((segment) => segment === "." || segment === "..")) {
     throw new Error(
       `config: ${source} must not contain "." or ".." segments`,
@@ -73,6 +69,7 @@ export function validateRemoteGitSshAuthSock(
       `config: ${source} must name a socket, not a directory`,
     );
   }
+  let expanded: string;
   if (raw === "~" || raw.startsWith("~/")) {
     const home = env.get("HOME");
     if (
@@ -93,22 +90,20 @@ export function validateRemoteGitSshAuthSock(
         `config: ${source} must be an absolute path or start with "~/"`,
       );
     }
-    const expanded = resolve(home, rest);
-    if (
-      Buffer.byteLength(expanded, "utf8") > MAX_REMOTE_GIT_SOCKET_PATH_BYTES
-    ) {
-      throw new Error(
-        `config: ${source} exceeds ${MAX_REMOTE_GIT_SOCKET_PATH_BYTES} bytes`,
-      );
-    }
-    return expanded;
-  }
-  if (!isAbsolute(raw)) {
+    expanded = resolve(home, rest);
+  } else if (isAbsolute(raw)) {
+    expanded = resolve(raw);
+  } else {
     throw new Error(
       `config: ${source} must be an absolute path or start with "~/"`,
     );
   }
-  return resolve(raw);
+  if (Buffer.byteLength(expanded, "utf8") > MAX_REMOTE_GIT_SOCKET_PATH_BYTES) {
+    throw new Error(
+      `config: ${source} exceeds ${MAX_REMOTE_GIT_SOCKET_PATH_BYTES} bytes`,
+    );
+  }
+  return expanded;
 }
 
 export interface RemoteGitConfig {

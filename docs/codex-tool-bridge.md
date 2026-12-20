@@ -16,7 +16,7 @@ on Linux (`bwrap`), main checkouts keep `.git` write-denied while read-only
 operations (`status`, `diff`, `log`) continue to work.
 Git hooks and helpers retain the native tool's containment and network limits.
 The tool uses the primary workspace, never an added directory.
-A resolved primary workspace also offers the host-side `remote_git` tool when
+On loopback turns, a resolved primary workspace also offers the host-side `remote_git` tool when
 the runtime holds workspace-root anchors: typed `ls-remote` (read remote refs)
 and `fetch` (sync one remote's `refs/remotes/<remote>/*`, no tags, submodules
 or `FETCH_HEAD`, pruning only with `prune: true`) over an SSH remote. It runs
@@ -30,9 +30,10 @@ non-interactive SSH with agent forwarding and connection reuse disabled,
 and every call asks the operator (`ask` under both
 postures, never grantable for a session). Its credential source is the
 operator's explicit `[remote_git] ssh_auth_sock` /
-`DYFJ_REMOTE_GIT_SSH_AUTH_SOCK` setting: the socket reaches only that host
-child's `SSH_AUTH_SOCK`, never Codex's environment, an ambient `SSH_AUTH_SOCK`
-is never read, and a configured path that is not a live Unix socket fails the
+`DYFJ_REMOTE_GIT_SSH_AUTH_SOCK` setting. Only the `remote_git` child process
+tree receives the socket path through `SSH_AUTH_SOCK`. Codex receives neither
+setting. The tool ignores ambient `SSH_AUTH_SOCK`. A configured path that
+does not name a live Unix socket fails the
 call with a message naming the setting. `push` is not offered by this tool.
 A command's name is mapped to letters, digits, `_` and `-`; two commands whose
 mapped names collide are both left out.
