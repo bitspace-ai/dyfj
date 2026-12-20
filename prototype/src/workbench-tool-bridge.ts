@@ -746,7 +746,7 @@ export async function bindCodexTurn(
       ...(ports.env === undefined ? {} : { env: ports.env }),
       ...(ports.remoteGitSshAuthSock === undefined
         ? {}
-        : { sshAuthSock: ports.remoteGitSshAuthSock }),
+        : { sshAuthSock: ports.remoteGitSshAuthSock, connectSshAgent: nodeSocketHost.connect }),
     });
   const commands = buildToolCatalog(
     { ...ports, dispatch: input.dispatch, gate: ports.gate === undefined ? undefined : { ...ports.gate, sessionId, maxWaitSeconds: Math.max(0, (dependency?.toolTimeoutSeconds ?? 300) - 10) } },

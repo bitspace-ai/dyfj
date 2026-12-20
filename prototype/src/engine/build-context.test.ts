@@ -836,15 +836,22 @@ test("remote_git takes its SSH agent socket from the configured value, never amb
   // An unusable configured socket is refused by precheck, naming the setting
   // and never echoing the path — which proves the configured value, not the
   // ambient SSH_AUTH_SOCK, is the one the tool reads.
-  const refusal = await command.precheck?.({
+  const precheck = () => command.precheck?.({
     commandId: "remote_git",
     callId: "c1",
     caller: { principalId: "model", principalType: "agent" },
     arguments: { operation: "ls-remote" },
   });
+  const refusal = await precheck();
   assert.ok(typeof refusal === "string");
   assert.match(refusal, /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK/);
   assert.ok(!refusal.includes(configured));
+
+  await using agent = createServer();
+  agent.listen(configured);
+  await once(agent, "listening");
+  // The same binding now reaches layout verification in this non-checkout.
+  assert.match(await precheck() ?? "", /git checkout|top level/u);
 });
 
 test("remote_git ignores an ambient SSH_AUTH_SOCK when no socket is configured", async () => {

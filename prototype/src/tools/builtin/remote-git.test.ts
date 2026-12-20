@@ -15,6 +15,7 @@ import process from "node:process";
 import { createServer } from "node:net";
 import { describe, it } from "node:test";
 import { unixSocketBindSkip } from "../../../testing/unix-socket-bind.ts";
+import { nodeSocketHost } from "../../transport/mod.ts";
 import { MapEnv } from "../../../testing/fakes/map-env.ts";
 import type { BoundedResult } from "./bounded-process.ts";
 import { buildSafeBashEnv } from "./exec.ts";
@@ -332,11 +333,11 @@ describe("remote git: child environment", () => {
     const dir = await mkdtemp(join(tmpdir(), "dyfj-remote-git-agent-"));
     try {
       const stale = join(dir, "stale.sock");
-      assert.deepStrictEqual(await checkSshAgent(undefined), {});
-      assert.deepStrictEqual(await checkSshAgent(""), {});
-      assert.deepStrictEqual(await checkSshAgent(stale), { configured: stale });
+      assert.deepStrictEqual(await checkSshAgent(undefined, nodeSocketHost.connect), {});
+      assert.deepStrictEqual(await checkSshAgent("", nodeSocketHost.connect), {});
+      assert.deepStrictEqual(await checkSshAgent(stale, nodeSocketHost.connect), { configured: stale });
       await writeFile(stale, "");
-      assert.deepStrictEqual(await checkSshAgent(stale), { configured: stale });
+      assert.deepStrictEqual(await checkSshAgent(stale, nodeSocketHost.connect), { configured: stale });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -349,7 +350,7 @@ describe("remote git: child environment", () => {
       const plain = join(dir, "not-a-socket");
       await writeFile(plain, "");
       for (const path of [stale, plain, dir]) {
-        const env = remoteGitChildEnv(source, await checkSshAgent(path));
+        const env = remoteGitChildEnv(source, await checkSshAgent(path, nodeSocketHost.connect));
         assert.ok(!("SSH_AUTH_SOCK" in env), "no socket is forwarded");
         const refusal = configuredAgentRefusal({
           configured: path,
@@ -380,14 +381,14 @@ describe("remote git: child environment", () => {
       const server = createServer();
       await new Promise<void>((resolve) => server.listen(live, resolve));
       try {
-        assert.deepStrictEqual(await checkSshAgent(live), { socket: live, configured: live });
+        assert.deepStrictEqual(await checkSshAgent(live, nodeSocketHost.connect), { socket: live, configured: live });
         // Node unlinks the original name on close. Keep the inode under another name.
         await rename(live, stale);
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
       assert.ok((await stat(stale)).isSocket());
-      const choice = await checkSshAgent(stale);
+      const choice = await checkSshAgent(stale, nodeSocketHost.connect);
       assert.deepEqual(choice, { configured: stale });
       assert.match(configuredAgentRefusal(choice) ?? "", /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK/u);
     } finally {

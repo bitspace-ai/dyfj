@@ -28,7 +28,7 @@ import type { ExecutorDialer } from "./builtin/executor-transport.ts";
 import type { CommandSandbox } from "./builtin/srt-sandbox.ts";
 import type { Env } from "../config/mod.ts";
 import { defineGit } from "./builtin/git.ts";
-import { defineRemoteGit } from "./builtin/remote-git.ts";
+import { type AgentSocketConnect, defineRemoteGit } from "./builtin/remote-git.ts";
 import { definePublishTools } from "./builtin/publish.ts";
 import {
   defineDispatchTools,
@@ -86,6 +86,7 @@ export interface ToolCatalogPorts {
    * `SSH_AUTH_SOCK` is never read. Passed only to the `remote_git` process tree.
    */
   remoteGitSshAuthSock?: string;
+  connectSshAgent?: AgentSocketConnect;
   /**
    * The publish tools' ports (BIT-786): the operator's `[publish]` config, the
    * runtime's ticket registry, its spawn policy and the turn's session id.
@@ -222,7 +223,7 @@ export const BUILTIN_TOOLS: readonly ToolCatalogEntry[] = [
   workspaceTool(defineGit),
   // Host-side bounded remote git (ls-remote, fetch): needs the root anchors
   // because it verifies the workspace's git layout before a child runs.
-  ({ workspaceRoot, rootAnchors, env, remoteGitSshAuthSock, loopback }) => {
+  ({ workspaceRoot, rootAnchors, env, remoteGitSshAuthSock, connectSshAgent, loopback }) => {
     if (!loopback || workspaceRoot === undefined) return undefined;
     if (rootAnchors === undefined) {
       throw new Error(
@@ -234,7 +235,7 @@ export const BUILTIN_TOOLS: readonly ToolCatalogEntry[] = [
       ...(env === undefined ? {} : { env }),
       ...(remoteGitSshAuthSock === undefined
         ? {}
-        : { sshAuthSock: remoteGitSshAuthSock }),
+        : { sshAuthSock: remoteGitSshAuthSock, connectSshAgent }),
     });
   },
   ({ listModels }) =>

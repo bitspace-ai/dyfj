@@ -51,7 +51,6 @@
  */
 
 import { statSync } from "node:fs";
-import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
 import type { Env } from "../../config/mod.ts";
 import { pathFreeReason } from "../../kernel/mod.ts";
@@ -324,22 +323,23 @@ export interface SshAgentChoice {
   readonly configured?: string;
 }
 
+export type AgentSocketConnect = (
+  path: string,
+  signal: AbortSignal,
+) => Promise<{ close(): void }>;
+
 /** A socket inode can outlive its listener. Probe without sending agent data. */
-export async function checkSshAgent(value: string | undefined): Promise<SshAgentChoice> {
+export async function checkSshAgent(
+  value: string | undefined,
+  connect: AgentSocketConnect | undefined,
+): Promise<SshAgentChoice> {
   if (value === undefined || value === "") return {};
   const unavailable = { configured: value };
   try {
-    if (!statSync(value).isSocket()) return unavailable;
-    return await new Promise<SshAgentChoice>((resolve) => {
-      const socket = createConnection({ path: value });
-      const finish = (available: boolean) => {
-        socket.destroy();
-        resolve(available ? { configured: value, socket: value } : unavailable);
-      };
-      socket.once("connect", () => finish(true));
-      socket.once("error", () => finish(false));
-      socket.setTimeout(500, () => finish(false));
-    });
+    if (!statSync(value).isSocket() || !connect) return unavailable;
+    const connection = await connect(value, AbortSignal.timeout(500));
+    connection.close();
+    return { configured: value, socket: value };
   } catch {
     return unavailable;
   }
@@ -428,6 +428,7 @@ export interface RemoteGitDeps {
    * turn boundary supplies it only for loopback calls.
    */
   sshAuthSock?: string;
+  connectSshAgent?: AgentSocketConnect;
   /** Injectable socket resolver for controlled tests. */
   resolveSshAuthSock?: SshAuthSockResolver;
 }
@@ -576,7 +577,7 @@ async function resolveAgent(
     return deps.resolveSshAuthSock(deps.env ?? { get: () => undefined }) ?? {};
   }
   if (deps.sshAuthSock !== undefined) {
-    return checkSshAgent(deps.sshAuthSock);
+    return checkSshAgent(deps.sshAuthSock, deps.connectSshAgent);
   }
   return {};
 }
@@ -643,6 +644,7 @@ export function defineRemoteGit(
     run?: RemoteGitRunner;
     readLayout?: (root: string) => Promise<GitLayout>;
     sshAuthSock?: string;
+    connectSshAgent?: AgentSocketConnect;
     resolveSshAuthSock?: SshAuthSockResolver;
   },
 ): CommandDefinition<string> {
@@ -652,6 +654,7 @@ export function defineRemoteGit(
     ...(opts.env === undefined ? {} : { env: opts.env }),
     ...(opts.run === undefined ? {} : { run: opts.run }),
     ...(opts.readLayout === undefined ? {} : { readLayout: opts.readLayout }),
+    connectSshAgent: opts.connectSshAgent,
     ...(opts.sshAuthSock === undefined ? {} : { sshAuthSock: opts.sshAuthSock }),
     ...(opts.resolveSshAuthSock === undefined
       ? {}

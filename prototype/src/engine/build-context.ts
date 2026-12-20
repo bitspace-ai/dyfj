@@ -10,6 +10,7 @@
  * still reports the context sources it had loaded.
  */
 import { realpath, stat } from "node:fs/promises";
+import { nodeSocketHost } from "../transport/mod.ts";
 import { generateSpanId, generateULID } from "../kernel/mod.ts";
 import {
   resolveWorkbenchDispatchDepth,
@@ -441,7 +442,7 @@ async function buildCompanionContext(
     // at the boundary (loopback only). An ambient SSH_AUTH_SOCK is never read.
     ...(transport !== "loopback" || input.remoteGitSshAuthSock === undefined
       ? {}
-      : { remoteGitSshAuthSock: input.remoteGitSshAuthSock }),
+      : { remoteGitSshAuthSock: input.remoteGitSshAuthSock, connectSshAgent: nodeSocketHost.connect }),
     ...(ports.dialExecutor === undefined
       ? {}
       : { dialExecutor: ports.dialExecutor }),
