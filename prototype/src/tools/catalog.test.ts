@@ -51,6 +51,7 @@ describe("buildToolCatalog", () => {
       "list_files",
       "memory.read",
       "read_file",
+      "remote_git",
       "write_file",
     ]);
   });

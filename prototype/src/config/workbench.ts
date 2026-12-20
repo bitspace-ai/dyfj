@@ -15,6 +15,10 @@
 
 import { readCodexEnvironmentConfig } from "./codex-environment.ts";
 import {
+  parseRemoteGitConfig,
+  validateRemoteGitSshAuthSock,
+} from "./remote-git-config.ts";
+import {
   type DecisionsConfig,
   parseDecisionsConfig,
 } from "./decisions-config.ts";
@@ -176,6 +180,13 @@ export interface WorkbenchConfig {
    * into native loopback companion turns. Null leaves it unset (no-op).
    */
   operatorInstructions: string | null;
+  /**
+   * Expanded absolute path to the operator's stable SSH agent socket for
+   * host-side `remote_git` ([remote_git] ssh_auth_sock /
+   * DYFJ_REMOTE_GIT_SSH_AUTH_SOCK). Null leaves the setting off: no socket is
+   * forwarded and no ambient SSH_AUTH_SOCK is read.
+   */
+  remoteGitSshAuthSock: string | null;
 }
 
 /** Bounds for `[context] compression_trigger_tokens`. */
@@ -217,6 +228,7 @@ export const CONFIG_DEFAULTS: WorkbenchConfig = {
   decisions: null,
   compressionTriggerTokens: null,
   operatorInstructions: null,
+  remoteGitSshAuthSock: null,
   // Replaced by `loadConfig` from the same parsed file; a bare default has no
   // profiles, so no workspace is matched and the flat sections apply.
   workspaces: parseWorkspacesConfig(null, "config.toml"),
@@ -431,7 +443,14 @@ function applyEnvLayer(config: WorkbenchConfig, env: Env): void {
       env,
     );
   }
-
+  const envRemoteGitSock = env.get(schemaEnvVar("remoteGitSshAuthSock"));
+  if (envRemoteGitSock !== undefined && envRemoteGitSock !== "") {
+    config.remoteGitSshAuthSock = validateRemoteGitSshAuthSock(
+      envRemoteGitSock,
+      env,
+      schemaEnvVar("remoteGitSshAuthSock"),
+    );
+  }
 }
 
 /**
@@ -537,6 +556,8 @@ export async function loadConfig(
     config.openRouterConfig = parseOpenRouterConfig(table, path);
     config.decisions = parseDecisionsConfig(table, path);
     config.workspaces = parseWorkspacesConfig(table, path, env);
+    const remoteGit = parseRemoteGitConfig(table, path, env);
+    config.remoteGitSshAuthSock = remoteGit.sshAuthSock;
     const fileCompressionTrigger = readNumber(
       table,
       "context",

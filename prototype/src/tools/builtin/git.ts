@@ -85,10 +85,9 @@ import {
 } from "./executor-transport.ts";
 import {
   type BoundedResult,
-  describeTimeout,
+  formatBoundedResult,
   runBounded,
 } from "./bounded-process.ts";
-import { clipToUtf8Bytes } from "../../kernel/mod.ts";
 import type { CommandDefinition } from "../definition.ts";
 import { createContainment } from "./containment.ts";
 import {
@@ -601,23 +600,7 @@ export async function executeGit(
     ? filterRefLockDenial(res.stderr, res)
     : res.stderr;
 
-  let body = res.stdout;
-  if (stderr) {
-    body += (body && !body.endsWith("\n") ? "\n" : "") + stderr;
-  }
-  // Byte-bounded, not `.length`-bounded: a UTF-16 slice would let a multibyte
-  // diff return several times the named ceiling.
-  const clipped = clipToUtf8Bytes(body, maxBytes);
-  if (clipped !== null) {
-    body = `${clipped}\n\n[truncated at ${maxBytes} bytes]`;
-  }
-
-  const status = res.timedOut
-    ? describeTimeout(timeoutMs, res.termination)
-    : res.signal
-    ? `exit by signal ${res.signal}`
-    : `exit ${res.code}`;
-  return `${notice}${status}\n${body}`.trimEnd();
+  return `${notice}${formatBoundedResult(res, maxBytes, timeoutMs, stderr)}`;
 }
 
 // ── Command definition ───────────────────────────────────────────────────────

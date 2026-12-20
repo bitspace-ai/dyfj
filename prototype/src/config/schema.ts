@@ -243,6 +243,17 @@ export const CONFIG_SCHEMA: readonly ConfigKeySpec[] = [
     kind: "value",
     default: null,
   },
+  // Path to the operator's stable SSH agent socket for host-side `remote_git`
+  // ([remote_git] ssh_auth_sock / DYFJ_REMOTE_GIT_SSH_AUTH_SOCK). Only this
+  // setting names a socket; an ambient SSH_AUTH_SOCK is never read.
+  {
+    key: "remoteGitSshAuthSock",
+    envVar: "DYFJ_REMOTE_GIT_SSH_AUTH_SOCK",
+    domain: "engine",
+    type: "string",
+    kind: "value",
+    default: null,
+  },
   // ── engine: other runtime knobs (declared so the allowlist derives here) ──
   {
     key: "root",

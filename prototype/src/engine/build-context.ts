@@ -437,6 +437,11 @@ async function buildCompanionContext(
     searchMemory: memoryRecall(state, input, ports),
     rootAnchors: ports.rootAnchors,
     env: ports.env,
+    // Operator-configured SSH agent socket for host-side remote_git, resolved
+    // at the boundary (loopback only). An ambient SSH_AUTH_SOCK is never read.
+    ...(input.remoteGitSshAuthSock === undefined
+      ? {}
+      : { remoteGitSshAuthSock: input.remoteGitSshAuthSock }),
     ...(ports.dialExecutor === undefined
       ? {}
       : { dialExecutor: ports.dialExecutor }),

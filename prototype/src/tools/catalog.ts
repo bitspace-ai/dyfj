@@ -28,6 +28,7 @@ import type { ExecutorDialer } from "./builtin/executor-transport.ts";
 import type { CommandSandbox } from "./builtin/srt-sandbox.ts";
 import type { Env } from "../config/mod.ts";
 import { defineGit } from "./builtin/git.ts";
+import { defineRemoteGit } from "./builtin/remote-git.ts";
 import { definePublishTools } from "./builtin/publish.ts";
 import {
   defineDispatchTools,
@@ -78,6 +79,13 @@ export interface ToolCatalogPorts {
    * Absent or off, they take the native route.
    */
   sandbox?: CommandSandbox;
+  /**
+   * The operator's configured SSH agent socket for host-side `remote_git`
+   * ([remote_git] ssh_auth_sock / DYFJ_REMOTE_GIT_SSH_AUTH_SOCK), resolved at
+   * the boundary. Absent leaves no socket forwarded; an ambient
+   * `SSH_AUTH_SOCK` is never read. Passed to the `remote_git` child only.
+   */
+  remoteGitSshAuthSock?: string;
   /**
    * The publish tools' ports (BIT-786): the operator's `[publish]` config, the
    * runtime's ticket registry, its spawn policy and the turn's session id.
@@ -210,6 +218,23 @@ export const BUILTIN_TOOLS: readonly ToolCatalogEntry[] = [
   workspaceFileTool(defineEditFile, true),
   workspaceTool(defineBash),
   workspaceTool(defineGit),
+  // Host-side bounded remote git (ls-remote, fetch): needs the root anchors
+  // because it verifies the workspace's git layout before a child runs.
+  ({ workspaceRoot, rootAnchors, env, remoteGitSshAuthSock }) => {
+    if (workspaceRoot === undefined) return undefined;
+    if (rootAnchors === undefined) {
+      throw new Error(
+        "tool catalog: the remote git tool needs root anchors",
+      );
+    }
+    return defineRemoteGit(workspaceRoot, {
+      rootAnchors,
+      ...(env === undefined ? {} : { env }),
+      ...(remoteGitSshAuthSock === undefined
+        ? {}
+        : { sshAuthSock: remoteGitSshAuthSock }),
+    });
+  },
   ({ listModels }) =>
     listModels === undefined ? undefined : defineWorkbenchModels({ listModels }),
 ];

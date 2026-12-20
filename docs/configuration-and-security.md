@@ -259,6 +259,29 @@ ANTHROPIC_API_KEY="op://<vault>/<item>/credential" \
   op run -- dyfj start
 ```
 
+## Host-side remote git (`[remote_git]`)
+
+`remote_git` (`ls-remote`, `fetch` over SSH) runs git on the host with the
+operator's credential source. Set `ssh_auth_sock` in the `[remote_git]` table
+to the path of a persistent SSH agent socket. See the example in
+[`config.example.toml`](../prototype/config.example.toml).
+
+`DYFJ_REMOTE_GIT_SSH_AUTH_SOCK` overrides the file layer. The value is an
+absolute path or one starting with `~/` (expanded against `HOME`), at most
+4,096 UTF-8 bytes, with no control characters, no `.` or `..` segments and no
+trailing slash; malformed values fail boot loudly with path-free diagnostics.
+
+An ambient `SSH_AUTH_SOCK` is never read: a pane's socket is per-session and
+dies with the pane, and the runtime does not forward it. The socket must be a
+live Unix socket when a call runs, so start a persistent agent (for example
+one started at login) before calling the tool. Unset means no socket is
+forwarded and ssh can offer only host-HOME key files. A configured path that is
+missing, stale, a file or a directory fails the call (and its precheck) with a
+message naming the setting, never echoing the path, and the tool never falls
+back to an ambient agent. The configured value and the chosen socket reach only
+the `remote_git` child's `SSH_AUTH_SOCK`: they are not forwarded into Codex,
+its ACP process, `bash`, or any other tool child.
+
 ## Decision gate (`[decisions]`)
 
 Workbench has a provider-neutral seam for a **decision gate**: a

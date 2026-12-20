@@ -16,6 +16,24 @@ on Linux (`bwrap`), main checkouts keep `.git` write-denied while read-only
 operations (`status`, `diff`, `log`) continue to work.
 Git hooks and helpers retain the native tool's containment and network limits.
 The tool uses the primary workspace, never an added directory.
+A resolved primary workspace also offers the host-side `remote_git` tool when
+the runtime holds workspace-root anchors: typed `ls-remote` (read remote refs)
+and `fetch` (sync one remote's `refs/remotes/<remote>/*`, no tags, submodules
+or `FETCH_HEAD`, pruning only with `prune: true`) over an SSH remote. It runs
+git on the host, outside Codex's sandbox and isolated `HOME`, so a session can
+reach an SSH remote with the operator's credential source without forwarding
+`SSH_AUTH_SOCK` into Codex. Its arguments are the remote name and, for
+`ls-remote`, ref patterns — never flags, a URL or a refspec; only ssh remotes
+are reached, a `url.*.insteadOf` endpoint rewrite is refused, the workspace's
+trusted git layout is verified first, `core.sshCommand` is pinned to
+non-interactive SSH with agent forwarding and connection reuse disabled,
+and every call asks the operator (`ask` under both
+postures, never grantable for a session). Its credential source is the
+operator's explicit `[remote_git] ssh_auth_sock` /
+`DYFJ_REMOTE_GIT_SSH_AUTH_SOCK` setting: the socket reaches only that host
+child's `SSH_AUTH_SOCK`, never Codex's environment, an ambient `SSH_AUTH_SOCK`
+is never read, and a configured path that is not a live Unix socket fails the
+call with a message naming the setting. `push` is not offered by this tool.
 A command's name is mapped to letters, digits, `_` and `-`; two commands whose
 mapped names collide are both left out.
 The bridge is an MCP server that the runtime hosts on a Unix socket in an
@@ -33,8 +51,8 @@ failed write is logged and does not fail the call. Codex's own report of an
 MCP call, kept as an `acp_tool` event, keeps the server and tool names and
 records the arguments and result as `[redacted]`. Codex
 is configured not to raise its own approval for these tools. The builtins
-it offers are `git`, `dispatch_start`, `dispatch_wait`, `dispatch_read` and
-`dispatch_send`. The bridged `git` shares the native tool's environment,
+it offers are `git`, `remote_git`, `dispatch_start`, `dispatch_wait`,
+`dispatch_read` and `dispatch_send`. The bridged `git` shares the native tool's environment,
 executor dialer and srt sandbox, including the pinned git layout for that
 workspace. It accepts typed `status`, `diff`, `log`, `add` and `commit`
 arguments; no amend, network subcommands or history rewriting are offered.

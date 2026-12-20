@@ -11,6 +11,36 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Host-side bounded remote git (BIT-1078).** A new `remote_git` tool runs
+  `ls-remote` and `fetch` over an SSH remote on the host, outside Codex's
+  sandbox and isolated runner `HOME`, so a native or bridged ACP turn can check
+  or refresh a remote without forwarding `SSH_AUTH_SOCK` into Codex. Arguments
+  are typed: a configured remote name and, for `ls-remote`, ref patterns —
+  never flags, a URL or a refspec. Only SSH remotes are reached: the remote's
+  URL is read from the repository's shared config file, must be an SSH URL, and
+  is refused if `url.*.insteadOf` rewrites the endpoint; the child allows only
+  the ssh transport (`GIT_ALLOW_PROTOCOL=ssh`, `protocol.allow=never`,
+  `protocol.ssh.allow=always`). `fetch` passes an explicit refspec
+  `+refs/heads/*:refs/remotes/<remote>/*` with `--no-tags`, `--no-prune-tags`,
+  `--no-recurse-submodules`, `--no-write-fetch-head` and `--no-auto-gc`, and
+  prunes only when the call passes `prune: true`, so a repository's own
+  `remote.<name>.fetch` or tag/submodule config cannot widen it. Every call
+  verifies the anchored workspace root and trusted git layout
+  (`readPublishGitLayout`), pins `core.sshCommand` to `ssh -o BatchMode=yes`,
+  and passes only the shared git child environment plus the operator's
+  explicitly configured SSH agent socket (`[remote_git] ssh_auth_sock` /
+  `DYFJ_REMOTE_GIT_SSH_AUTH_SOCK`), when that path is a live Unix socket — no
+  runtime credential reaches the child, and an ambient `SSH_AUTH_SOCK` is never
+  read. A configured socket that is not a live Unix socket fails the call with
+  a diagnostic naming the setting (never the path) and no ambient fallback; the
+  setting and its value reach only the `remote_git` child's `SSH_AUTH_SOCK`,
+  not Codex, `bash` or any other tool child. An SSH auth failure carries a
+  credential-source diagnostic. The tool always
+  asks the operator under both postures, is never grantable for a session, and
+  redacts its result in durable events; `push` is deliberately not part of
+  this slice. `remote_git` is registered in the builtin catalog (when workspace
+  root anchors exist), offered to Codex through the Workbench tool bridge, and
+  named in ACP runtime grounding when attached.
 - **Shadow decision-gate engine hooks (BIT-1013).** With `[decisions]`
   enabled in shadow mode, companion turns ask built-in questions at
   `pre_turn` and `post_tool` and record outcomes as `decision_evaluated` events.

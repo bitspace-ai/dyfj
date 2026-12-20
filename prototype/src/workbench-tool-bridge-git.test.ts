@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { MapEnv } from "../testing/fakes/map-env.ts";
+import { codexEnvironmentNameAllowed } from "./config/codex-environment.ts";
 import { defineGit } from "./tools/builtin/git.ts";
+import { RootAnchors } from "./tools/builtin/root-anchors.ts";
 import { compileWorkspacePolicy } from "./tools/builtin/srt-policy.ts";
 import { offSandbox, type CommandSandbox } from "./tools/builtin/srt-sandbox.ts";
 import { evaluateCommandPolicy } from "./tools/policy.ts";
@@ -55,6 +57,69 @@ test("binds git alone for a Codex workspace", async () => {
     assert.equal(h.binds(), 1);
     assert.deepEqual(bridgedTools(h.turn().commands).map(tool => tool.name), ["git"]);
     assert.deepEqual(h.turn().policy, { permissionLevel: "strict", loopback: true });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("offers host-side remote_git with workspace anchors, asking under both postures", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bridge-git-"));
+  try {
+    const h = capture();
+    const bound = await bindCodexTurn(h.dependency, "session", { runner, workspaceRoot: root }, { env, rootAnchors: new RootAnchors() });
+    assert.ok(bound, "workspace with anchors must bind remote_git");
+    bound.activate("trace", "span", async () => {});
+    assert.deepEqual(bridgedTools(h.turn().commands).map(tool => tool.name), ["git", "remote_git"]);
+    const remote = h.turn().commands.find(command => command.id === "remote_git");
+    assert.ok(remote);
+    assert.strictEqual(remote.grantable, undefined);
+    const call = {
+      commandId: "remote_git", callId: "ls",
+      caller: { principalId: "model", principalType: "agent" } as const,
+      arguments: { operation: "ls-remote" },
+    };
+    for (const permissionLevel of ["strict", "operator"] as const) {
+      assert.strictEqual(
+        evaluateCommandPolicy(remote, call, { permissionLevel, loopback: true }).decision,
+        "ask",
+      );
+    }
+    // Without anchors the tool is simply not offered: it verifies layout first.
+    const h2 = capture();
+    const withoutAnchors = await bindCodexTurn(h2.dependency, "session", { runner, workspaceRoot: root }, { env });
+    assert.deepEqual(withoutAnchors?.bridgedTools.map(tool => tool.name), ["git"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("threads the configured SSH agent socket to remote_git only, and refuses an unusable one at the bridge", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bridge-git-"));
+  try {
+    const h = capture();
+    const bound = await bindCodexTurn(
+      h.dependency,
+      "session",
+      { runner, workspaceRoot: root },
+      {
+        env,
+        rootAnchors: new RootAnchors(),
+        remoteGitSshAuthSock: "/nonexistent/stable-agent.sock",
+      },
+    );
+    assert.ok(bound);
+    bound.activate("trace", "span", async () => {});
+    const remote = h.turn().commands.find(command => command.id === "remote_git");
+    assert.ok(remote);
+    const refusal = await remote.precheck?.({
+      commandId: "remote_git",
+      callId: "ls",
+      caller: { principalId: "model", principalType: "agent" },
+      arguments: { operation: "ls-remote" },
+    });
+    assert.ok(typeof refusal === "string");
+    assert.match(refusal, /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK/);
+    assert.ok(!refusal.includes("/nonexistent/stable-agent.sock"));
+    // The Codex tool bridge's own environment allowlist never carries the
+    // setting or the socket value.
+    assert.equal(codexEnvironmentNameAllowed("SSH_AUTH_SOCK"), false);
+    assert.equal(codexEnvironmentNameAllowed("DYFJ_REMOTE_GIT_SSH_AUTH_SOCK"), false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

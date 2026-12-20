@@ -214,6 +214,13 @@ export interface ExecuteTurnDeps {
    * boundary. Loopback turns only — remote transports never inherit.
    */
   operatorInstructions?: string;
+  /**
+   * Expanded path to the operator's stable SSH agent socket for host-side
+   * `remote_git` ([remote_git] ssh_auth_sock / DYFJ_REMOTE_GIT_SSH_AUTH_SOCK),
+   * resolved at the boundary. Loopback turns only — remote callers never
+   * inherit a host credential source.
+   */
+  remoteGitSshAuthSock?: string;
   codexOperatorContext?: boolean;
   codexPath?: "operator" | "minimal";
   codexExtraPath?: string[];
@@ -244,7 +251,7 @@ export function engineConfigToTurnDeps(
   > & Partial<
     Pick<
       WorkbenchConfig,
-      "stepExtension" | "codexReasoningEffort" | "codexInteractiveIdleSeconds" | "codexOperatorContext" | "codexPath" | "codexExtraPath" | "codexEnvAllow" | "openRouterConfig" | "compressionTriggerTokens" | "operatorInstructions"
+      "stepExtension" | "codexReasoningEffort" | "codexInteractiveIdleSeconds" | "codexOperatorContext" | "codexPath" | "codexExtraPath" | "codexEnvAllow" | "openRouterConfig" | "compressionTriggerTokens" | "operatorInstructions" | "remoteGitSshAuthSock"
     >
   >,
 ): Pick<
@@ -267,6 +274,7 @@ export function engineConfigToTurnDeps(
   | "openRouterConfig"
   | "compressionTriggerTokens"
   | "operatorInstructions"
+  | "remoteGitSshAuthSock"
 > {
   return {
     defaultCompanionModel: config.defaultCompanionModel,
@@ -307,6 +315,10 @@ export function engineConfigToTurnDeps(
         config.operatorInstructions === undefined
       ? {}
       : { operatorInstructions: config.operatorInstructions }),
+    ...(config.remoteGitSshAuthSock === null ||
+        config.remoteGitSshAuthSock === undefined
+      ? {}
+      : { remoteGitSshAuthSock: config.remoteGitSshAuthSock }),
   };
 }
 
@@ -456,6 +468,11 @@ function runExecuteTurn(
     // inherit operator-local context files.
     ...(deps.loopback && deps.operatorInstructions !== undefined
       ? { operatorInstructions: deps.operatorInstructions }
+      : {}),
+    // The configured remote-git agent socket: loopback turns only, like the
+    // other host credential sources.
+    ...(deps.loopback && deps.remoteGitSshAuthSock !== undefined
+      ? { remoteGitSshAuthSock: deps.remoteGitSshAuthSock }
       : {}),
     // config-file budget defaults override the env-only boundary resolver
     ...(deps.defaultSessionBudgetUsd !== undefined

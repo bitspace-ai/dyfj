@@ -62,6 +62,7 @@ import {
   type StandardInputSchema,
 } from "./tools/standard-schema.ts";
 import { defineGit } from "./tools/builtin/git.ts";
+import { defineRemoteGit } from "./tools/builtin/remote-git.ts";
 import {
   type ByteConnection,
   type ConnectionListener,
@@ -103,13 +104,13 @@ const MAX_CALLS_IN_FLIGHT = 8;
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 
 /**
- * Whether the bridge offers `command` to Codex: the operator's configured
- * MCP servers' commands (`mcp.<server>.<tool>`) and the four coordinator
- * dispatch tools, plus the workspace's bounded git tool. Codex keeps its own
- * shell, file and patch tools.
+ * The bridge offers Codex configured MCP commands (`mcp.<server>.<tool>`),
+ * dispatch and gate tools, and the bounded `git` and `remote_git` tools.
+ * Codex keeps its own shell, file and patch tools.
  */
 export function isBridgedCommand(command: CommandDefinition): boolean {
-  return command.id === "git" || command.id.startsWith("mcp.") ||
+  return command.id === "git" || command.id === "remote_git" ||
+    command.id.startsWith("mcp.") ||
     ["dispatch/start", "dispatch/wait", "dispatch/read", "dispatch/send", "gate/start", "gate/wait", "gate/cancel"].includes(command.id);
 }
 
@@ -688,6 +689,12 @@ export interface CodexTurnTools {
   approver?: { confirmToolApproval?: ConfirmToolApproval };
   /** The operator's permission posture ("strict" when absent). */
   permissionLevel?: PermissionLevel;
+  /**
+   * Operator-configured SSH agent socket for host-side `remote_git`
+   * ([remote_git] ssh_auth_sock / DYFJ_REMOTE_GIT_SSH_AUTH_SOCK). Loopback
+   * turns only; passed to the remote_git child, never to Codex.
+   */
+  remoteGitSshAuthSock?: string;
 }
 
 /** A Codex turn's binding to the bridge (`bindCodexTurn`). */
@@ -719,16 +726,31 @@ export async function bindCodexTurn(
   dependency: ExternalAgentToolBridge | undefined,
   sessionId: string,
   input: CodexTurnTools,
-  ports: Pick<ToolCatalogPorts, "env" | "dialExecutor" | "sandbox"> & { gate?: GateRuntimePorts } = {},
+  ports: Pick<
+    ToolCatalogPorts,
+    "env" | "dialExecutor" | "sandbox" | "rootAnchors" | "remoteGitSshAuthSock"
+  > & { gate?: GateRuntimePorts } = {},
 ): Promise<BoundCodexTurn | undefined> {
   const git = input.workspaceRoot === undefined
     ? undefined
     : defineGit(input.workspaceRoot, ports);
+  // Host-side remote git (ls-remote, fetch) needs the runtime's workspace-root
+  // anchors, like the file tools; without them it is simply not offered.
+  const remoteGit = input.workspaceRoot === undefined ||
+      ports.rootAnchors === undefined
+    ? undefined
+    : defineRemoteGit(input.workspaceRoot, {
+      rootAnchors: ports.rootAnchors,
+      ...(ports.env === undefined ? {} : { env: ports.env }),
+      ...(ports.remoteGitSshAuthSock === undefined
+        ? {}
+        : { sshAuthSock: ports.remoteGitSshAuthSock }),
+    });
   const commands = buildToolCatalog(
     { ...ports, dispatch: input.dispatch, gate: ports.gate === undefined ? undefined : { ...ports.gate, sessionId, maxWaitSeconds: Math.max(0, (dependency?.toolTimeoutSeconds ?? 300) - 10) } },
     { workspaceRoot: input.workspaceRoot },
     input.externalMcpCommands ?? [],
-    [() => git],
+    [() => git, () => remoteGit],
   ).list();
   const offered = bridgedTools(commands);
   if (

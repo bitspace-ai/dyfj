@@ -260,6 +260,7 @@ export interface WorkbenchUnixServerOptions {
       | "openRouterConfig"
       | "compressionTriggerTokens"
       | "operatorInstructions"
+      | "remoteGitSshAuthSock"
       | "decisions"
     >
   >;
@@ -492,6 +493,10 @@ function composeTurnRuntime(
   decisionGate?: DecisionGateServices,
 ): TurnRuntime {
   const reportExtraPathDropped = codexExtraPathReporter(line => console.error(line));
+  // One set of workspace-root anchors per engine: a root anchored by the
+  // first turn that touches it stays pinned for the engine's lifetime. The
+  // Codex bridge's host-side remote git tool shares them.
+  const rootAnchors = new RootAnchors();
   const externalAgentRunner: ExternalAgentRunner = {
     run: (input) =>
       runExternalAgentWorkbenchRuntime(input, {
@@ -499,6 +504,7 @@ function composeTurnRuntime(
         env,
         reportExtraPathDropped,
         dialExecutor: nodeSocketHost.connect,
+        rootAnchors,
         ...(sandbox === undefined ? {} : { sandbox }),
         sessionMap: acpSessions,
         ...(policy === undefined ? {} : { runPolicy: policy }),
@@ -511,9 +517,6 @@ function composeTurnRuntime(
         ...(workspaceConfig === undefined ? {} : { workspaceConfig }),
       }),
   };
-  // One set of workspace-root anchors per engine: a root anchored by the
-  // first turn that touches it stays pinned for the engine's lifetime.
-  const rootAnchors = new RootAnchors();
   return (input) =>
     runWorkbenchRuntime(input, {
       store: store(),

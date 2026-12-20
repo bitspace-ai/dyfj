@@ -806,6 +806,47 @@ test("a remote companion turn is not offered workbench.models", async () => {
   assert.strictEqual(state.commandRegistry.lookup("workbench.models"), undefined);
 });
 
+test("remote_git takes its SSH agent socket from the configured value, never ambient SSH_AUTH_SOCK", async () => {
+  await using root = await tempWorkspace();
+  const { state } = await runContext(
+    { rootOverride: root.root, remoteGitSshAuthSock: "/run/stable-agent.sock" },
+    enginePorts({ env: { SSH_AUTH_SOCK: "/tmp/ambient-pane.sock" } }),
+  );
+  const command = state.commandRegistry.lookup("remote_git");
+  assert.ok(command !== undefined, "expected remote_git on a workspace turn");
+  // An unusable configured socket is refused by precheck, naming the setting
+  // and never echoing the path — which proves the configured value, not the
+  // ambient SSH_AUTH_SOCK, is the one the tool reads.
+  const refusal = await command.precheck?.({
+    commandId: "remote_git",
+    callId: "c1",
+    caller: { principalId: "model", principalType: "agent" },
+    arguments: { operation: "ls-remote" },
+  });
+  assert.ok(typeof refusal === "string");
+  assert.match(refusal, /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK/);
+  assert.ok(!refusal.includes("/run/stable-agent.sock"));
+});
+
+test("remote_git ignores an ambient SSH_AUTH_SOCK when no socket is configured", async () => {
+  await using root = await tempWorkspace();
+  const { state } = await runContext(
+    { rootOverride: root.root },
+    enginePorts({ env: { SSH_AUTH_SOCK: "/tmp/ambient-pane.sock" } }),
+  );
+  const command = state.commandRegistry.lookup("remote_git");
+  assert.ok(command !== undefined);
+  // No agent is configured, so the tool reaches git's own precondition check
+  // (this temp workspace is not a checkout) instead of the agent refusal.
+  const refusal = await command.precheck?.({
+    commandId: "remote_git",
+    callId: "c1",
+    caller: { principalId: "model", principalType: "agent" },
+    arguments: { operation: "ls-remote" },
+  });
+  assert.match(refusal ?? "", /git checkout|top level/u);
+});
+
 // ─── operator global instructions (BIT-981) ──────────────────────────────────
 
 const OPERATOR_BODY =

@@ -134,6 +134,7 @@ test("the kit covers every builtin tool", () => {
     "edit_file",
     "bash",
     "git",
+    "remote_git",
     "workbench.models",
   ]);
 });

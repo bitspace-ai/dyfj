@@ -107,11 +107,13 @@ function classifyBridgedTools(
   dispatchByCommand: Map<string, string>;
   gateByCommand: Map<string, string>;
   gitToolName: string | undefined;
+  remoteGitToolName: string | undefined;
   mcpServers: string[];
 } {
   const dispatchByCommand = new Map<string, string>();
   const gateByCommand = new Map<string, string>();
   let gitToolName: string | undefined;
+  let remoteGitToolName: string | undefined;
   const mcpServers = new Set<string>();
 
   for (const tool of tools ?? []) {
@@ -130,6 +132,12 @@ function classifyBridgedTools(
       }
       continue;
     }
+    if (tool.commandId === "remote_git") {
+      if (remoteGitToolName === undefined || tool.name < remoteGitToolName) {
+        remoteGitToolName = tool.name;
+      }
+      continue;
+    }
     if (tool.commandId.startsWith("mcp.")) {
       const server = tool.commandId.slice("mcp.".length).split(".")[0] ?? "";
       if (
@@ -145,6 +153,7 @@ function classifyBridgedTools(
     dispatchByCommand,
     gateByCommand,
     gitToolName,
+    remoteGitToolName,
     mcpServers: [...mcpServers].sort(),
   };
 }
@@ -170,6 +179,7 @@ function renderGrounding(
   dispatchByCommand: Map<string, string>,
   gateByCommand: Map<string, string>,
   gitToolName: string | undefined,
+  remoteGitToolName: string | undefined,
   mcpServers: readonly string[],
   maxListedMcpServers: number,
 ): string {
@@ -211,6 +221,11 @@ function renderGrounding(
   if (gitToolName !== undefined) {
     toolLines.push(`- Bounded workspace git: \`${gitToolName}\`.`);
   }
+  if (remoteGitToolName !== undefined) {
+    toolLines.push(
+      `- Host-side remote git over SSH: \`${remoteGitToolName}\` (\`ls-remote\`, \`fetch\`; runs on the host with the operator's credential source).`,
+    );
+  }
   const mcpLine = formatMcpServersLine(mcpServers, maxListedMcpServers);
   if (mcpLine !== undefined) {
     toolLines.push(mcpLine);
@@ -247,8 +262,13 @@ export function buildAcpRuntimeGrounding(
   input: AcpRuntimeGroundingInput = {},
 ): string {
   const isDispatchedChild = input.isDispatchedChild === true;
-  const { dispatchByCommand, gateByCommand, gitToolName, mcpServers } =
-    classifyBridgedTools(input.bridgedTools, isDispatchedChild);
+  const {
+    dispatchByCommand,
+    gateByCommand,
+    gitToolName,
+    remoteGitToolName,
+    mcpServers,
+  } = classifyBridgedTools(input.bridgedTools, isDispatchedChild);
 
   const initialLimit = Math.min(mcpServers.length, MAX_GROUNDING_MCP_SERVERS);
   for (let limit = initialLimit; limit >= 0; limit--) {
@@ -257,6 +277,7 @@ export function buildAcpRuntimeGrounding(
       dispatchByCommand,
       gateByCommand,
       gitToolName,
+      remoteGitToolName,
       mcpServers,
       limit,
     );
@@ -271,6 +292,7 @@ export function buildAcpRuntimeGrounding(
     isDispatchedChild,
     new Map(),
     new Map(),
+    undefined,
     undefined,
     [],
     0,
