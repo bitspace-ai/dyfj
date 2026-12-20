@@ -600,6 +600,59 @@ test("executeTurn threads operatorInstructions only on loopback turns and engine
   assert.strictEqual(capturedRemote?.operatorInstructions, undefined);
 });
 
+test("executeTurn threads the configured remote_git SSH agent socket on loopback turns only", async () => {
+  const mapped = engineConfigToTurnDeps({
+    defaultCompanionModel: null,
+    permissionLevel: "strict",
+    approvePaidDefault: false,
+    trustWorkspaceInstructions: false,
+    defaultSessionBudgetUsd: 10,
+    defaultPerCallBudgetUsd: 0.5,
+    defaultDailyBudgetUsd: 25,
+    defaultTurnBudgetUsd: 4,
+    defaultRunawayStallUsd: 0.5,
+    maxToolSteps: 32,
+    maxToolStepsCeiling: 64,
+    remoteGitSshAuthSock: "/run/stable-agent.sock",
+  });
+  assert.strictEqual(mapped.remoteGitSshAuthSock, "/run/stable-agent.sock");
+
+  let capturedLoopback: WorkbenchRuntimeInput | undefined;
+  await captureStderr(() =>
+    executeTurn(
+      resolved({ prompt: "hi" }),
+      deps({
+        loopback: true,
+        remoteGitSshAuthSock: "/run/stable-agent.sock",
+        runRuntime: (input) => {
+          capturedLoopback = input;
+          return Promise.resolve(RESULT);
+        },
+      }),
+    )
+  );
+  assert.strictEqual(
+    capturedLoopback?.remoteGitSshAuthSock,
+    "/run/stable-agent.sock",
+  );
+
+  let capturedRemote: WorkbenchRuntimeInput | undefined;
+  await captureStderr(() =>
+    executeTurn(
+      resolveTurnFromBody({ prompt: "hi" }, false) as ResolvedTurn,
+      deps({
+        loopback: false,
+        remoteGitSshAuthSock: "/run/stable-agent.sock",
+        runRuntime: (input) => {
+          capturedRemote = input;
+          return Promise.resolve(RESULT);
+        },
+      }),
+    )
+  );
+  assert.strictEqual(capturedRemote?.remoteGitSshAuthSock, undefined);
+});
+
 test("formatTurnSummaryLine reports external runner evidence without inventing model or USD facts", () => {
   const line = formatTurnSummaryLine({
     sessionId: "01ACP",

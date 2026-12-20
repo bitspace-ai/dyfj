@@ -60,7 +60,10 @@ export async function bindExternalAgentTools(
     toolBridge?: ExternalAgentToolBridge;
     /** The profile resolver; absent, the boot-time sections apply. */
     workspaceConfig?: WorkspaceConfigResolver;
-  } & Pick<ToolCatalogPorts, "env" | "dialExecutor" | "sandbox">,
+  } & Pick<
+    ToolCatalogPorts,
+    "env" | "dialExecutor" | "sandbox" | "rootAnchors" | "remoteGitSshAuthSock"
+  >,
   context: Omit<Parameters<DispatchSessionFactory["forSession"]>[0], "depth"> & {
     /** Pre-resolved lineage depth so callers avoid a second store read. */
     resolvedDepth?: number;
@@ -77,8 +80,9 @@ export async function bindExternalAgentTools(
     ...dependencies.gate,
     config: gateSectionFor(resolved, dependencies.gate.config),
   };
+  const loopback = context.authContext.transport === "loopback";
   let dispatch;
-  if (context.authContext.transport === "loopback" &&
+  if (loopback &&
       input.runner.profile === "codex-chatgpt" && dependencies.toolBridge !== undefined &&
       dependencies.dispatch !== undefined) {
     const depth = context.resolvedDepth ?? await resolveExternalAgentDispatchDepth({
@@ -101,8 +105,14 @@ export async function bindExternalAgentTools(
   return await bindCodexTurn(
     dependencies.toolBridge,
     context.parentSessionId,
-    { ...input, dispatch },
-    { ...dependencies, ...(gate === undefined ? {} : { gate }) },
+    { ...input, dispatch, loopback },
+    {
+      ...dependencies,
+      ...(!loopback || input.remoteGitSshAuthSock === undefined
+        ? {}
+        : { remoteGitSshAuthSock: input.remoteGitSshAuthSock }),
+      ...(gate === undefined ? {} : { gate }),
+    },
   );
 }
 

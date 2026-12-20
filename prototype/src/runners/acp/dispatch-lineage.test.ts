@@ -15,6 +15,7 @@ import type {
 import type { WorkbenchAuthContext } from "../../contract/mod.ts";
 import { MemoryStore, sessionStartEvent } from "../../store/mod.ts";
 import type { GateRuntimePorts } from "../../tools/mod.ts";
+import { RootAnchors } from "../../tools/builtin/root-anchors.ts";
 import { GateRuns } from "../../tools/builtin/gate-runs.ts";
 import type {
   BridgeTurn,
@@ -146,6 +147,7 @@ async function bridgedCommands(input: {
   gate: GateRuntimePorts;
   workspaceConfig?: WorkspaceConfigResolver;
   dispatchConfig?: DispatchConfig;
+  remoteGitSshAuthSock?: string;
 }) {
   const bridge = recordingBridge();
   const dispatch = recordingDispatch();
@@ -163,6 +165,10 @@ async function bridgedCommands(input: {
       ...(input.workspaceConfig === undefined
         ? {}
         : { workspaceConfig: input.workspaceConfig }),
+      rootAnchors: new RootAnchors(),
+      ...(input.remoteGitSshAuthSock === undefined
+        ? {}
+        : { remoteGitSshAuthSock: input.remoteGitSshAuthSock }),
     },
     {
       parentSessionId: "01SESSION000000000000000001",
@@ -181,6 +187,7 @@ async function bridgedCommands(input: {
   );
   return {
     ids: (bridge.turns[0]?.commands ?? []).map((command) => command.id),
+    commands: bridge.turns[0]?.commands ?? [],
     dispatchContexts: dispatch.contexts,
   };
 }
@@ -453,4 +460,26 @@ test("openExternalAgentSession returns the parent a decision record's actor name
   } finally {
     await store.close();
   }
+});
+
+test("the configured remote_git SSH agent socket reaches the bridged tool", async () => {
+  const bridged = await bridgedCommands({
+    workspaceRoot: "/work/plain",
+    gate: gate(),
+    remoteGitSshAuthSock: "/nonexistent/stable-agent.sock",
+  });
+  assert.ok(bridged.ids.includes("remote_git"));
+  const remote = bridged.commands.find((command) =>
+    command.id === "remote_git"
+  );
+  assert.ok(remote);
+  const refusal = await remote.precheck?.({
+    commandId: "remote_git",
+    callId: "c1",
+    caller: { principalId: "model", principalType: "agent" },
+    arguments: { operation: "ls-remote" },
+  });
+  assert.ok(typeof refusal === "string");
+  assert.match(refusal, /DYFJ_REMOTE_GIT_SSH_AUTH_SOCK/);
+  assert.ok(!refusal.includes("/nonexistent/stable-agent.sock"));
 });

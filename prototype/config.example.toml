@@ -107,6 +107,25 @@ level = "strict"
 # One-shot turns and dispatched child turns keep the 5-minute idle limit.
 # interactive_idle_seconds = 14400
 
+[remote_git]
+# Host-side remote git (`remote_git`: ls-remote and fetch over SSH) runs git on
+# the host with the operator's credential source. Name ONE stable SSH agent
+# socket here for it to use, as an absolute path or one starting with "~/"
+# (expanded against HOME). The expanded limit is 107 UTF-8 bytes on Linux
+# and 103 elsewhere. No control characters, "." or ".." segments or trailing
+# slash. An empty DYFJ_REMOTE_GIT_SSH_AUTH_SOCK override fails boot.
+#
+# An ambient SSH_AUTH_SOCK is never read: a pane's socket is per-session and
+# dies with the pane, and the runtime does not forward it. The socket must be
+# live when a call runs (start the agent before the call; a socket path that
+# dies with a pane needs a persistent agent, e.g. one started at login). Unset
+# means no agent socket is forwarded. SSH uses the non-agent authentication
+# allowed by the host ssh configuration. A failed socket probe stops the call
+# with a message naming the setting without echoing the path. There is no
+# ambient fallback. Only the remote_git child process tree receives the socket
+# path through SSH_AUTH_SOCK.
+# ssh_auth_sock = "~/.ssh/agent.sock"
+
 [paid]
 # Standing paid-inference posture on loopback turns. When a request omits the
 # per-turn approvePaidInference flag, the engine falls back to this default.

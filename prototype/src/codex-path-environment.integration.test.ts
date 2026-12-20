@@ -8,6 +8,8 @@ import { loadConfig } from "./config/workbench.ts";
 import { codexChatGptProfile, type CodexChatGptProfileOptions, runExternalAgentWorkbenchRuntime } from "./external-agent-runtime.ts";
 import { canonicalExecutionProfileDigest } from "./acp-session-map.ts";
 import { composeCodexPath } from "./codex-runner-bin.ts";
+import { RootAnchors } from "./tools/mod.ts";
+import { bindCodexTurn } from "./workbench-tool-bridge.ts";
 import { MemoryStore } from "./store/mod.ts";
 
 async function fixture() {
@@ -225,4 +227,32 @@ check("symbolic-link duplicates share the fixed-entry exclusion and source count
     operatorDirectories: 1, operatorDropped: 0,
     extraDirectories: 1, extraDropped: 0, environmentNamesAdded: 0,
   });
+});
+
+check("a bridged Codex profile excludes agent settings and socket paths", async f => {
+  const ambient = join(f.root, "ambient.sock");
+  const configured = join(f.root, "configured.sock");
+  f.env.set("SSH_AUTH_SOCK", ambient);
+  f.env.set("DYFJ_REMOTE_GIT_SSH_AUTH_SOCK", configured);
+  const bound = await bindCodexTurn({
+    toolTimeoutSeconds: 20,
+    bridge: async () => ({
+      socketPath: join(f.root, "bridge.sock"),
+      bind: () => "token",
+      activate: () => () => {},
+    }),
+  }, "session", {
+    runner: { profile: "codex-chatgpt" }, workspaceRoot: f.root, loopback: true,
+  }, { env: f.env, rootAnchors: new RootAnchors(), remoteGitSshAuthSock: configured });
+  assert.ok(bound);
+  assert.ok(bound.bridgedTools.some(tool => tool.commandId === "remote_git"));
+  const { environment } = await f.build({
+    workbenchTools: bound.workbenchTools,
+    envAllow: ["SSH_AUTH_SOCK", "DYFJ_REMOTE_GIT_SSH_AUTH_SOCK"],
+  });
+  assert.ok(!("SSH_AUTH_SOCK" in environment));
+  assert.ok(!("DYFJ_REMOTE_GIT_SSH_AUTH_SOCK" in environment));
+  for (const value of Object.values(environment)) {
+    assert.ok(!value.includes(configured) && !value.includes(ambient));
+  }
 });

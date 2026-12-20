@@ -234,6 +234,12 @@ export interface WorkbenchRuntimeInput extends WorkbenchRuntimeRequest {
    * callers never receive it.
    */
   operatorInstructions?: string;
+  /**
+   * Expanded path to the operator's stable SSH agent socket for host-side
+   * `remote_git` ([remote_git] ssh_auth_sock / DYFJ_REMOTE_GIT_SSH_AUTH_SOCK),
+   * resolved at the boundary. Loopback turns only.
+   */
+  remoteGitSshAuthSock?: string;
   codexOperatorContext?: boolean;
   codexPath?: "operator" | "minimal";
   codexExtraPath?: string[];

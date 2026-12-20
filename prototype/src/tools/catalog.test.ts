@@ -38,8 +38,9 @@ describe("buildToolCatalog", () => {
     );
   });
 
-  it("registers the file tools when a workspace root is set", () => {
+  it("registers the workspace tools on loopback", () => {
     const registry = buildToolCatalog({ rootAnchors: new RootAnchors() }, {
+      loopback: true,
       workspaceRoot: "/work",
     });
     assert.deepStrictEqual(registry.list().map((c) => c.id).sort(), [
@@ -51,6 +52,7 @@ describe("buildToolCatalog", () => {
       "list_files",
       "memory.read",
       "read_file",
+      "remote_git",
       "write_file",
     ]);
   });

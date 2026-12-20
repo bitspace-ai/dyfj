@@ -53,7 +53,7 @@ export function listToolCatalog(
   // A listing never executes a tool, so throwaway anchors are enough here.
   return buildToolCatalog(
     { rootAnchors: new RootAnchors(), ...(sandbox === undefined ? {} : { sandbox }) },
-    { workspaceRoot },
+    { workspaceRoot, loopback: true },
     externalMcpCommands,
   )
     .list()

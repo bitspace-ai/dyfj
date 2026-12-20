@@ -11,6 +11,36 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Host-side bounded remote git (BIT-1078).** A new `remote_git` tool runs
+  `ls-remote` and `fetch` over an SSH remote on the host, outside Codex's
+  sandbox and isolated runner `HOME`, so a native or bridged ACP turn can check
+  or refresh a remote without forwarding `SSH_AUTH_SOCK` into Codex. Arguments
+  are typed: a configured remote name and, for `ls-remote`, ref patterns —
+  never flags, a URL or a refspec. Only SSH remotes are reached: the remote's
+  URL is read from the repository's shared config file, must be an SSH URL, and
+  is refused if Git reports a `url.*.insteadOf` rewrite at resolution time.
+  The child allows only SSH (`GIT_ALLOW_PROTOCOL=ssh`, `protocol.allow=never`,
+  `protocol.ssh.allow=always`). `fetch` passes an explicit refspec
+  `+refs/heads/*:refs/remotes/<remote>/*` with `--refmap=`, `--no-tags`,
+  `--no-prune-tags`, `--no-recurse-submodules`, `--no-write-fetch-head` and
+  `--no-auto-gc`. It ignores configured fetch mappings and prunes only when
+  the call passes `prune: true`. Every call
+  verifies the anchored workspace root and trusted git layout
+  (`readPublishGitLayout`), pins `core.sshCommand` to `ssh -o BatchMode=yes`,
+  and passes only the shared git child environment plus the operator's
+  explicitly configured SSH agent socket (`[remote_git] ssh_auth_sock` /
+  `DYFJ_REMOTE_GIT_SSH_AUTH_SOCK`), after a Unix socket connection probe
+  succeeds. The tool ignores ambient `SSH_AUTH_SOCK`. A missing or unresponsive
+  socket fails the call with a diagnostic naming the setting. The socket
+  path reaches only the `remote_git` child process tree through
+  `SSH_AUTH_SOCK`. A public-key authentication denial carries a diagnostic
+  naming the credential source. The tool always
+  asks the operator under both postures, is never grantable for a session, and
+  redacts its result in durable events; `push` is deliberately not part of
+  this slice. The builtin catalog registers `remote_git` on loopback turns
+  with a resolved workspace root. As with the file tools, a resolved root
+  requires root anchors. The Workbench bridge offers the tool to Codex and
+  names it in ACP runtime grounding when attached.
 - **Shadow decision-gate engine hooks (BIT-1013).** With `[decisions]`
   enabled in shadow mode, companion turns ask built-in questions at
   `pre_turn` and `post_tool` and record outcomes as `decision_evaluated` events.

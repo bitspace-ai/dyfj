@@ -43,6 +43,7 @@ import type { ChildProcess } from "node:child_process";
 import { constants as osConstants } from "node:os";
 import process from "node:process";
 import type { Readable } from "node:stream";
+import { clipToUtf8Bytes } from "../../kernel/mod.ts";
 import {
   baseRuntimePolicy,
   guardedSpawn,
@@ -535,4 +536,33 @@ export function describeTimeout(
   }
   notes.push("output shown up to the deadline");
   return `timed out after ${timeoutMs}ms (${notes.join("; ")})`;
+}
+
+/**
+ * Render a bounded command result as one string: the status line, then the
+ * combined stdout/stderr clipped to `maxBytes`. Shared by the exec-class git
+ * tools (`git.ts`, `remote-git.ts`) so both report identically.
+ */
+export function formatBoundedResult(
+  res: BoundedResult,
+  maxBytes: number,
+  timeoutMs: number,
+  stderr = res.stderr,
+): string {
+  let body = res.stdout;
+  if (stderr) {
+    body += (body && !body.endsWith("\n") ? "\n" : "") + stderr;
+  }
+  // Byte-bounded, not `.length`-bounded: a UTF-16 slice would let a multibyte
+  // diff return several times the named ceiling.
+  const clipped = clipToUtf8Bytes(body, maxBytes);
+  if (clipped !== null) {
+    body = `${clipped}\n\n[truncated at ${maxBytes} bytes]`;
+  }
+  const status = res.timedOut
+    ? describeTimeout(timeoutMs, res.termination)
+    : res.signal
+    ? `exit by signal ${res.signal}`
+    : `exit ${res.code}`;
+  return `${status}\n${body}`.trimEnd();
 }

@@ -20,6 +20,7 @@ const builtins = buildToolCatalog({
   rootAnchors: new RootAnchors(),
   listModels: async () => ({ models: [] }),
 }, {
+  loopback: true,
   allowedMemorySlugs: ["kit-memory"],
   workspaceRoot: "/kit-workspace",
 });
@@ -134,6 +135,7 @@ test("the kit covers every builtin tool", () => {
     "edit_file",
     "bash",
     "git",
+    "remote_git",
     "workbench.models",
   ]);
 });

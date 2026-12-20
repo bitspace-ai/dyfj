@@ -156,6 +156,13 @@ export {
   workspaceProfilePrograms,
 } from "./workspaces-config.ts";
 export {
+  MAX_REMOTE_GIT_SOCKET_PATH_BYTES,
+  parseRemoteGitConfig,
+  REMOTE_GIT_SSH_AUTH_SOCK_ENV,
+  type RemoteGitConfig,
+  validateRemoteGitSshAuthSock,
+} from "./remote-git-config.ts";
+export {
   type ResolvedWorkspaceConfig,
   type WorkspaceConfigResolver,
   type WorkspaceGlobals,

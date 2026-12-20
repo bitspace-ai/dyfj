@@ -177,6 +177,13 @@ export interface ExternalAgentRuntimeInput
    */
   workspaceTrust?: { trusted: boolean; workspace: string };
   codexInteractiveIdleSeconds?: number;
+  /**
+   * Operator-configured SSH agent socket for host-side `remote_git`
+   * ([remote_git] ssh_auth_sock / DYFJ_REMOTE_GIT_SSH_AUTH_SOCK), resolved at
+   * the boundary for loopback turns. Reaches only the remote_git child, never
+   * the Codex process environment.
+   */
+  remoteGitSshAuthSock?: string;
   codexOperatorContext?: boolean;
   codexPath?: "operator" | "minimal";
   codexExtraPath?: string[];
@@ -818,6 +825,8 @@ async function emitRuntimeEvent(
 export interface ExternalAgentRuntimeDependencies {
   dialExecutor?: ExecutorDialer;
   sandbox?: CommandSandbox;
+  /** The runtime's workspace-root anchors, shared with the native route. */
+  rootAnchors?: import("./tools/mod.ts").RootAnchors;
   gate?: import("./tools/mod.ts").GateRuntimePorts;
   /** The same per-session dispatch factory used by native turns. */
   dispatch?: import("./tools/mod.ts").DispatchSessionFactory;

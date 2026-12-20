@@ -175,22 +175,27 @@ export const PUBLISH_GIT_CONFIG: readonly (readonly [string, string, string])[] 
     // allowlist.
   ]);
 
+/** One neutralized config key: the key, its pinned value, and why. */
+export type GitConfigEntry = readonly [key: string, value: string, why: string];
+
 /**
- * `-c key=value` arguments for every neutralized key, for the git this module
- * spawns itself. The environment below carries the same keys to descendants.
+ * `-c key=value` arguments for a config list, for git this module spawns
+ * itself. The environment below carries the same keys to descendants.
  */
-export function publishGitConfigArgs(): string[] {
+export function gitConfigArgs(entries: readonly GitConfigEntry[]): string[] {
   const args: string[] = [];
-  for (const [key, value] of PUBLISH_GIT_CONFIG) args.push("-c", `${key}=${value}`);
+  for (const [key, value] of entries) args.push("-c", `${key}=${value}`);
   return args;
 }
 
-/** The `GIT_CONFIG_*` block every child of the publish tool receives. */
-export function publishGitConfigEnv(): Record<string, string> {
+/** The `GIT_CONFIG_*` block a child receives for a config list. */
+export function gitConfigEnv(
+  entries: readonly GitConfigEntry[],
+): Record<string, string> {
   const env: Record<string, string> = {
-    GIT_CONFIG_COUNT: String(PUBLISH_GIT_CONFIG.length),
+    GIT_CONFIG_COUNT: String(entries.length),
   };
-  PUBLISH_GIT_CONFIG.forEach(([key, value], index) => {
+  entries.forEach(([key, value], index) => {
     env[`GIT_CONFIG_KEY_${index}`] = key;
     env[`GIT_CONFIG_VALUE_${index}`] = value;
   });
@@ -198,14 +203,26 @@ export function publishGitConfigEnv(): Record<string, string> {
 }
 
 /**
- * The whole environment every publish child runs with: the safe bash base (no
- * runtime credentials), the config block above, and the few names that keep
+ * `-c key=value` arguments for every neutralized key, for the git this module
+ * spawns itself. The environment below carries the same keys to descendants.
+ */
+export function publishGitConfigArgs(): string[] {
+  return gitConfigArgs(PUBLISH_GIT_CONFIG);
+}
+
+/** The `GIT_CONFIG_*` block every child of the publish tool receives. */
+export function publishGitConfigEnv(): Record<string, string> {
+  return gitConfigEnv(PUBLISH_GIT_CONFIG);
+}
+
+/**
+ * The shared base every host-side git child runs with, before its own config
+ * block: the safe bash base (no runtime credentials) and the names that keep
  * git from asking anything or taking a lock it cannot get.
  */
-export function publishChildEnv(source?: Env): Record<string, string> {
+export function gitChildEnvBase(source?: Env): Record<string, string> {
   return {
     ...buildSafeBashEnv(source),
-    ...publishGitConfigEnv(),
     // No tree, system or per-user attribute source assigns a driver name.
     // `$GIT_DIR/info/attributes` is not closed here; a name it assigned would
     // still need a definition in the main git dir's config to run anything.
@@ -222,10 +239,21 @@ export function publishChildEnv(source?: Env): Record<string, string> {
     // stall, not a result.
     GIT_OPTIONAL_LOCKS: "0",
     // No system-wide config. The operator's own ~/.gitconfig IS read: it is
-  // trusted (the sandbox cannot write it), and only the keys in
-  // PUBLISH_GIT_CONFIG above are overridden for a descendant.
+    // trusted (the sandbox cannot write it), and only the keys in the
+    // caller's config list are overridden for a descendant.
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_ATTR_NOSYSTEM: "1",
+  };
+}
+
+/**
+ * The whole environment every publish child runs with: the shared base above
+ * and the publish config block.
+ */
+export function publishChildEnv(source?: Env): Record<string, string> {
+  return {
+    ...gitChildEnvBase(source),
+    ...publishGitConfigEnv(),
   };
 }
 

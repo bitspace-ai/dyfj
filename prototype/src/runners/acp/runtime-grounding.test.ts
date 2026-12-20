@@ -97,6 +97,23 @@ describe("buildAcpRuntimeGrounding", () => {
     );
   });
 
+  it("names the host-side remote git tool only when it is attached", () => {
+    const without = buildAcpRuntimeGrounding({
+      bridgedTools: [{ name: "git", commandId: "git" }],
+    });
+    assert.doesNotMatch(without, /remote git/i);
+    const withRemote = buildAcpRuntimeGrounding({
+      bridgedTools: [
+        { name: "git", commandId: "git" },
+        { name: "remote_git", commandId: "remote_git" },
+      ],
+    });
+    assert.match(withRemote, /Host-side remote git over SSH: `remote_git`/);
+    assert.ok(
+      Buffer.byteLength(withRemote, "utf8") <= MAX_ACP_RUNTIME_GROUNDING_BYTES,
+    );
+  });
+
   it("omits tool-specific guidance when the referenced tools are not attached", () => {
     const partial = buildAcpRuntimeGrounding({
       bridgedTools: [

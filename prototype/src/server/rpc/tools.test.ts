@@ -38,6 +38,7 @@ test("tools/list exposes a catalog without executing tools", async () => {
     "edit_file",
     "bash",
     "git",
+    "remote_git",
     "mcp.linear.get_issue",
   ]);
   assert.partialDeepStrictEqual(tools.find((tool) => tool.id === "bash")!, {
