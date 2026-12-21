@@ -206,7 +206,7 @@ describe("remote git: request parsing and argv", () => {
 
   it("refuses unsupported operations by name", () => {
     for (const operation of ["pull", "clone", "remote"]) {
-      assert.match(parseError({ operation }), /push|not available|unsupported/u);
+      assert.match(parseError({ operation }), /^error: unsupported remote git operation\./u);
     }
   });
 
@@ -945,7 +945,7 @@ describe("remote git: pinned push", { skip: !posix }, () => {
       { force: true }, { refspec: "+src:dst" }, { patterns: [] }, { prune: false },
       { operation: "fetch" }, { operation: "ls-remote" }, { endpoint: "file:///repo" },
       { head: "a".repeat(39) }, { head: "+" + args.head }, { head: "0".repeat(40) },
-      ...["main", "master", "+x", "a:b", "-f", "a/../b", "a.lock/b", "x//y",
+      ...["main", "MaIn", "master", "MASTER", "+x", "a:b", "-f", "a/../b", "a.lock/b", "x//y",
         "x/", "a b", "a/.b", "x.", "x\n"].map(branch => ({ branch })),
     ]) assert.ok(parseRemoteGitArguments({ ...args, ...change }).error, JSON.stringify(change));
   });

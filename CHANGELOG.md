@@ -13,10 +13,11 @@ README are tracked separately in its Revision history section.
 
 - **Approve a single SSH branch push (BIT-1091).** Native and bridged
   loopback turns can use `remote_git` to push the checked-out branch at
-  its exact HEAD to the same branch name. Each approval covers one remote,
+  its exact HEAD to the same branch name. Each push approval covers one remote,
   SSH endpoint, branch and commit. The tool refuses force and any push
-  whose destination or default branch it cannot verify. It protects
-  `main`, `master` and the live default branch regardless of ASCII case.
+  whose destination or default branch it cannot verify. It refuses `main`,
+  `master` and the default branch identified by the live lookup, ignoring
+  ASCII case.
   It runs independently of publish tickets and does not open pull requests.
 - **Host-side bounded remote git (BIT-1078).** A new `remote_git` tool runs
   `ls-remote` and `fetch` over an SSH remote on the host, outside Codex's
