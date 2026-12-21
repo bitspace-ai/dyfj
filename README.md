@@ -253,8 +253,10 @@ on real changes, not by feature count.
 
 What "inside Workbench" covers for this milestone: friction and idea capture,
 file edits, running the aggregate gate, and `git add` / `git commit` on a
-branch. Branch creation, push, PR, review and merge stay operator ceremony
-outside the tool. Workbench-on-Workbench code changes are the first kind of
+branch. Branch creation, push, PR, review and merge remain outside the
+milestone. The operator can approve a [single-branch SSH push](docs/codex-tool-bridge.md#push-approval)
+through `remote_git` on a native or bridged loopback turn.
+Workbench-on-Workbench code changes are the first kind of
 real work the loop must carry; writing is the second. The interactive surface
 is the Rust REPL (`core/dyfj-repl`).
 
@@ -651,6 +653,8 @@ Reserved space for new questions as they accumulate.
 
 Document revisions only (code and behavior changes live in [CHANGELOG.md](CHANGELOG.md)). The complete history from 2026-04-26 onward is in [docs/revision-history.md](docs/revision-history.md).
 
+- 2026-12-21 - Section 1 distinguishes the milestone from the optional
+  operator-approved SSH push through `remote_git` (BIT-1091).
 - 2026-12-14 - Section 1's decision-record runtime status now records every
   native and bridged tool call as a `policy_decision` producer: `invoke.ts`
   writes the record before its `tool_call` event, built from the invocation's

@@ -261,7 +261,8 @@ ANTHROPIC_API_KEY="op://<vault>/<item>/credential" \
 
 ## Host-side remote git (`[remote_git]`)
 
-`remote_git` (`ls-remote`, `fetch` over SSH) runs on the host for loopback turns
+`remote_git` (`ls-remote`, `fetch` and [per-call approved push](codex-tool-bridge.md#push-approval)
+over SSH) runs on the host for loopback turns
 with a resolved, anchored workspace root. Set `ssh_auth_sock` in the `[remote_git]` table
 to the path of a persistent SSH agent socket. See the example in
 [`config.example.toml`](../prototype/config.example.toml).

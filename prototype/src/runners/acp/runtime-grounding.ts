@@ -223,7 +223,7 @@ function renderGrounding(
   }
   if (remoteGitToolName !== undefined) {
     toolLines.push(
-      `- Host-side remote git over SSH: \`${remoteGitToolName}\` (\`ls-remote\`, \`fetch\`; runs on the host with the operator's credential source).`,
+      `- Host-side remote git over SSH: \`${remoteGitToolName}\` (\`ls-remote\`, \`fetch\`, \`push\`). Push requires remote, endpoint, branch and head (full SHA) with per-call approval. Uses the operator's credential source.`,
     );
   }
   const mcpLine = formatMcpServersLine(mcpServers, maxListedMcpServers);

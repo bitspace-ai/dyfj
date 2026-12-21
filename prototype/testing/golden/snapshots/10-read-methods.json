@@ -942,7 +942,7 @@
           {
             "id": "remote_git",
             "title": "Run Remote Git Operation (host-side, over ssh)",
-            "description": "Run one bounded remote git operation host-side over SSH: `ls-remote` (list remote refs) or `fetch` (sync one remote's remote-tracking refs). Arguments are typed: a configured remote name and, for `ls-remote`, optional ref patterns — never flags, a URL or a refspec. `fetch` updates only `refs/remotes/<remote>/*` (no tags, submodules, `FETCH_HEAD` or local branches) and prunes only with `prune: true`. `push` is unavailable; only ssh remotes are reached, and rewrites detected at resolution time are refused. Uses the operator's own SSH credential source; prefer it over shell git. Always asks.",
+            "description": "Host Git over SSH with operator credentials and per-call approval. ls-remote lists refs. fetch syncs only remote-tracking refs. push requires remote, endpoint, branch and head for a same-name push. No force, main, master or remote default branch.",
             "inputSchema": {
               "type": "object",
               "required": [
@@ -953,14 +953,29 @@
                   "type": "string",
                   "enum": [
                     "ls-remote",
-                    "fetch"
-                  ],
-                  "description": "Which remote operation to run."
+                    "fetch",
+                    "push"
+                  ]
                 },
                 "remote": {
                   "type": "string",
                   "pattern": "^(?!.*\\.\\.)(?!.*\\.lock$)(?!.*\\.$)[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
-                  "description": "A remote name configured in this repository's git config. Default: origin."
+                  "description": "Configured name. Defaults to origin except for push."
+                },
+                "endpoint": {
+                  "type": "string",
+                  "redact": true,
+                  "description": "Push only. Exact configured SSH URL."
+                },
+                "branch": {
+                  "type": "string",
+                  "pattern": "^(?!.*\\.\\.)(?!.*\\.lock(?:\\/|$))(?!.*\\/$)(?!.*\\.$)[A-Za-z0-9][A-Za-z0-9._-]*(?:\\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
+                  "description": "Push only. Current short branch name (max 256)."
+                },
+                "head": {
+                  "type": "string",
+                  "pattern": "^(?!0{40}$)[0-9a-f]{40}$",
+                  "description": "Push only. Full HEAD commit SHA."
                 },
                 "patterns": {
                   "type": "array",
@@ -969,11 +984,11 @@
                     "pattern": "^[A-Za-z0-9][A-Za-z0-9._/*-]{0,255}$"
                   },
                   "maxItems": 20,
-                  "description": "For `ls-remote` only: ref patterns to match on the remote, for example refs/heads/* or HEAD. Rejected otherwise."
+                  "description": "ls-remote only. Ref patterns such as HEAD or refs/heads/*."
                 },
                 "prune": {
                   "type": "boolean",
-                  "description": "For `fetch` only: delete remote-tracking refs under this remote's namespace that no longer exist on the remote. Default false. Rejected on ls-remote."
+                  "description": "fetch only. Prune stale tracking refs (default false)."
                 }
               },
               "additionalProperties": false
@@ -2377,7 +2392,7 @@
           {
             "id": "remote_git",
             "title": "Run Remote Git Operation (host-side, over ssh)",
-            "description": "Run one bounded remote git operation host-side over SSH: `ls-remote` (list remote refs) or `fetch` (sync one remote's remote-tracking refs). Arguments are typed: a configured remote name and, for `ls-remote`, optional ref patterns — never flags, a URL or a refspec. `fetch` updates only `refs/remotes/<remote>/*` (no tags, submodules, `FETCH_HEAD` or local branches) and prunes only with `prune: true`. `push` is unavailable; only ssh remotes are reached, and rewrites detected at resolution time are refused. Uses the operator's own SSH credential source; prefer it over shell git. Always asks.",
+            "description": "Host Git over SSH with operator credentials and per-call approval. ls-remote lists refs. fetch syncs only remote-tracking refs. push requires remote, endpoint, branch and head for a same-name push. No force, main, master or remote default branch.",
             "inputSchema": {
               "type": "object",
               "required": [
@@ -2388,14 +2403,29 @@
                   "type": "string",
                   "enum": [
                     "ls-remote",
-                    "fetch"
-                  ],
-                  "description": "Which remote operation to run."
+                    "fetch",
+                    "push"
+                  ]
                 },
                 "remote": {
                   "type": "string",
                   "pattern": "^(?!.*\\.\\.)(?!.*\\.lock$)(?!.*\\.$)[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
-                  "description": "A remote name configured in this repository's git config. Default: origin."
+                  "description": "Configured name. Defaults to origin except for push."
+                },
+                "endpoint": {
+                  "type": "string",
+                  "redact": true,
+                  "description": "Push only. Exact configured SSH URL."
+                },
+                "branch": {
+                  "type": "string",
+                  "pattern": "^(?!.*\\.\\.)(?!.*\\.lock(?:\\/|$))(?!.*\\/$)(?!.*\\.$)[A-Za-z0-9][A-Za-z0-9._-]*(?:\\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
+                  "description": "Push only. Current short branch name (max 256)."
+                },
+                "head": {
+                  "type": "string",
+                  "pattern": "^(?!0{40}$)[0-9a-f]{40}$",
+                  "description": "Push only. Full HEAD commit SHA."
                 },
                 "patterns": {
                   "type": "array",
@@ -2404,11 +2434,11 @@
                     "pattern": "^[A-Za-z0-9][A-Za-z0-9._/*-]{0,255}$"
                   },
                   "maxItems": 20,
-                  "description": "For `ls-remote` only: ref patterns to match on the remote, for example refs/heads/* or HEAD. Rejected otherwise."
+                  "description": "ls-remote only. Ref patterns such as HEAD or refs/heads/*."
                 },
                 "prune": {
                   "type": "boolean",
-                  "description": "For `fetch` only: delete remote-tracking refs under this remote's namespace that no longer exist on the remote. Default false. Rejected on ls-remote."
+                  "description": "fetch only. Prune stale tracking refs (default false)."
                 }
               },
               "additionalProperties": false

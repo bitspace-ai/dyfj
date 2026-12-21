@@ -221,7 +221,7 @@ export const BUILTIN_TOOLS: readonly ToolCatalogEntry[] = [
   workspaceFileTool(defineEditFile, true),
   workspaceTool(defineBash),
   workspaceTool(defineGit),
-  // Host-side bounded remote git (ls-remote, fetch): needs the root anchors
+  // Host-side bounded remote git needs the root anchors
   // because it verifies the workspace's git layout before a child runs.
   ({ workspaceRoot, rootAnchors, env, remoteGitSshAuthSock, connectSshAgent, loopback }) => {
     if (!loopback || workspaceRoot === undefined) return undefined;

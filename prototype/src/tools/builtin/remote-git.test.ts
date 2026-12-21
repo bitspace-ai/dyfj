@@ -1,4 +1,4 @@
-// Host-side bounded remote git: `remote_git` (ls-remote and fetch over SSH).
+// Host-side bounded remote git over SSH.
 //
 // Two tiers. The argv, argument, environment and resolution cases run against
 // a stub runner, so no git starts. The fixture cases start real git against a
@@ -22,6 +22,8 @@ import { buildSafeBashEnv } from "./exec.ts";
 import { PUBLISH_GIT_CONFIG, type GitLayout } from "./publish-git.ts";
 import { RootAnchors } from "./root-anchors.ts";
 import { evaluateCommandPolicy } from "../policy.ts";
+import { invokeCommand, invokeCommandWithEvent } from "../invoke.ts";
+import { createCommandRegistry } from "../registry.ts";
 import {
   buildRemoteGitArgv,
   checkSshAgent,
@@ -93,7 +95,12 @@ async function fixture(): Promise<{
     shim,
     `#!/bin/sh
 if [ "\${SSH_AUTH_SOCK+x}" ] || [ "\${DYFJ_REMOTE_GIT_SSH_AUTH_SOCK+x}" ]; then exit 91; fi
-GIT_CONFIG_GLOBAL=/dev/null exec git-upload-pack '${remote}'\n`,
+unset GIT_DIR GIT_WORK_TREE GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+export GIT_CONFIG_GLOBAL=/dev/null
+case "$*" in
+  *git-receive-pack*) exec git-receive-pack '${remote}' ;;
+  *) exec git-upload-pack '${remote}' ;;
+esac\n`,
   );
   chmodSync(shim, 0o755);
   return {
@@ -197,8 +204,8 @@ describe("remote git: request parsing and argv", () => {
     return parsed.error;
   }
 
-  it("refuses push and every other operation by name", () => {
-    for (const operation of ["push", "pull", "clone", "remote"]) {
+  it("refuses unsupported operations by name", () => {
+    for (const operation of ["pull", "clone", "remote"]) {
       assert.match(parseError({ operation }), /push|not available|unsupported/u);
     }
   });
@@ -917,6 +924,195 @@ describe("remote git: a controlled fixture over a fake ssh bridge", () => {
     } finally {
       await f.cleanup();
     }
+  });
+});
+
+describe("remote git: pinned push", { skip: !posix }, () => {
+  const args = {
+    operation: "push", remote: "origin", endpoint: "ssh://fixturehost/remote.git",
+    branch: "topic/work", head: "a".repeat(40),
+  };
+  const call = {
+    commandId: "remote_git", callId: "push",
+    caller: { principalId: "model", principalType: "agent" as const },
+    arguments: args,
+  };
+
+  it("requires all pins and refuses force, refspecs, protected names and mixed operations", () => {
+    assert.ok(parseRemoteGitArguments(args).request);
+    for (const change of [
+      { remote: undefined }, { endpoint: undefined }, { head: undefined }, { branch: undefined },
+      { force: true }, { refspec: "+src:dst" }, { patterns: [] }, { prune: false },
+      { operation: "fetch" }, { operation: "ls-remote" }, { endpoint: "file:///repo" },
+      { head: "a".repeat(39) }, { head: "+" + args.head }, { head: "0".repeat(40) },
+      ...["main", "master", "+x", "a:b", "-f", "a/../b", "a.lock/b", "x//y",
+        "x/", "a b", "a/.b", "x.", "x\n"].map(branch => ({ branch })),
+    ]) assert.ok(parseRemoteGitArguments({ ...args, ...change }).error, JSON.stringify(change));
+  });
+
+  it("asks on every call, verifies live HEAD only after approval and redacts the receipt", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "remote-push-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const layout = { topLevel: root, commonDir: root, gitDir: root,
+      branchRef: "refs/heads/" + args.branch, head: args.head };
+    const network: string[][] = [];
+    let evidence = result("ref: refs/heads/trunk\tHEAD\n" + "b".repeat(40) + "\tHEAD\n");
+    const tool = defineRemoteGit(root, {
+      rootAnchors: new RootAnchors(), readLayout: async () => ({ ...layout }),
+      run: async argv => {
+        if (argv.includes("--get-regexp")) return result("", 1);
+        if (argv.includes("--get-url") || argv.includes("--get-all") || argv.includes("get-url")) {
+          return result(args.endpoint + "\n");
+        }
+        network.push([...argv]);
+        return argv.includes("--symref") ? evidence : result("private output");
+      },
+    });
+    const registry = createCommandRegistry([tool]);
+    const grants = new Set<string>();
+    for (const permissionLevel of ["strict", "operator"] as const) {
+      for (const decision of ["deny", "approve", "approve"] as const) {
+        network.length = 0;
+        const events: string[] = [];
+        let asked = false;
+        const outcome = await invokeCommandWithEvent(registry, { ...call }, {
+          sessionId: "01TESTSESSION00000000000000", traceId: "0123456789abcdef0123456789abcdef",
+          writeEvent: event => { events.push(JSON.stringify(event)); },
+        }, async prompt => {
+          asked = true;
+          assert.equal(network.length, 0);
+          assert.equal(prompt.grantable, undefined);
+          assert.deepEqual(prompt.arguments, args);
+          for (const pin of Object.values(args)) assert.ok(prompt.title.includes(pin));
+          return { decision, scope: "session" };
+        }, { permissionLevel, loopback: true, sessionGrants: grants });
+        assert.ok(asked);
+        assert.equal(grants.size, 0);
+        assert.deepEqual(events.map(e => JSON.parse(e).event_type), ["policy_decision", "tool_call"]);
+        assert.doesNotMatch(events.join(""), /private output|fixturehost/u);
+        assert.equal(outcome.decision, decision === "deny" ? "deny" : "allow");
+        if (decision === "deny") assert.equal(network.length, 0);
+        else {
+          assert.equal(network.length, 2);
+          assert.ok(network[0]!.includes("--symref"));
+          const push = network[1]!;
+          assert.equal(push[0], "push");
+          assert.deepEqual(push.slice(push.indexOf("--")), ["--", args.endpoint, args.head + "^{commit}:refs/heads/" + args.branch]);
+          assert.ok(push.includes("--no-force"));
+        }
+      }
+    }
+    for (const bad of [
+      result(""), result(args.head + "\tHEAD\n"), result(evidence.stdout, 128),
+      result(evidence.stdout.repeat(2)), result(evidence.stdout.replace("trunk", args.branch)),
+      { ...evidence, timedOut: true },
+    ]) {
+      evidence = bad;
+      network.length = 0;
+      await invokeCommand(registry, { ...call }, async () => ({ decision: "approve" }));
+      assert.equal(network.length, 1);
+      assert.ok(network[0]!.includes("--symref"));
+    }
+  });
+
+  it("refuses checkout or destination changes during the live HEAD lookup", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "remote-push-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    for (const drift of ["head", "endpoint", "layout"]) {
+      const layout = { topLevel: root, commonDir: root, gitDir: root,
+        branchRef: "refs/heads/" + args.branch, head: args.head };
+      let url = args.endpoint;
+      const network: string[] = [];
+      const tool = defineRemoteGit(root, {
+        rootAnchors: new RootAnchors(), readLayout: async () => ({ ...layout }),
+        run: async argv => {
+          if (argv.includes("--get-regexp")) return result("", 1);
+          if (argv.includes("--get-url") || argv.includes("--get-all")) return result(url + "\n");
+          network.push(argv[0]!);
+          if (drift === "head") layout.head = "b".repeat(40);
+          if (drift === "endpoint") url = "ssh://changed/repo.git";
+          if (drift === "layout") layout.gitDir = join(root, "another");
+          return result("ref: refs/heads/trunk\tHEAD\n" + "c".repeat(40) + "\tHEAD\n");
+        },
+      });
+      const outcome = await invokeCommand(createCommandRegistry([tool]), { ...call },
+        async () => ({ decision: "approve" }));
+      assert.deepEqual(network, ["ls-remote"], drift);
+      assert.match(outcome.isError ? outcome.reason : String(outcome.result), /^error:/u);
+    }
+  });
+
+  it("pushes just the approved branch and refuses a live default despite stale tracking HEAD", async (t) => {
+    const f = await fixture();
+    t.after(f.cleanup);
+    const local = (...argv: string[]) => git(["-C", f.local, ...argv]).trim();
+    const remote = (...argv: string[]) => git(["-C", f.remote, ...argv]).trim();
+    local("switch", "-c", args.branch);
+    local("config", "push.followTags", "true");
+    local("config", "push.pushOption", "unexpected");
+    local("config", "remote.origin.mirror", "true");
+    local("tag", "-a", "local-only", "-m", "local");
+    const pinned = { ...call, arguments: { ...args, head: local("rev-parse", "HEAD") } };
+    const tool = defineRemoteGit(f.local, { rootAnchors: new RootAnchors(), env: fixtureEnv(f.bin) });
+    const registry = createCommandRegistry([tool]);
+    const push = () => invokeCommand(registry, { ...pinned }, async () => ({ decision: "approve" }));
+    const pushed = await push();
+    assert.match(pushed.isError ? pushed.reason : String(pushed.result), /^exit 0\b/u);
+    const ref = "refs/heads/" + args.branch;
+    const original = remote("rev-parse", ref);
+    assert.equal(original, pinned.arguments.head);
+    assert.equal(remote("tag"), "v1");
+    local("commit", "--allow-empty", "-m", "advance");
+    pinned.arguments.head = local("rev-parse", "HEAD");
+    local("branch", pinned.arguments.head, original);
+    const advanced = await push();
+    assert.match(advanced.isError ? advanced.reason : String(advanced.result), /^exit 0\b/u);
+    const approved = pinned.arguments.head;
+    assert.equal(remote("rev-parse", ref), approved);
+    remote("symbolic-ref", "HEAD", ref);
+    local("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    local("commit", "--allow-empty", "-m", "next");
+    pinned.arguments.head = local("rev-parse", "HEAD");
+    const refused = await push();
+    assert.match(refused.isError ? refused.reason : String(refused.result), /default branch/u);
+    assert.equal(remote("rev-parse", ref), approved);
+  });
+
+  it("refuses changed approval pins, push rewrites and untrusted layouts", async (t) => {
+    const f = await fixture();
+    t.after(f.cleanup);
+    const local = (...argv: string[]) => git(["-C", f.local, ...argv]).trim();
+    local("switch", "-c", args.branch);
+    const pinned = { ...call, arguments: { ...args, head: local("rev-parse", "HEAD") } };
+    const tool = defineRemoteGit(f.local, { rootAnchors: new RootAnchors(), env: fixtureEnv(f.bin) });
+    const registry = createCommandRegistry([tool]);
+    for (const [key, value] of [
+      ["remote.origin.url", "ssh://changed/repo"],
+      ["remote.origin.pushurl", "ssh://changed/repo"],
+      ["url.ssh://changed/.pushInsteadOf", "ssh://fixturehost/"],
+      ["remote." + args.endpoint + ".mirror", "true"],
+      ["extensions.worktreeConfig", "true"],
+    ] as const) {
+      assert.equal(await tool.precheck?.(pinned), null);
+      const outcome = await invokeCommand(registry, { ...pinned }, async () => {
+        local("config", key, value);
+        return { decision: "approve" };
+      });
+      assert.match(outcome.isError ? outcome.reason : String(outcome.result), /^error:/u);
+      assert.ok(await tool.precheck?.(pinned));
+      if (key === "remote.origin.url") local("config", key, args.endpoint);
+      else local("config", "--unset", key);
+    }
+    for (const change of [["switch", "-c", "other"], ["commit", "--allow-empty", "-m", "moved"]]) {
+      local("switch", args.branch);
+      assert.equal(await tool.precheck?.(pinned), null);
+      const outcome = await invokeCommand(registry, { ...pinned }, async () => {
+        local(...change);
+        return { decision: "approve" };
+      });
+      assert.match(outcome.isError ? outcome.reason : String(outcome.result), /^error:/u);
+    }
+    assert.equal(git(["-C", f.remote, "branch", "--list", args.branch]), "");
   });
 });
 
