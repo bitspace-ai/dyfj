@@ -645,14 +645,20 @@ async function checkRemoteHead(
   const result = await target.run([
     "ls-remote", "--symref", "--upload-pack=git-upload-pack", "--", target.url, "HEAD",
   ], target.root, timeoutMs);
-  const match = /^ref: refs\/heads\/([^\s]+)\tHEAD\n([a-f0-9]{40})\tHEAD\n?$/u.exec(result.stdout);
+  // Git matches HEAD at any path boundary. Ignore only other refs ending in /HEAD.
+  const liveHead = result.stdout.split("\n")
+    .filter(line => !/^(?:[a-f0-9]{40}|ref: refs\/\S+)\trefs\/\S+\/HEAD$/u.test(line))
+    .join("\n");
+  const match = /^ref: refs\/heads\/([^\s]+)\tHEAD\n([a-f0-9]{40})\tHEAD\n?$/u.exec(liveHead);
   if (result.code !== 0 || result.timedOut || !match ||
       !BRANCH.test(match[1]!) || !HEAD.test(match[2]!)) {
     const note = sshFailureNote(result.stderr, agent);
     return "cannot verify the remote default branch from live HEAD" +
       (note === undefined ? "" : "\n" + note);
   }
-  if (match[1] === branch) return "push to the remote default branch is refused";
+  if (match[1]!.toLowerCase() === branch.toLowerCase()) {
+    return "push to the remote default branch is refused";
+  }
   return undefined;
 }
 

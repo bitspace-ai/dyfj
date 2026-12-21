@@ -1005,6 +1005,8 @@ describe("remote git: pinned push", { skip: !posix }, () => {
     for (const bad of [
       result(""), result(args.head + "\tHEAD\n"), result(evidence.stdout, 128),
       result(evidence.stdout.repeat(2)), result(evidence.stdout.replace("trunk", args.branch)),
+      result(evidence.stdout.replace("trunk", args.branch.toUpperCase())),
+      result(evidence.stdout + "invalid\tHEAD\n"),
       { ...evidence, timedOut: true },
     ]) {
       evidence = bad;
@@ -1038,7 +1040,9 @@ describe("remote git: pinned push", { skip: !posix }, () => {
       const outcome = await invokeCommand(createCommandRegistry([tool]), { ...call },
         async () => ({ decision: "approve" }));
       assert.deepEqual(network, ["ls-remote"], drift);
-      assert.match(outcome.isError ? outcome.reason : String(outcome.result), /^error:/u);
+      const reason = drift === "head" ? /checked-out branch or HEAD differs/u
+        : drift === "endpoint" ? /configured SSH endpoint differs/u : /checkout changed during remote HEAD lookup/u;
+      assert.match(outcome.isError ? outcome.reason : String(outcome.result), reason);
     }
   });
 
@@ -1086,19 +1090,19 @@ describe("remote git: pinned push", { skip: !posix }, () => {
     const pinned = { ...call, arguments: { ...args, head: local("rev-parse", "HEAD") } };
     const tool = defineRemoteGit(f.local, { rootAnchors: new RootAnchors(), env: fixtureEnv(f.bin) });
     const registry = createCommandRegistry([tool]);
-    for (const [key, value] of [
-      ["remote.origin.url", "ssh://changed/repo"],
-      ["remote.origin.pushurl", "ssh://changed/repo"],
-      ["url.ssh://changed/.pushInsteadOf", "ssh://fixturehost/"],
-      ["remote." + args.endpoint + ".mirror", "true"],
-      ["extensions.worktreeConfig", "true"],
+    for (const [key, value, reason] of [
+      ["remote.origin.url", "ssh://changed/repo", /configured SSH endpoint differs/u],
+      ["remote.origin.pushurl", "ssh://changed/repo", /push refuses pushurl/u],
+      ["url.ssh://changed/.pushInsteadOf", "ssh://fixturehost/", /push refuses pushurl/u],
+      ["remote." + args.endpoint + ".mirror", "true", /push refuses pushurl/u],
+      ["extensions.worktreeConfig", "true", /extensions\.worktreeConfig/u],
     ] as const) {
       assert.equal(await tool.precheck?.(pinned), null);
       const outcome = await invokeCommand(registry, { ...pinned }, async () => {
         local("config", key, value);
         return { decision: "approve" };
       });
-      assert.match(outcome.isError ? outcome.reason : String(outcome.result), /^error:/u);
+      assert.match(outcome.isError ? outcome.reason : String(outcome.result), reason, key);
       assert.ok(await tool.precheck?.(pinned));
       if (key === "remote.origin.url") local("config", key, args.endpoint);
       else local("config", "--unset", key);
@@ -1110,7 +1114,7 @@ describe("remote git: pinned push", { skip: !posix }, () => {
         local(...change);
         return { decision: "approve" };
       });
-      assert.match(outcome.isError ? outcome.reason : String(outcome.result), /^error:/u);
+      assert.match(outcome.isError ? outcome.reason : String(outcome.result), /checked-out branch or HEAD differs/u);
     }
     assert.equal(git(["-C", f.remote, "branch", "--list", args.branch]), "");
   });

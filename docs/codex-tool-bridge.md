@@ -330,9 +330,11 @@ Each approval covers one call, including an SSH lookup of the remote's
 symbolic HEAD. After approval it rechecks the layout, branch, commit and
 endpoint both before and after the SSH lookup. It refuses a separate
 `pushurl`, a matching
-`pushInsteadOf` rewrite or a remote named after the URL itself. It refuses
-`main`, `master`, the default branch and any push where live HEAD does
-not identify a single default branch. Local tracking refs cannot establish
+`pushInsteadOf` rewrite or a configured remote named after the URL itself. It checks
+the effective URL before pushing. It compares the requested branch with
+`main`, `master` and the live default branch without regard to ASCII case
+and refuses any match. The lookup must identify one symbolic HEAD and its
+commit. Other refs ending in `/HEAD` do not count. Local tracking refs cannot establish
 the default. The lookup and push are separate Git operations. Server-side
 branch protection remains authoritative if the default changes between them.
 
