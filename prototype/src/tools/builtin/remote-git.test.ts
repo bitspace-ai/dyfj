@@ -1002,16 +1002,31 @@ describe("remote git: pinned push", { skip: !posix }, () => {
         }
       }
     }
-    for (const bad of [
-      result(""), result(args.head + "\tHEAD\n"), result(evidence.stdout, 128),
-      result(evidence.stdout.repeat(2)), result(evidence.stdout.replace("trunk", args.branch)),
-      result(evidence.stdout.replace("trunk", args.branch.toUpperCase())),
-      result(evidence.stdout + "invalid\tHEAD\n"),
-      { ...evidence, timedOut: true },
-    ]) {
+    network.length = 0;
+    const moved = await invokeCommand(registry, { ...call }, async () => {
+      layout.gitDir = join(root, "another");
+      return { decision: "approve" };
+    });
+    assert.match(moved.isError ? moved.reason : String(moved.result), /missing or changed push approval pins/u);
+    assert.equal(network.length, 0);
+    layout.gitDir = root;
+
+    const unknown = /cannot verify the remote default branch from live HEAD/u;
+    const protectedBranch = /push to the remote default branch is refused/u;
+    for (const [bad, reason] of [
+      [result(""), unknown],
+      [result(args.head + "\tHEAD\n"), unknown],
+      [result(evidence.stdout, 128), unknown],
+      [result(evidence.stdout.repeat(2)), unknown],
+      [result(evidence.stdout.replace("trunk", args.branch)), protectedBranch],
+      [result(evidence.stdout.replace("trunk", args.branch.toUpperCase())), protectedBranch],
+      [result(evidence.stdout + "invalid\tHEAD\n"), unknown],
+      [{ ...evidence, timedOut: true }, unknown],
+    ] as const) {
       evidence = bad;
       network.length = 0;
-      await invokeCommand(registry, { ...call }, async () => ({ decision: "approve" }));
+      const outcome = await invokeCommand(registry, { ...call }, async () => ({ decision: "approve" }));
+      assert.match(outcome.isError ? outcome.reason : String(outcome.result), reason);
       assert.equal(network.length, 1);
       assert.ok(network[0]!.includes("--symref"));
     }
@@ -1073,6 +1088,8 @@ describe("remote git: pinned push", { skip: !posix }, () => {
     assert.match(advanced.isError ? advanced.reason : String(advanced.result), /^exit 0\b/u);
     const approved = pinned.arguments.head;
     assert.equal(remote("rev-parse", ref), approved);
+    assert.deepEqual(remote("for-each-ref", "--format=%(refname)", "refs/heads").split("\n"),
+      ["refs/heads/feature/x", "refs/heads/main", ref]);
     remote("symbolic-ref", "HEAD", ref);
     local("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
     local("commit", "--allow-empty", "-m", "next");

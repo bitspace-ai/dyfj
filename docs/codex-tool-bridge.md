@@ -323,7 +323,11 @@ Native and bridged loopback calls use the same `remote_git` command. For
 | `remote` | Configured remote name, even for `origin` |
 | `endpoint` | Exact SSH URL from `remote.<remote>.url`, such as `git@example.org:team/repo.git` |
 | `branch` | Current short branch name, such as `feature/example` |
-| `head` | Current 40-character lowercase commit ID from `git rev-parse HEAD` |
+| `head` | Current 40-character lowercase SHA-1 commit ID from `git rev-parse HEAD` |
+
+Push accepts SSH endpoints containing only ASCII letters, digits and
+`._@:/~-`. The remote must have a default branch with a commit. Its name
+must use the same restricted branch syntax as the local branch.
 
 The runtime checks the local checkout and destination before prompting.
 Each approval covers one call, including an SSH lookup of the remote's
@@ -331,7 +335,9 @@ symbolic HEAD. After approval it rechecks the layout, branch, commit and
 endpoint both before and after the SSH lookup. It refuses a separate
 `pushurl`, a matching
 `pushInsteadOf` rewrite or a configured remote named after the URL itself. It checks
-the effective URL before pushing. It compares the requested branch with
+the effective URL before pushing. Keep trusted host and repository Git
+configuration stable until the push finishes. Git reads it again when
+starting the push. The tool compares the requested branch with
 `main`, `master` and the live default branch without regard to ASCII case
 and refuses any match. The lookup must identify one symbolic HEAD and its
 commit. Other refs ending in `/HEAD` do not count. Local tracking refs cannot establish
