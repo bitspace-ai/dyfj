@@ -1,6 +1,7 @@
 #![cfg(unix)]
 //! Real-PTY regression tests for `dyfj-repl` line wrapping, backspacing, and
-//! terminal-width updates while a prompt is open (`BIT-1069`).
+//! terminal-width updates while a prompt is open (`BIT-1069`), and for what a
+//! turn's tool activity leaves in scrollback (`BIT-1095`).
 
 use serde_json::{Value, json};
 use std::ffi::CStr;
@@ -211,6 +212,12 @@ struct PtyRepl {
 
 impl PtyRepl {
     fn spawn(cols: u16, rows: u16) -> Self {
+        Self::spawn_with(cols, rows, &[], Vec::new())
+    }
+
+    /// `spawn` with extra environment, and a runtime that streams `frames`
+    /// (the `params` of each `stream` notification) before it answers a turn.
+    fn spawn_with(cols: u16, rows: u16, env: &[(&str, &str)], frames: Vec<Value>) -> Self {
         let socket = std::env::temp_dir().join(format!("dyfj-pty-{}.sock", uuid::Uuid::new_v4()));
         let _ = std::fs::remove_file(&socket);
         let listener = UnixListener::bind(&socket).expect("bind fake runtime socket");
@@ -227,6 +234,16 @@ impl PtyRepl {
                 let Ok(line) = line else { break };
                 let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
                 let id = msg.get("id").cloned().unwrap_or(Value::Null);
+                if msg.get("method").and_then(Value::as_str) == Some("turn") {
+                    for params in &frames {
+                        let mut params = params.clone();
+                        params["turnId"] = msg["params"]["turnId"].clone();
+                        let note = json!({"jsonrpc": "2.0", "method": "stream", "params": params});
+                        if writeln!(writer, "{note}").is_err() {
+                            return;
+                        }
+                    }
+                }
                 let result = match msg.get("method").and_then(Value::as_str) {
                     Some("runtime/status") => json!({"pid": 1, "activeModel": "test", "models": []}),
                     Some("models/list") => json!({"models": []}),
@@ -250,6 +267,8 @@ impl PtyRepl {
         cmd.env("DYFJ_SOCKET", &socket)
             .env("TERM", "xterm-256color")
             .env_remove("NO_COLOR")
+            .env_remove("DYFJ_ACTIVITY")
+            .envs(env.iter().copied())
             .stdin(Stdio::from(slave_in))
             .stdout(Stdio::from(slave_out))
             .stderr(Stdio::from(slave_err));
@@ -323,6 +342,23 @@ impl PtyRepl {
             let encoded = ch.encode_utf8(&mut buf);
             self.send_bytes(encoded.as_bytes());
         }
+    }
+
+    /// Submit one line and wait for the prompt that follows its output.
+    /// Returns the lines printed between the two prompts.
+    fn submit(&mut self, line: &str) -> Vec<String> {
+        let before = self.vt.prompt_count();
+        self.type_chars(line);
+        self.send_bytes(b"\r");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.vt.prompt_count() <= before {
+            assert!(Instant::now() < deadline, "no prompt after {line:?}: {:#?}", self.vt.all_lines());
+            self.drain(Duration::from_millis(30), Duration::from_millis(100));
+        }
+        let lines = self.vt.all_lines();
+        let prompts: Vec<usize> =
+            (0..lines.len()).filter(|&i| lines[i].contains("dyfj ❯")).collect();
+        lines[prompts[before - 1] + 1..prompts[before]].to_vec()
     }
 
     fn backspace(&mut self, count: usize) {
@@ -448,4 +484,105 @@ fn mid_draft_resize_updates_wrap_width_for_subsequent_typing() {
     let full = format!("{before}{after}");
     assert_eq!(active_draft_lines(&repl.vt).concat(), format!("dyfj ❯ {full}"));
     assert_eq!(repl.vt.col, (7 + full.len()) % 40);
+}
+
+fn event(event: Value) -> Value {
+    json!({"t": "event", "event": event})
+}
+
+fn agent_call(id: &str, title: &str, status: &str, extra: Value) -> Value {
+    let mut frame = json!({"type": "agentProgress", "kind": "tool_call", "toolCallId": id,
+        "title": title, "status": status});
+    for (key, value) in extra.as_object().expect("an object") {
+        frame[key] = value.clone();
+    }
+    event(frame)
+}
+
+/// One turn with every kind of routine activity, two calls that went wrong,
+/// and commentary on either side of a call.
+fn busy_turn() -> Vec<Value> {
+    vec![
+        json!({"t": "delta", "text": "Looking first."}),
+        event(json!({"type": "toolStepStarted", "step": 1, "toolCallCount": 2})),
+        event(json!({"type": "toolCallStarted", "callId": "n1", "commandId": "read_file", "subject": "a.ts"})),
+        event(json!({"type": "toolCallCompleted", "callId": "n1", "commandId": "read_file",
+            "subject": "a.ts", "durationMs": 5})),
+        event(json!({"type": "toolCallStarted", "callId": "n2", "commandId": "bash", "subject": "npm test"})),
+        event(json!({"type": "toolCallCompleted", "callId": "n2", "commandId": "bash",
+            "subject": "npm test", "durationMs": 5, "resultStatus": "exit 1"})),
+        event(json!({"type": "agentProgress", "kind": "plan",
+            "plan": {"steps": [{"content": "Inspect the hooks", "status": "in_progress"}]}})),
+        agent_call("e1", "List issues", "in_progress", json!({"input": "list --all", "cwd": "/w"})),
+        agent_call("e1", "List issues", "completed", json!({})),
+        agent_call("e2", "Edit files", "in_progress", json!({"toolKind": "edit", "fileChanges":
+            {"files": [{"path": "src/a.ts", "change": "update", "added": 1, "removed": 1,
+                "lines": ["-old text", "+new text"]}]}})),
+        agent_call("e2", "Edit files", "completed", json!({})),
+        agent_call("e3", "Run checks", "in_progress", json!({})),
+        agent_call("e3", "Run checks", "failed", json!({})),
+        json!({"t": "delta", "text": "Now I know."}),
+        agent_call("e4", "Read notes", "in_progress", json!({})),
+        agent_call("e4", "Read notes", "completed", json!({})),
+        json!({"t": "delta", "text": "All done."}),
+    ]
+}
+
+/// What only the live view prints: each is absent from a collapsed turn.
+const ROUTINE: [&str; 9] = [
+    "step 1: 2 calls",
+    "✓ read_file a.ts",
+    "plan (external agent)",
+    "Inspect the hooks",
+    "List issues (external agent)",
+    "list --all",
+    "Edit files (external agent)",
+    "+ new text",
+    "▸ Run checks",
+];
+
+#[test]
+fn a_turn_leaves_only_problems_in_scrollback_and_keeps_the_details() {
+    let mut repl = PtyRepl::spawn_with(100, 60, &[], busy_turn());
+    let turn = repl.submit("go");
+    let shown = turn.join("\n");
+    for routine in ROUTINE {
+        assert!(!shown.contains(routine), "{routine:?} is routine:\n{shown}");
+    }
+    assert!(turn.iter().any(|l| l == "  ! bash npm test (5ms) · exit 1"), "{shown}");
+    assert!(turn.iter().any(|l| l == "  ✗ Run checks (external agent)"), "{shown}");
+    assert!(shown.contains("Now I know.\n\nAll done."), "a hidden call still ends the paragraph:\n{shown}");
+    assert!(shown.contains("evidence: 6 calls in 1 step: 4 ok"), "{shown}");
+    assert!(shown.contains("/evidence full"), "{shown}");
+
+    let plain = repl.submit("/evidence").join("\n");
+    assert!(plain.contains("✓ List issues (external agent)"), "{plain}");
+    assert!(!plain.contains("list --all"), "{plain}");
+
+    let full = repl.submit("/evidence full").join("\n");
+    for kept in ["✓ read_file a.ts", "✓ List issues (external agent)\n      list --all  [in /w]",
+        "      src/a.ts  +1 -1\n        - old text\n        + new text", "      [>] Inspect the hooks"] {
+        assert!(full.contains(kept), "{kept:?} must be kept:\n{full}");
+    }
+}
+
+#[test]
+fn activity_on_prints_every_line_again() {
+    let mut repl = PtyRepl::spawn_with(100, 90, &[], busy_turn());
+    assert!(repl.submit("/activity on").join("\n").contains("activity: on"));
+    let shown = repl.submit("go").join("\n");
+    for routine in ROUTINE {
+        assert!(shown.contains(routine), "{routine:?} must print:\n{shown}");
+    }
+    assert!(repl.submit("/activity").join("\n").contains("activity: off"), "bare /activity toggles");
+    assert!(!repl.submit("go").join("\n").contains("list --all"));
+}
+
+#[test]
+fn dyfj_activity_on_is_the_default_for_a_new_repl() {
+    let mut repl = PtyRepl::spawn_with(100, 90, &[("DYFJ_ACTIVITY", "on")], busy_turn());
+    let shown = repl.submit("go").join("\n");
+    for routine in ROUTINE {
+        assert!(shown.contains(routine), "{routine:?} must print:\n{shown}");
+    }
 }

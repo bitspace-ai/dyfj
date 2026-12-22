@@ -534,6 +534,11 @@ After scrubbing, titles and names that still match the history credential
 check become `[withheld]`; a matching tool kind is omitted. MCP calls carry none of these summary fields. A call
 with neither a command nor locations carries no summary.
 
+On a terminal, the Rust REPL prints only failed external-agent calls by default.
+`/activity on` or `DYFJ_ACTIVITY=on` prints the lines described here, output
+that is not a terminal always has them, and `/evidence full` shows the last
+turn's inputs, edits and latest plan afterwards (see `core/README.md`).
+
 The Rust REPL prints `▸ <title> (external agent)` when an identified call first
 appears running. It compares the input with the frame's title after display
 sanitizing and before cutting, and omits an equal input. The second line shows
@@ -586,7 +591,8 @@ five files and 40 lines. Numeric counts are read as unsigned integers. A
 plan with no renderable steps and no omission count prints nothing. An
 update's path line has no suffix when both counts are zero.
 A call first seen completed still prints only its completion line. Edit
-details arriving on a call's completion frame are not shown.
+details arriving after a call's start line are not printed live;
+`/evidence full` shows them.
 The TypeScript client prints no file-change lines. Older Rust clients ignore
 plans in scrollback and ignore file-change fields; new clients retain the
 existing behavior with older runtimes.
@@ -1030,14 +1036,15 @@ counted as failures, a command whose exit status was not reported marked `?`
 and never counted as ok, files the file tools wrote, commands and their exit
 status, files no command reported exit 0 after, calls that went wrong, or that
 no tools ran, and a line saying the record does not check the reply's claims),
-ACP tool calls on the external-agent route named in the status line, with
-start lines and bounded input summaries when identified progress supplies them,
-completion lines, and evidence as the agent reported it,
+ACP tool calls on the external-agent route named and counted in the status
+line, with evidence as the agent reported it, a line for each call that went
+wrong, and start lines, bounded input summaries and completion lines when
+activity is on,
 a per-turn receipt line with the turn's cost, the session's
 spend as the runtime's envelope counts it, and prompt-cache tokens, a reason on
 each failed tool call's `✗` line,
 and the daily-driver commands `/model`, `/fast`, `/session`, `/friction`,
-`/idea` and `/evidence`, and it refuses an unknown or unroutable `--model` before the first
+`/idea`, `/activity` and `/evidence`, and it refuses an unknown or unroutable `--model` before the first
 prompt. `--session` and `/session switch` resume a session on the model it last
 ran on (an explicit `--model` still wins at startup), name it on the posture
 line, and refuse a recorded model that is no longer routable; a session with no

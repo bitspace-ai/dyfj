@@ -61,7 +61,7 @@ pub async fn wait_for_runtime(
     interrupts: &mut mpsc::Receiver<()>,
     exit: &mut ExitWatch,
     log: &mut Option<LogTail>,
-    last_evidence: Option<&[String]>,
+    last_evidence: Option<&crate::evidence::Ledger>,
     delays: &mut dyn Iterator<Item = Duration>,
 ) -> Waited {
     let mut attempt = Box::pin(connect_after(socket, delays.next().unwrap_or(MAX_BACKOFF)));
@@ -97,14 +97,16 @@ pub async fn wait_for_runtime(
                     Ok(ReadOutcome::Line(line)) => match classify(&line) {
                         Submission::Quit => return Waited::Quit,
                         Submission::Empty => {}
-                        // The last turn's record is local; it needs no runtime.
-                        _ if commands::parse(&line) == Some(commands::Command::Evidence) => {
-                            commands::print_evidence(last_evidence)
-                        }
-                        _ => eprintln!(
-                            "the runtime is disconnected; nothing was sent. \
-                             Waiting for it (Ctrl-C or /quit to leave)."
-                        ),
+                        _ => match commands::parse(&line) {
+                            // The last turn's record is local; it needs no runtime.
+                            Some(commands::Command::Evidence { full }) => {
+                                crate::evidence::print(last_evidence, full)
+                            }
+                            _ => eprintln!(
+                                "the runtime is disconnected; nothing was sent. \
+                                 Waiting for it (Ctrl-C or /quit to leave)."
+                            ),
+                        },
                     },
                     // Ctrl-C at the prompt only clears the line while the
                     // runtime is up. While it is down there is nothing to

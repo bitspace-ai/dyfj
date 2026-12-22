@@ -618,6 +618,7 @@ pub struct MarkdownStream {
     width: usize,
     color: bool,
     emitted_any: bool,
+    line_ended: bool,
 }
 
 impl MarkdownStream {
@@ -630,7 +631,14 @@ impl MarkdownStream {
             width,
             color,
             emitted_any: false,
+            line_ended: false,
         }
+    }
+
+    /// The caller ended the line the last block stopped on, so the next block
+    /// needs one newline fewer to leave a single blank line between them.
+    pub fn line_ended(&mut self) {
+        self.line_ended = true;
     }
 
     pub fn push(&mut self, raw_delta: &str) -> String {
@@ -720,6 +728,7 @@ impl MarkdownStream {
         self.fence = None;
         self.prev_table_row = false;
         self.emitted_any = false;
+        self.line_ended = false;
     }
 
     /// Incrementally scan only complete lines appended since `self.scanned`.
@@ -813,10 +822,11 @@ impl MarkdownStream {
         }
         let mut out = String::new();
         if self.emitted_any {
-            out.push_str("\n\n");
+            out.push_str(if self.line_ended { "\n" } else { "\n\n" });
         }
         out.push_str(&rendered);
         self.emitted_any = true;
+        self.line_ended = false;
         out
     }
 }

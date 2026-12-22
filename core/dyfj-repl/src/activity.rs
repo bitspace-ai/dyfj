@@ -154,6 +154,29 @@ pub fn describe(event: &Value) -> Option<String> {
     }
 }
 
+/// Whether an event's line is routine progress: a step or call starting, a
+/// call that reported nothing wrong, a plan, an edit's diff. A terminal hides
+/// these by default, because the status line shows the running call and the
+/// evidence summary closes the turn. Anything that went wrong, and any notice
+/// about the turn itself, is not routine.
+pub fn is_routine(event: &Value) -> bool {
+    match event.get("type").and_then(Value::as_str) {
+        Some("toolStepStarted" | "toolCallStarted") => true,
+        Some("toolCallCompleted") => outcome(event) == Outcome::Ok,
+        Some("agentProgress") => event.get("status").and_then(Value::as_str) != Some("failed"),
+        _ => false,
+    }
+}
+
+/// What `/activity` reports after a change.
+pub fn setting(on: bool) -> &'static str {
+    if on {
+        "activity: on; every tool call prints as it runs"
+    } else {
+        "activity: off; only problems and notices print, and /evidence lists every call"
+    }
+}
+
 /// One-line operator notice before agent output on a reconstructed ACP turn.
 /// Built from fixed reason codes and message counts only; an unrecognized
 /// reason renders `reason not reported` rather than dropping the line.
@@ -360,7 +383,7 @@ pub fn agent_progress_ended(event: &Value) -> bool {
     matches!(event.get("status").and_then(Value::as_str), Some("completed" | "failed"))
 }
 
-fn plan_lines(event: &Value) -> Option<String> {
+pub fn plan_lines(event: &Value) -> Option<String> {
     let plan = event.get("plan")?;
     let steps = plan.get("steps").and_then(Value::as_array)?;
     let header = "  · plan (external agent)";
@@ -439,14 +462,21 @@ fn agent_progress_line(event: &Value) -> Option<String> {
         _ if agent_progress_id(event).is_some() => "▸",
         _ => return None,
     };
-    let mut line = format!("  {mark} {} (external agent)", agent_progress_title(event));
-    if agent_progress_ended(event) {
-        return Some(line);
+    let line = format!("  {mark} {} (external agent)", agent_progress_title(event));
+    match agent_call_detail(event) {
+        Some(detail) if !agent_progress_ended(event) => Some(format!("{line}\n{detail}")),
+        _ => Some(line),
     }
+}
+
+/// The indented lines that say what an external agent's call acted on: an
+/// edit's files and diff, else its input, directory or locations.
+pub fn agent_call_detail(event: &Value) -> Option<String> {
     if event.get("toolKind").and_then(Value::as_str) == Some("edit") {
         if let Some(changes) = event.get("fileChanges") {
-            append_file_changes(&mut line, changes);
-            return Some(line);
+            let mut lines = String::new();
+            append_file_changes(&mut lines, changes);
+            return lines.strip_prefix('\n').map(str::to_string);
         }
     }
     let input = event.get("input").and_then(Value::as_str).filter(|input| {
@@ -471,10 +501,7 @@ fn agent_progress_line(event: &Value) -> Option<String> {
                 .map(|path| bounded(path, MAX_SUBJECT_CHARS)).collect::<Vec<_>>().join(", ")
         }).filter(|paths| !paths.is_empty())
     };
-    if let Some(detail) = detail {
-        line.push_str(&format!("\n      {detail}"));
-    }
-    Some(line)
+    detail.map(|detail| format!("      {detail}"))
 }
 
 /// The longest subject a line shows, in characters. The runtime caps it at
