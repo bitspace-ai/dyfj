@@ -173,8 +173,11 @@ pub struct Session {
     pub last_command: Option<String>,
     /// The last turn's per-call usage (`tokens.steps`), for `/receipt steps`.
     pub last_steps: Option<Vec<Value>>,
-    /// The last turn's tool calls, one rendered line each, for `/evidence`.
-    pub last_evidence: Option<Vec<String>>,
+    /// The last turn's record of tool calls, for `/evidence`.
+    pub last_evidence: Option<crate::evidence::Ledger>,
+    /// Print a turn's routine activity on a terminal (`/activity`,
+    /// `DYFJ_ACTIVITY`). A choice about this REPL, so `/session switch` keeps it.
+    pub show_activity: bool,
     /// Settled child worker labels already handed off to the coordinator in
     /// this session via `/workers collect` or `/workers watch`. Cleared per
     /// label when the worker becomes active or settles again, and cleared on

@@ -380,7 +380,10 @@ scrubbing, titles and names that still match the history credential check
 become `[withheld]`; a matching tool kind is omitted. MCP calls send none of
 these fields, and calls with neither command nor locations have no summary.
 The TypeScript client uses the merged title only as a spinner label, with no
-new printed lines. The Rust REPL prints identified starts, available input
+new printed lines. On a terminal, the Rust REPL prints only failed calls by
+default; `/activity on` prints the lines described here, and `/evidence full`
+shows the last turn's details afterwards (see `core/README.md`). With activity
+on, it prints identified starts, available input
 summaries and completion marks, pairs by ID (title fallback), and keeps the
 latest running call named in its status line. It omits input equal to the
 frame's title after display sanitizing and before cutting. The second line
@@ -428,7 +431,8 @@ five files and 40 lines. Numeric counts are read as unsigned integers. A
 plan with no renderable steps and no omission count prints nothing. An
 update's path line has no suffix when both counts are zero.
 A call first seen completed still prints only its completion line. Edit
-details arriving on a call's completion frame are not shown.
+details arriving after a call's start line are not printed live;
+`/evidence full` shows them.
 The TypeScript client prints no file-change lines. Older Rust clients ignore
 plans in scrollback and ignore file-change fields; new clients retain the
 existing behavior with older runtimes.

@@ -34,6 +34,12 @@ struct Call {
     ended_at: Option<u64>,
     /// An external agent's call, paired by ID when supplied, otherwise title.
     external: bool,
+    /// What an external agent's call acted on, as indented lines. Only its
+    /// progress frames carry this, so `/evidence full` depends on it here.
+    detail: Option<String>,
+    /// `detail` is an edit's diff, which a later frame's locations must not
+    /// replace.
+    has_diff: bool,
 }
 
 impl Call {
@@ -48,6 +54,8 @@ impl Call {
             started_at,
             ended_at: None,
             external: false,
+            detail: None,
+            has_diff: false,
         }
     }
 }
@@ -65,6 +73,8 @@ pub struct Ledger {
     calls: Vec<Call>,
     steps: i64,
     unparsed_markup: bool,
+    /// An external agent's latest plan, as rendered lines.
+    plan: Option<String>,
 }
 
 impl Ledger {
@@ -155,8 +165,13 @@ impl Ledger {
     /// A frame with an ID matches that call even when its title changes.
     /// Older frames retain pairing by the latest unfinished matching title.
     fn observe_agent_call(&mut self, event: &Value, at: u64) {
-        if event.get("kind").and_then(Value::as_str) != Some("tool_call") {
-            return;
+        match event.get("kind").and_then(Value::as_str) {
+            Some("tool_call") => {}
+            Some("plan") => {
+                self.plan = activity::plan_lines(event);
+                return;
+            }
+            _ => return,
         }
         let ended = activity::agent_progress_ended(event);
         let index = self.agent_call_index(event).unwrap_or_else(|| {
@@ -170,6 +185,12 @@ impl Ledger {
         let call = &mut self.calls[index];
         if event.get("title").is_some() || event.get("name").is_some() {
             call.subject = Some(activity::agent_progress_title(event));
+        }
+        // Edits can arrive on a later frame than the one that started the call.
+        let diff = event.get("fileChanges").is_some();
+        if let Some(detail) = activity::agent_call_detail(event).filter(|_| diff || !call.has_diff) {
+            call.detail = Some(detail);
+            call.has_diff = diff;
         }
         if !ended || call.outcome.is_some() {
             return;
@@ -330,7 +351,9 @@ impl Ledger {
             "    this is the runtime's record of the calls; it does not check the reply's claims"
                 .into(),
         );
-        if self.calls.len() > 1 {
+        if self.plan.is_some() || self.calls.iter().any(|call| call.detail.is_some()) {
+            lines.push("    /evidence lists every call; /evidence full adds inputs, edits and the plan".into());
+        } else if self.calls.len() > 1 {
             lines.push("    /evidence lists every call".into());
         }
         lines
@@ -359,6 +382,22 @@ impl Ledger {
         )
     }
 
+    /// How many calls the turn has made, running ones included.
+    pub fn call_count(&self) -> usize {
+        self.calls.len()
+    }
+
+    /// `every_call`, each followed by what it acted on, then the latest plan,
+    /// for `/evidence full`.
+    pub fn full_record(&self) -> Vec<String> {
+        self.every_call()
+            .into_iter()
+            .zip(&self.calls)
+            .flat_map(|(line, call)| std::iter::once(line).chain(call.detail.clone()))
+            .chain(self.plan.clone())
+            .collect()
+    }
+
     /// Every call, one line each, for `/evidence`: when it ran, in seconds
     /// into the turn, and how it ended.
     pub fn every_call(&self) -> Vec<String> {
@@ -376,6 +415,36 @@ impl Ledger {
                 }
             })
             .collect()
+    }
+}
+
+/// Print every tool call of the last turn, from the runtime's frames rather
+/// than the model's account of them. It needs no runtime, so it also answers
+/// while the REPL waits for a disconnected one.
+pub fn print(ledger: Option<&Ledger>, full: bool) {
+    let Some(ledger) = ledger else {
+        return eprintln!("no turn has run in this REPL yet");
+    };
+    let lines = if full { ledger.full_record() } else { ledger.every_call() };
+    match ledger.call_count() {
+        0 => {
+            eprintln!("the last turn ran no tools");
+            for line in lines {
+                eprintln!("{line}");
+            }
+        }
+        count => {
+            let plural = if count == 1 { "" } else { "s" };
+            eprintln!("last turn, {count} tool call{plural}, as the runtime reported them:");
+            for line in lines {
+                eprintln!("{line}");
+            }
+            eprintln!(
+                "[start→end] seconds into the turn · ✓ ok · ! ran, but its result reports a problem \
+                 (for a command: a non-zero exit or a timeout) · ✗ failed · ⊘ not approved · ? exit status not reported"
+            );
+            eprintln!("this is the runtime's record of the calls; it does not check the reply's claims");
+        }
     }
 }
 
@@ -652,6 +721,44 @@ mod tests {
         ledger.observe(&json!({"type":"agentProgress", "kind":"plan", "plan":{"steps":[]}}), 1);
         assert_eq!(ledger.summary(1000), before);
         assert_eq!(ledger.every_call(), calls);
+    }
+
+    /// The runtime sends a call's diff on the first frame after it has one,
+    /// which can be the frame that completes the call.
+    #[test]
+    fn the_full_record_keeps_edits_that_arrive_late_and_only_the_latest_plan() {
+        let mut ledger = Ledger::default();
+        let edit = |status: &str| json!({"type":"agentProgress", "kind":"tool_call", "toolCallId":"a",
+            "title":"Edit files", "toolKind":"edit", "status":status});
+        let mut started = edit("in_progress");
+        started["locations"] = json!(["src/a.ts"]);
+        let mut ended = edit("completed");
+        ended["fileChanges"] = json!({"files":[{"path":"src/a.ts", "added":1, "lines":["+new"]}]});
+        ledger.observe(&started, 0);
+        ledger.observe(&ended, 1);
+        for step in ["First", "Second"] {
+            ledger.observe(&json!({"type":"agentProgress", "kind":"plan",
+                "plan":{"steps":[{"content":step, "status":"pending"}]}}), 1);
+        }
+        assert_eq!(ledger.full_record().join("\n"), "  [0s→1s] ✓ Edit files (external agent)\n      src/a.ts  +1\n        + new\n  · plan (external agent)\n      [ ] Second");
+        assert_eq!(ledger.every_call(), vec!["  [0s→1s] ✓ Edit files (external agent)"]);
+    }
+
+    /// The runtime sends a call's diff and its locations once each, in the
+    /// order the agent reported them.
+    #[test]
+    fn the_full_record_keeps_a_diff_when_locations_arrive_after_it() {
+        let mut ledger = Ledger::default();
+        let mut frame = json!({"type":"agentProgress", "kind":"tool_call", "toolCallId":"a",
+            "title":"Edit files", "toolKind":"edit", "status":"in_progress",
+            "fileChanges":{"files":[{"path":"src/a.ts", "added":1, "lines":["+new"]}]}});
+        ledger.observe(&frame, 0);
+        frame.as_object_mut().unwrap().remove("fileChanges");
+        frame["status"] = json!("completed");
+        frame["locations"] = json!(["src/a.ts"]);
+        ledger.observe(&frame, 1);
+        assert_eq!(ledger.full_record().join("\n"),
+            "  [0s→1s] ✓ Edit files (external agent)\n      src/a.ts  +1\n        + new");
     }
 
     #[test]

@@ -45,7 +45,8 @@ usage: dyfj-repl [--model <slug>] [--approve-paid] [--fast] [--effort <level>] [
   --workspace <d>   scope a new session's file tools to this directory (default: cwd; env DYFJ_WORKSPACE)
   --add-dir <d>[:ro]
                     another root this session may use, read-write or read-only with :ro; repeatable,
-                    up to 16, sent on every turn (env DYFJ_ADD_DIRS, comma-separated)";
+                    up to 16, sent on every turn (env DYFJ_ADD_DIRS, comma-separated)
+  env DYFJ_ACTIVITY=on prints routine tool activity during a turn (default: off; see /activity)";
 
 /// Build the starting session from the command line and environment.
 /// `Ok(None)` means help was asked for.
@@ -126,6 +127,13 @@ pub fn parse_args(
             other => return Err(format!("unknown argument {other}")),
         }
     }
+    session.show_activity = match set("DYFJ_ACTIVITY").as_deref() {
+        None | Some("off") => false,
+        Some("on") => true,
+        Some(other) => {
+            return Err(format!("DYFJ_ACTIVITY must be on or off, got: {}", approval::visible(other)));
+        }
+    };
     // The flags replace DYFJ_ADD_DIRS, as --workspace replaces DYFJ_WORKSPACE.
     let typed = flagged_roots.unwrap_or_else(|| {
         set("DYFJ_ADD_DIRS")
@@ -278,6 +286,20 @@ mod tests {
         let many: Vec<String> = (0..17).flat_map(|_| ["--add-dir".to_string(), "/x".to_string()]).collect();
         let err = super::parse_args(&many, env(&[]), None).unwrap_err();
         assert!(err.contains("at most 16"), "{err}");
+    }
+
+    #[test]
+    fn dyfj_activity_is_on_off_or_refused() {
+        let parse = |value: &str| {
+            super::parse_args(&[], env(&[("DYFJ_ACTIVITY", value)]), None)
+                .map(|session| session.unwrap().show_activity)
+        };
+        assert_eq!(parse("on"), Ok(true));
+        assert_eq!(parse("off"), Ok(false));
+        assert_eq!(parse(""), Ok(false), "empty counts as unset");
+        assert_eq!(parse("1"), Err("DYFJ_ACTIVITY must be on or off, got: 1".into()));
+        let help = super::parse_args(&args(&["--help"]), env(&[("DYFJ_ACTIVITY", "1")]), None);
+        assert_eq!(help, Ok(None), "help must not need a valid environment");
     }
 
     /// A malformed id fails at startup rather than at the first turn, and the

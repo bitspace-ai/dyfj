@@ -1426,6 +1426,17 @@ README are tracked separately in its Revision history section.
 
 ### Changed
 
+- **The Rust REPL no longer prints every tool call by default (BIT-1095).** A
+  long external-agent turn filled several screens with call lines before its
+  reply. On a terminal, step headers, call starts, successful calls, plans and
+  edit diffs now stay out of scrollback; the status line shows the running call
+  and counts external-agent calls, which it did not before. Calls that failed,
+  reported a problem, were not approved or reported no exit status still print,
+  as do approvals and notices. `/evidence full` shows the last turn's
+  external-agent inputs, edit diffs and latest plan, including edit details the
+  live view never printed because they arrived after a call's start line.
+  `/activity on`, or `DYFJ_ACTIVITY=on` at startup, prints every line as before.
+  Output that is not a terminal still has every line.
 - **Hosted ACP runtime grounding now notes HOME-relative SSH/keychain limits
   and local continuation (`BIT-1076`).** `buildAcpRuntimeGrounding`
   (`prototype/src/runners/acp/runtime-grounding.ts`) now tells hosted ACP

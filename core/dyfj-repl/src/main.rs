@@ -161,7 +161,7 @@ async fn main() -> Result<()> {
                 &mut interrupts,
                 &mut exit,
                 &mut log,
-                session.last_evidence.as_deref(),
+                session.last_evidence.as_ref(),
                 &mut link::backoff(),
             )
             .await;
@@ -352,7 +352,7 @@ async fn run_turn(
     // Both streams: the line is drawn on stderr, but whether it may be drawn
     // depends on where streamed text left the cursor on stdout.
     let terminal = std::io::stderr().is_terminal() && std::io::stdout().is_terminal();
-    let mut view = TurnView::new(terminal, Instant::now());
+    let mut view = TurnView::new(terminal, session.show_activity, Instant::now());
 
     // Acknowledge the submission before anything else. The first event of a
     // turn can be seconds away — context assembly, then a provider round trip
@@ -783,7 +783,7 @@ mod tests {
         super::render(
             crate::client::StreamFrame::Delta { text: "stale answer".into() },
             &mut wrote_any,
-            &mut super::TurnView::new(false, std::time::Instant::now()),
+            &mut super::TurnView::new(false, false, std::time::Instant::now()),
         );
         assert!(wrote_any, "a delta marks the turn as having written");
 
@@ -793,7 +793,7 @@ mod tests {
                 event: serde_json::json!({"type": crate::activity::SUPERSEDING_RETRY}),
             },
             &mut wrote_any,
-            &mut super::TurnView::new(false, std::time::Instant::now()),
+            &mut super::TurnView::new(false, false, std::time::Instant::now()),
         );
         assert!(
             !wrote_any,
@@ -810,14 +810,14 @@ mod tests {
         super::render(
             crate::client::StreamFrame::Delta { text: "partial handoff".into() },
             &mut wrote_any,
-            &mut super::TurnView::new(false, std::time::Instant::now()),
+            &mut super::TurnView::new(false, false, std::time::Instant::now()),
         );
         super::render(
             crate::client::StreamFrame::Event {
                 event: serde_json::json!({"type": "toolStepLimitHandoff", "source": "notice"}),
             },
             &mut wrote_any,
-            &mut super::TurnView::new(false, std::time::Instant::now()),
+            &mut super::TurnView::new(false, false, std::time::Instant::now()),
         );
         assert!(!wrote_any);
         // A handoff the model wrote is the reply as streamed.
@@ -827,7 +827,7 @@ mod tests {
                 event: serde_json::json!({"type": "toolStepLimitHandoff", "source": "model"}),
             },
             &mut wrote_any,
-            &mut super::TurnView::new(false, std::time::Instant::now()),
+            &mut super::TurnView::new(false, false, std::time::Instant::now()),
         );
         assert!(wrote_any);
     }
@@ -865,12 +865,12 @@ mod tests {
                 event: serde_json::json!({"type": crate::activity::SUPERSEDING_RETRY}),
             },
             &mut wrote_any,
-            &mut super::TurnView::new(false, std::time::Instant::now()),
+            &mut super::TurnView::new(false, false, std::time::Instant::now()),
         );
         super::render(
             crate::client::StreamFrame::Delta { text: "fresh answer".into() },
             &mut wrote_any,
-            &mut super::TurnView::new(false, std::time::Instant::now()),
+            &mut super::TurnView::new(false, false, std::time::Instant::now()),
         );
         assert!(wrote_any);
     }
@@ -885,7 +885,7 @@ mod tests {
                     event: serde_json::json!({"type": "toolCallStarted", "commandId": "bash"}),
                 },
                 &mut wrote_any,
-            &mut super::TurnView::new(false, std::time::Instant::now()),
+            &mut super::TurnView::new(false, false, std::time::Instant::now()),
             );
             assert_eq!(wrote_any, started);
         }
@@ -1150,6 +1150,7 @@ fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
             let activity_line = view.ledger.activity_line(&event);
             view.ledger.observe(&event, view.status.elapsed(now).as_secs());
             view.status.observe_event(&event, now);
+            view.status.set_calls(view.ledger.call_count());
             // Supersession abandons what was already shown. Clearing
             // `wrote_any` matters as much as the marker: leaving it set would
             // suppress the receipt fallback, so a buffered replacement would
@@ -1179,14 +1180,10 @@ fn render(frame: StreamFrame, wrote_any: &mut bool, view: &mut TurnView) {
                 view.rendered_any = false;
                 *wrote_any = false;
             }
-            // On a terminal the status line names a running call, and the
-            // completed line follows; a started line as well would double
-            // every call in scrollback.
-            let started = event.get("type").and_then(Value::as_str) == Some("toolCallStarted");
-            if let Some(line) = activity_line
-                && !(started && view.status.enabled())
-            {
-                view.line(&line);
+            match activity_line {
+                Some(line) if view.prints(&event) => view.line(&line),
+                Some(_) => view.end_text(),
+                None => {}
             }
             view.status.draw(now);
         }

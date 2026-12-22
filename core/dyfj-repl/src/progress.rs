@@ -102,13 +102,18 @@ impl StatusLine {
                 self.step = event.get("step").and_then(Value::as_i64);
             }
             Some("toolCallStarted") => {
-                self.calls += 1;
                 self.enter(Phase::Tool { label: activity::call_label(event) }, now);
             }
             Some("toolCallCompleted") => self.enter(Phase::Runtime, now),
             Some("agentProgress") => self.observe_agent_progress(event, now),
             _ => {}
         }
+    }
+
+    /// The turn's calls so far. The evidence ledger counts them, because it
+    /// pairs an external agent's repeated frames into one call.
+    pub fn set_calls(&mut self, calls: usize) {
+        self.calls = calls;
     }
 
     fn observe_agent_progress(&mut self, event: &Value, now: Instant) {
@@ -332,6 +337,7 @@ mod tests {
         let mut line = StatusLine::new(true, t0);
         line.observe_event(&json!({"type": "toolStepStarted", "step": 2, "toolCallCount": 1}), t0);
         line.observe_event(&json!({"type": "toolCallStarted", "commandId": "read_file", "subject": "a.ts"}), t0);
+        line.set_calls(1);
         line.observe_event(&json!({"type": "toolCallCompleted", "commandId": "read_file"}), t0 + secs(1));
         line.observe_event(
             &json!({"type": "beforeProviderRequest", "modelSlug": "z-ai/glm-5.2"}),
@@ -348,6 +354,7 @@ mod tests {
         let t0 = Instant::now();
         let mut line = StatusLine::new(true, t0);
         line.observe_event(&json!({"type": "toolCallStarted", "commandId": "bash", "subject": "npm test"}), t0);
+        line.set_calls(1);
         assert_eq!(
             line.text(t0 + secs(125)).as_deref(),
             Some("… running bash npm test 2m05s · 1 call · Ctrl-C cancels")
