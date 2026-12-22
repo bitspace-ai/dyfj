@@ -1436,7 +1436,7 @@ README are tracked separately in its Revision history section.
   external-agent inputs, edit diffs and latest plan, including edit details the
   live view never printed because they arrived after a call's start line.
   `/activity on`, or `DYFJ_ACTIVITY=on` at startup, prints every line as before.
-  Output that is not a terminal is unchanged.
+  Output that is not a terminal still has every line.
 - **Hosted ACP runtime grounding now notes HOME-relative SSH/keychain limits
   and local continuation (`BIT-1076`).** `buildAcpRuntimeGrounding`
   (`prototype/src/runners/acp/runtime-grounding.ts`) now tells hosted ACP

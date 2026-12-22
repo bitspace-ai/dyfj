@@ -37,6 +37,9 @@ struct Call {
     /// What an external agent's call acted on, as indented lines. Only its
     /// progress frames carry this, so `/evidence full` depends on it here.
     detail: Option<String>,
+    /// `detail` is an edit's diff, which a later frame's locations must not
+    /// replace.
+    has_diff: bool,
 }
 
 impl Call {
@@ -52,6 +55,7 @@ impl Call {
             ended_at: None,
             external: false,
             detail: None,
+            has_diff: false,
         }
     }
 }
@@ -183,8 +187,10 @@ impl Ledger {
             call.subject = Some(activity::agent_progress_title(event));
         }
         // Edits can arrive on a later frame than the one that started the call.
-        if let Some(detail) = activity::agent_call_detail(event) {
+        let diff = event.get("fileChanges").is_some();
+        if let Some(detail) = activity::agent_call_detail(event).filter(|_| diff || !call.has_diff) {
             call.detail = Some(detail);
+            call.has_diff = diff;
         }
         if !ended || call.outcome.is_some() {
             return;
@@ -736,6 +742,23 @@ mod tests {
         }
         assert_eq!(ledger.full_record().join("\n"), "  [0s→1s] ✓ Edit files (external agent)\n      src/a.ts  +1\n        + new\n  · plan (external agent)\n      [ ] Second");
         assert_eq!(ledger.every_call(), vec!["  [0s→1s] ✓ Edit files (external agent)"]);
+    }
+
+    /// The runtime sends a call's diff and its locations once each, in the
+    /// order the agent reported them.
+    #[test]
+    fn the_full_record_keeps_a_diff_when_locations_arrive_after_it() {
+        let mut ledger = Ledger::default();
+        let mut frame = json!({"type":"agentProgress", "kind":"tool_call", "toolCallId":"a",
+            "title":"Edit files", "toolKind":"edit", "status":"in_progress",
+            "fileChanges":{"files":[{"path":"src/a.ts", "added":1, "lines":["+new"]}]}});
+        ledger.observe(&frame, 0);
+        frame.as_object_mut().unwrap().remove("fileChanges");
+        frame["status"] = json!("completed");
+        frame["locations"] = json!(["src/a.ts"]);
+        ledger.observe(&frame, 1);
+        assert_eq!(ledger.full_record().join("\n"),
+            "  [0s→1s] ✓ Edit files (external agent)\n      src/a.ts  +1\n        + new");
     }
 
     #[test]

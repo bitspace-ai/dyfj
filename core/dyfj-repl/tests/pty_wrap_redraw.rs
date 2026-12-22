@@ -528,7 +528,7 @@ fn busy_turn() -> Vec<Value> {
     ]
 }
 
-/// What only the live view prints: each is absent from a collapsed turn.
+/// Routine activity, absent from a collapsed turn's live output.
 const ROUTINE: [&str; 9] = [
     "step 1: 2 calls",
     "✓ read_file a.ts",

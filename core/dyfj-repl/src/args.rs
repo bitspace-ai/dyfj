@@ -60,13 +60,6 @@ pub fn parse_args(
         model: set("DYFJ_WORKBENCH_MODEL"),
         default_model: set("DYFJ_WORKBENCH_MODEL"),
         workspace: set("DYFJ_WORKSPACE").or(cwd.clone()),
-        show_activity: match set("DYFJ_ACTIVITY").as_deref() {
-            None | Some("off") => false,
-            Some("on") => true,
-            Some(other) => {
-                return Err(format!("DYFJ_ACTIVITY must be on or off, got: {}", approval::visible(other)));
-            }
-        },
         ..Session::default()
     };
     let mut flagged_roots: Option<Vec<(String, bool)>> = None;
@@ -134,6 +127,13 @@ pub fn parse_args(
             other => return Err(format!("unknown argument {other}")),
         }
     }
+    session.show_activity = match set("DYFJ_ACTIVITY").as_deref() {
+        None | Some("off") => false,
+        Some("on") => true,
+        Some(other) => {
+            return Err(format!("DYFJ_ACTIVITY must be on or off, got: {}", approval::visible(other)));
+        }
+    };
     // The flags replace DYFJ_ADD_DIRS, as --workspace replaces DYFJ_WORKSPACE.
     let typed = flagged_roots.unwrap_or_else(|| {
         set("DYFJ_ADD_DIRS")
@@ -298,6 +298,8 @@ mod tests {
         assert_eq!(parse("off"), Ok(false));
         assert_eq!(parse(""), Ok(false), "empty counts as unset");
         assert_eq!(parse("1"), Err("DYFJ_ACTIVITY must be on or off, got: 1".into()));
+        let help = super::parse_args(&args(&["--help"]), env(&[("DYFJ_ACTIVITY", "1")]), None);
+        assert_eq!(help, Ok(None), "help must not need a valid environment");
     }
 
     /// A malformed id fails at startup rather than at the first turn, and the

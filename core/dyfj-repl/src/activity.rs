@@ -171,7 +171,7 @@ pub fn is_routine(event: &Value) -> bool {
 /// What `/activity` reports after a change.
 pub fn setting(on: bool) -> &'static str {
     if on {
-        "activity: on; every tool call prints as it runs"
+        "activity: on; routine tool activity prints during a turn"
     } else {
         "activity: off; only problems and notices print, and /evidence lists every call"
     }

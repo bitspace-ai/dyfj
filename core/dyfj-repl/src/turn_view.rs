@@ -71,7 +71,7 @@ impl TurnView {
         for line in summary(&self.ledger, elapsed) {
             eprintln!("{}", style::dim(&line, self.color));
         }
-        session.last_evidence = Some(self.ledger.clone());
+        session.last_evidence = Some(std::mem::take(&mut self.ledger));
     }
 
     /// Whether an event's line reaches scrollback. Without a terminal there is
@@ -155,16 +155,19 @@ mod tests {
         let quiet = TurnView::new(true, false, Instant::now());
         for event in [
             completed(json!({"resultStatus": "exit 1"})),
-            completed(json!({"resultStatus": ""})),
+            json!({"type": "toolCallCompleted", "commandId": "bash"}),
             completed(json!({"isError": true})),
             completed(json!({"verdict": "approval_denied"})),
             agent("failed"),
             json!({"type": "toolStepLimitReached", "maxSteps": 4}),
             json!({"type": "toolResultTrimmed"}),
-            json!({"type": "childApprovalParked"}),
-            json!({"type": "continuityReconstructing"}),
+            json!({"type": "childApprovalParked", "label": "worker",
+                "childSessionId": "01J9ZQ4W8X6V5T3R2P1N0M9K8H"}),
+            json!({"type": "continuityReconstructing", "reason": "released",
+                "priorMessagesProjected": 2, "priorMessagesLeftOut": 0}),
             json!({"type": "unparsedToolCallMarkupDetected"}),
         ] {
+            assert!(quiet.ledger.activity_line(&event).is_some(), "no line for {event}");
             assert!(quiet.prints(&event), "{event}");
         }
     }
