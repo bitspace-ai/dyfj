@@ -953,3 +953,8 @@ Full revision history of the root `README.md` operating context. Code and behavi
   (`docs/configuration-and-security.md`, BIT-1013).
 - 2026-12-21 - Section 1 distinguishes the milestone from the optional
   operator-approved SSH push through `remote_git` (BIT-1091).
+- 2026-12-22 - `AGENTS.md` points to `prototype/mcp/README.md`, where the MCP
+  README lives, and names the README's goal done-line as the README does. Two
+  lines left from when `AGENTS.md` was only a pointer to the README are gone:
+  one offered Section 1 as enough for a reader with 60 seconds, the other
+  closed the file with "That's it. Read the README." (BIT-1099).
