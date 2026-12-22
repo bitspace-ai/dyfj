@@ -109,6 +109,7 @@ describe("buildAcpRuntimeGrounding", () => {
       ],
     });
     assert.match(withRemote, /Host-side remote git over SSH: `remote_git`/);
+    assert.match(withRemote, /`push`.*remote, endpoint, branch and head.*approval/u);
     assert.ok(
       Buffer.byteLength(withRemote, "utf8") <= MAX_ACP_RUNTIME_GROUNDING_BYTES,
     );

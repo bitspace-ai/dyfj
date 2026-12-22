@@ -80,12 +80,28 @@ test("offers host-side remote_git with workspace anchors, asking under both post
     const remote = h.turn().commands.find(command => command.id === "remote_git");
     assert.ok(remote);
     assert.strictEqual(remote.grantable, undefined);
+    const schema = bridgedTools(h.turn().commands).find(tool => tool.name === "remote_git")?.inputSchema;
+    assert.ok(schema?.properties?.operation?.enum?.includes("push"));
+    const push = {
+      commandId: "remote_git", callId: "push",
+      caller: { principalId: "model", principalType: "agent" } as const,
+      arguments: {
+        operation: "push", remote: "origin", endpoint: "git@host:org/repo.git",
+        branch: "topic/example", head: "a".repeat(40),
+      },
+    };
     const call = {
       commandId: "remote_git", callId: "ls",
       caller: { principalId: "model", principalType: "agent" } as const,
       arguments: { operation: "ls-remote" },
     };
     for (const permissionLevel of ["strict", "operator"] as const) {
+      assert.equal(evaluateCommandPolicy(remote, push, { permissionLevel, loopback: true }).decision, "ask");
+      for (const extra of [{ force: true }, { refspec: "+src:dst" }]) {
+        assert.equal(evaluateCommandPolicy(remote, {
+          ...push, arguments: { ...push.arguments, ...extra },
+        }, { permissionLevel, loopback: true }).decision, "deny");
+      }
       assert.strictEqual(
         evaluateCommandPolicy(remote, call, { permissionLevel, loopback: true }).decision,
         "ask",

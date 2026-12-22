@@ -951,3 +951,5 @@ Full revision history of the root `README.md` operating context. Code and behavi
   packet's size and content limits, fail-open recording, and the prompt and
   conversation excerpts sent to TypeSafe
   (`docs/configuration-and-security.md`, BIT-1013).
+- 2026-12-21 - Section 1 distinguishes the milestone from the optional
+  operator-approved SSH push through `remote_git` (BIT-1091).

@@ -12,6 +12,8 @@ import { after, before, describe, it } from "node:test";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { unixSocketBindSkip } from "../testing/unix-socket-bind.ts";
+import { defineRemoteGit } from "./tools/builtin/remote-git.ts";
+import { RootAnchors } from "./tools/builtin/root-anchors.ts";
 import type { EventInsert } from "./store/mod.ts";
 import type {
   CommandDefinition,
@@ -232,6 +234,44 @@ describe("the Workbench tool bridge", { skip: skip ?? false }, () => {
       const toolCall = t.events.find((each) => each.event_type === "tool_call");
       const event = toolCall as unknown as Record<string, unknown>;
       assert.equal(event.authz_basis, "policy:deny:approval-denied");
+    } finally {
+      await client.close();
+      release();
+    }
+  });
+
+  it("pushes the approved HEAD through the bridge despite an unrelated remote HEAD ref", async () => {
+    const t = turn({ decision: "approve" });
+    const head = "a".repeat(40);
+    const endpoint = "ssh://fixturehost/remote.git";
+    const branch = "topic/work";
+    const pushes: string[][] = [];
+    const remote = defineRemoteGit(parent, {
+      rootAnchors: new RootAnchors(),
+      readLayout: async root => ({
+        topLevel: root, commonDir: root, gitDir: root, branchRef: "refs/heads/" + branch, head,
+      }),
+      run: async argv => {
+        let stdout = "";
+        if (argv.includes("--get-all") || argv.includes("--get-url")) stdout = endpoint + "\n";
+        else if (argv.includes("--symref")) {
+          stdout = "ref: refs/heads/trunk\tHEAD\n" + head + "\tHEAD\n" +
+            head + "\trefs/remotes/origin/HEAD\n";
+        } else if (argv[0] === "push") pushes.push([...argv]);
+        else assert.ok(argv.includes("--get-regexp"));
+        return { code: 0, stdout, stderr: "", signal: null, timedOut: false };
+      },
+    });
+    const release = bridge.activate("session-push", { ...t.turn, commands: [remote] });
+    const client = await connect(bridge, bridge.bind("session-push"));
+    try {
+      const args = { operation: "push", remote: "origin", endpoint, branch, head };
+      const result = await client.callTool({ name: "remote_git", arguments: args });
+      assert.equal(t.asked.length, 1);
+      assert.deepEqual(t.asked[0]!.arguments, args);
+      assert.match(text(result), /^exit 0\b/u);
+      assert.deepEqual(pushes.map(argv => argv.slice(argv.indexOf("--"))),
+        [["--", endpoint, head + "^{commit}:refs/heads/" + branch]]);
     } finally {
       await client.close();
       release();

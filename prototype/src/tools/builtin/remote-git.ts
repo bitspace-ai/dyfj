@@ -1,8 +1,6 @@
 /**
- * Host-side bounded remote git (BIT-1078): `remote_git` with two typed
- * operations over SSH — `ls-remote` (read remote refs) and `fetch` (sync
- * remote-tracking refs). `push` is deliberately absent: it grants remote write
- * authority and lands in a later slice.
+ * Host-side bounded remote git over SSH. A push requires a fresh approval
+ * for one branch at its current commit and one verified destination.
  *
  * Why host-side: a Codex runner keeps an isolated HOME and scrubbed
  * environment (no `SSH_AUTH_SOCK`) and its sandbox denies network and Unix
@@ -15,8 +13,8 @@
  * What bounds the call:
  *
  * - **A closed operation set and a typed argv.** The caller names a configured
- *   remote and, for `ls-remote`, ref patterns — never flags, a URL or a
- *   refspec. The URL comes from the repository's own `remote.<name>.url`.
+ *   remote and, for `ls-remote`, ref patterns. The push endpoint argument
+ *   must match the repository's own `remote.<name>.url`.
  * - **The endpoint is checked, not assumed.** The URL must be an SSH URL, and
  *   `git ls-remote --get-url` must report the same endpoint: a `url.*.insteadOf`
  *   rewrite detected at resolution time is refused.
@@ -62,13 +60,13 @@ import {
   gitChildEnvBase,
   gitConfigArgs,
   gitConfigEnv,
+  layoutsMatch,
   readPublishGitLayout,
 } from "./publish-git.ts";
 import type { CommandCall, CommandDefinition } from "../definition.ts";
 import type { RootAnchors } from "./root-anchors.ts";
 
-/** The operations this tool offers. `push` is a later slice's. */
-export const REMOTE_GIT_OPERATIONS = ["ls-remote", "fetch"] as const;
+export const REMOTE_GIT_OPERATIONS = ["ls-remote", "fetch", "push"] as const;
 
 export type RemoteGitOperation = typeof REMOTE_GIT_OPERATIONS[number];
 
@@ -84,6 +82,8 @@ export const REMOTE_NAME = /^(?!.*\.\.)(?!.*\.lock$)(?!.*\.$)[A-Za-z0-9][A-Za-z0
 
 /** A `ls-remote` ref pattern: a ref-name-shaped word, never an option. */
 const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/*-]{0,255}$/u;
+const BRANCH = /^(?!.*\.\.)(?!.*\.lock(?:\/|$))(?!.*\/$)(?!.*\.$)[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/u;
+const HEAD = /^(?!0{40}$)[0-9a-f]{40}$/u;
 
 const MAX_PATTERNS = 20;
 const DEFAULT_MAX_BYTES = 64 * 1024;
@@ -127,6 +127,7 @@ export const REMOTE_GIT_CONFIG: readonly GitConfigEntry[] = Object.freeze([
   ],
   ["fetch.prune", "false", "prune happens only when the call asks for it"],
   ["submodule.recurse", "false", "no submodule fetch or update is part of this tool"],
+  ["push.pushOption", "", "clear configured instructions to remote hooks"],
 ] as GitConfigEntry[]);
 
 /** `-c key=value` arguments for the pinned config, for git this module starts. */
@@ -140,12 +141,20 @@ export function remoteGitConfigEnv(): Record<string, string> {
 }
 
 /** What one call asked for, after validation. */
-export interface RemoteGitRequest {
-  operation: RemoteGitOperation;
+interface PushRequest {
+  operation: "push";
+  remote: string;
+  endpoint: string;
+  branch: string;
+  head: string;
+}
+
+export type RemoteGitRequest = PushRequest | {
+  operation: "ls-remote" | "fetch";
   remote: string;
   patterns: readonly string[];
   prune: boolean;
-}
+};
 
 export type RemoteGitPlan =
   | { request: RemoteGitRequest; error?: undefined }
@@ -175,13 +184,6 @@ export function parseRemoteGitArguments(
       error: `error: operation is required (${REMOTE_GIT_OPERATIONS.join(", ")})`,
     };
   }
-  if (operation === "push") {
-    return {
-      error:
-        "error: remote git push is not available to the agent: pushing grants " +
-        "remote write authority and is not part of this tool",
-    };
-  }
   if (!(REMOTE_GIT_OPERATIONS as readonly string[]).includes(operation)) {
     return {
       error:
@@ -193,7 +195,7 @@ export function parseRemoteGitArguments(
   const op = operation as RemoteGitOperation;
 
   let remote: unknown = args["remote"];
-  if (remote === undefined) remote = DEFAULT_REMOTE;
+  if (remote === undefined && op !== "push") remote = DEFAULT_REMOTE;
   if (typeof remote !== "string" || !isRemoteName(remote)) {
     return {
       error:
@@ -201,6 +203,28 @@ export function parseRemoteGitArguments(
         "'.', '_' and '-', starting with a letter or digit, at most 64 " +
         "characters, with no '..' or '.lock'",
     };
+  }
+
+  if (op === "push") {
+    const { endpoint, branch, head } = args;
+    if (Object.keys(args).some(key => !["operation", "remote", "endpoint", "branch", "head"].includes(key))) {
+      return { error: "error: push takes only remote, endpoint, branch and head" };
+    }
+    if (typeof endpoint !== "string" || !isSshRemoteUrl(endpoint) ||
+        !/^[A-Za-z0-9._@:/~-]+$/u.test(endpoint)) {
+      return { error: "error: push requires the exact configured SSH endpoint" };
+    }
+    if (typeof branch !== "string" || branch.length > 256 || !BRANCH.test(branch) ||
+        /^(main|master)$/iu.test(branch)) {
+      return { error: "error: push requires a non-protected local branch name" };
+    }
+    if (typeof head !== "string" || !HEAD.test(head)) {
+      return { error: "error: push requires the full 40-character HEAD commit" };
+    }
+    return { request: { operation: op, remote, endpoint, branch, head } };
+  }
+  if (["endpoint", "branch", "head"].some(key => Object.hasOwn(args, key))) {
+    return { error: "error: endpoint, branch and head apply to push only" };
   }
 
   const rawPatterns = args["patterns"];
@@ -247,6 +271,14 @@ export function buildRemoteGitArgv(
   request: RemoteGitRequest,
   url: string,
 ): string[] {
+  if (request.operation === "push") {
+    return [
+      "push", "--no-force", "--no-follow-tags", "--no-recurse-submodules",
+      "--no-signed", "--receive-pack=git-receive-pack", "--", url,
+      // A bare SHA can resolve as a same-named branch in a push refspec.
+      `${request.head}^{commit}:refs/heads/${request.branch}`,
+    ];
+  }
   // `--upload-pack` pins the remote command git runs over ssh, so a
   // repository's `remote.<name>.uploadpack` cannot choose a program.
   const uploadPack = "--upload-pack=git-upload-pack";
@@ -438,6 +470,7 @@ interface ResolvedTarget {
   root: string;
   run: RemoteGitRunner;
   url: string;
+  layout: GitLayout;
 }
 
 /** The real runner: host `git` under the pinned config and child env. */
@@ -515,6 +548,7 @@ async function resolveRemoteTarget(
     GIT_DIR: layout.gitDir,
     GIT_WORK_TREE: layout.topLevel,
     GIT_CEILING_DIRECTORIES: dirname(layout.topLevel),
+    ...(request.operation === "push" ? { GIT_NO_REPLACE_OBJECTS: "1" } : {}),
   });
   // The remote's URL is read from the shared config FILE only: an include is
   // refused by the layout check above, and no global or system config names
@@ -566,7 +600,66 @@ async function resolveRemoteTarget(
         "not the one the repository names; refusing to use a rewritten endpoint",
     };
   }
-  return { root, run, url };
+  if (request.operation === "push") {
+    if (layout.branchRef !== "refs/heads/" + request.branch || layout.head !== request.head) {
+      return { refusal: "the checked-out branch or HEAD differs from the push arguments" };
+    }
+    if (url !== request.endpoint) {
+      return { refusal: "the configured SSH endpoint differs from the push arguments" };
+    }
+    // A literal URL bypasses the named remote's mirror, fetch and push
+    // mappings. Git can still treat that literal as a remote name or apply
+    // a push-only rewrite. Inspect all active config scopes, including global.
+    const config = await readOutput(run, root, [
+      "config", "--null", "--get-regexp", "^(url\\..*\\.pushinsteadof|remote\\..*)$",
+    ], timeoutMs);
+    if ("refusal" in config) return config;
+    for (const entry of config.stdout.split("\0")) {
+      if (!entry) continue;
+      const newline = entry.indexOf("\n");
+      const key = newline < 0 ? entry : entry.slice(0, newline);
+      const value = newline < 0 ? "" : entry.slice(newline + 1);
+      if (key.startsWith("remote." + url + ".") ||
+          key === `remote.${request.remote}.pushurl` ||
+          (key.startsWith("url.") && url.startsWith(value))) {
+        return { refusal: "push refuses pushurl, pushInsteadOf and URL-named remotes" };
+      }
+    }
+  }
+  return { root, run, url, layout };
+}
+
+interface PushPin {
+  request: PushRequest;
+  layout: GitLayout;
+}
+
+// This lookup needs SSH, so it belongs after approval. Local tracking HEAD
+// may be absent or stale. Require one unambiguous live symbolic HEAD and oid.
+async function checkRemoteHead(
+  target: ResolvedTarget,
+  branch: string,
+  timeoutMs: number,
+  agent: SshAgentChoice,
+): Promise<string | undefined> {
+  const result = await target.run([
+    "ls-remote", "--symref", "--upload-pack=git-upload-pack", "--", target.url, "HEAD",
+  ], target.root, timeoutMs);
+  // Git matches HEAD at any path boundary. Ignore only other refs ending in /HEAD.
+  const liveHead = result.stdout.split("\n")
+    .filter(line => !/^(?:[a-f0-9]{40}|ref: refs\/\S+)\trefs\/\S+\/HEAD$/u.test(line))
+    .join("\n");
+  const match = /^ref: refs\/heads\/([^\s]+)\tHEAD\n([a-f0-9]{40})\tHEAD\n?$/u.exec(liveHead);
+  if (result.code !== 0 || result.timedOut || !match ||
+      !BRANCH.test(match[1]!) || !HEAD.test(match[2]!)) {
+    const note = sshFailureNote(result.stderr, agent);
+    return "cannot verify the remote default branch from live HEAD" +
+      (note === undefined ? "" : "\n" + note);
+  }
+  if (match[1]!.toLowerCase() === branch.toLowerCase()) {
+    return "push to the remote default branch is refused";
+  }
+  return undefined;
 }
 
 /** Resolve the agent choice once per call from the injected seam. */
@@ -591,7 +684,7 @@ async function resolveAgent(
 export async function executeRemoteGit(
   args: Record<string, unknown>,
   deps: RemoteGitDeps,
-  options: { maxBytes?: number; timeoutMs?: number } = {},
+  options: { maxBytes?: number; timeoutMs?: number; pushPin?: PushPin } = {},
 ): Promise<string> {
   const planned = parseRemoteGitArguments(args);
   if (planned.error !== undefined) return planned.error;
@@ -603,11 +696,27 @@ export async function executeRemoteGit(
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const timeoutMs = options.timeoutMs ?? REMOTE_GIT_TIMEOUT_MS;
 
-  const target = await resolveRemoteTarget(deps, request, agent, timeoutMs);
+  let target = await resolveRemoteTarget(deps, request, agent, timeoutMs);
   if ("refusal" in target) return `error: ${target.refusal}`;
 
   let res: BoundedResult;
   try {
+    if (request.operation === "push") {
+      const pin = options.pushPin;
+      if (!pin || pin.request.remote !== request.remote || pin.request.endpoint !== request.endpoint ||
+          pin.layout.topLevel !== target.layout.topLevel || !layoutsMatch(pin.layout, target.layout)) {
+        return "error: missing or changed push approval pins";
+      }
+      const refused = await checkRemoteHead(target, request.branch, timeoutMs, agent);
+      if (refused) return `error: ${refused}`;
+
+      // The SSH lookup can outlast a local checkout or remote configuration change.
+      target = await resolveRemoteTarget(deps, request, agent, timeoutMs);
+      if ("refusal" in target) return `error: ${target.refusal}`;
+      if (pin.layout.topLevel !== target.layout.topLevel || !layoutsMatch(pin.layout, target.layout)) {
+        return "error: checkout changed during remote HEAD lookup";
+      }
+    }
     res = await target.run(buildRemoteGitArgv(request, target.url), target.root, timeoutMs);
   } catch (error) {
     return `error: cannot run git: ${pathFreeReason(error)}`;
@@ -619,21 +728,20 @@ export async function executeRemoteGit(
 
 /** The approval prompt's title for one validated call. */
 export function remoteGitApprovalTitle(request: RemoteGitRequest): string {
+  if (request.operation === "push") {
+    return `Remote git push ${request.head} to ${request.remote}/${request.branch} ` +
+      `(${request.endpoint}, host-side SSH, includes a live HEAD check)`;
+  }
   const prune = request.prune ? " --prune" : "";
   return `Remote git ${request.operation} ${request.remote}${prune} ` +
     "(runs host-side git and reaches the network over ssh)";
 }
 
 const DESCRIPTION =
-  "Run one bounded remote git operation host-side over SSH: `ls-remote` " +
-  "(list remote refs) or `fetch` (sync one remote's remote-tracking refs). " +
-  "Arguments are typed: a configured remote name and, for `ls-remote`, " +
-  "optional ref patterns — never flags, a URL or a refspec. `fetch` updates " +
-  "only `refs/remotes/<remote>/*` (no tags, submodules, `FETCH_HEAD` or local " +
-  "branches) and prunes only with `prune: true`. `push` is unavailable; only " +
-  "ssh remotes are reached, and rewrites detected at resolution time are refused. Uses " +
-  "the operator's own SSH credential source; prefer it over shell git. Always " +
-  "asks.";
+  "Host Git over SSH with operator credentials and per-call approval. " +
+  "ls-remote lists refs. fetch syncs only remote-tracking refs. " +
+  "push requires remote, endpoint, branch and head for a same-name push. " +
+  "No force, main, master or remote default branch.";
 
 /** The `remote_git` tool, bound to one turn's workspace and anchors. */
 export function defineRemoteGit(
@@ -660,6 +768,9 @@ export function defineRemoteGit(
       ? {}
       : { resolveSshAuthSock: opts.resolveSshAuthSock }),
   };
+  // Bind the verified layout to this invocation, including concurrent calls
+  // with identical arguments. Denied calls need no retained session state.
+  const pins = new WeakMap<CommandCall, PushPin>();
   return {
     id: "remote_git",
     title: "Run Remote Git Operation (host-side, over ssh)",
@@ -671,29 +782,33 @@ export function defineRemoteGit(
         operation: {
           type: "string",
           enum: [...REMOTE_GIT_OPERATIONS],
-          description: "Which remote operation to run.",
         },
         remote: {
           type: "string",
           pattern: REMOTE_NAME.source,
-          description:
-            "A remote name configured in this repository's git config. " +
-            "Default: origin.",
+          description: "Configured name. Defaults to origin except for push.",
+        },
+        endpoint: {
+          type: "string", redact: true,
+          description: "Push only. Exact configured SSH URL.",
+        },
+        branch: {
+          type: "string", pattern: BRANCH.source,
+          description: "Push only. Current short branch name (max 256).",
+        },
+        head: {
+          type: "string", pattern: HEAD.source,
+          description: "Push only. Full HEAD commit SHA.",
         },
         patterns: {
           type: "array",
           items: { type: "string", pattern: REF_PATTERN.source },
           maxItems: MAX_PATTERNS,
-          description:
-            "For `ls-remote` only: ref patterns to match on the remote, for " +
-            "example refs/heads/* or HEAD. Rejected otherwise.",
+          description: "ls-remote only. Ref patterns such as HEAD or refs/heads/*.",
         },
         prune: {
           type: "boolean",
-          description:
-            "For `fetch` only: delete remote-tracking refs under this " +
-            "remote's namespace that no longer exist on the remote. " +
-            "Default false. Rejected on ls-remote.",
+          description: "fetch only. Prune stale tracking refs (default false).",
         },
       },
       additionalProperties: false,
@@ -725,7 +840,15 @@ export function defineRemoteGit(
         ? "Run Remote Git Operation (host-side, over ssh)"
         : remoteGitApprovalTitle(planned.request);
     },
-    executor: (call) => executeRemoteGit(call.arguments, deps),
+    executor: (call, context) => {
+      const pushPin = pins.get(call);
+      pins.delete(call);
+      if (call.arguments["operation"] === "push" &&
+          (!pushPin || context.authzBasis !== "policy:allow:operator-approved")) {
+        return Promise.resolve("error: push requires explicit per-call approval");
+      }
+      return executeRemoteGit(call.arguments, deps, { pushPin });
+    },
     // Refuse before the approval prompt when the call cannot run: the same
     // resolution the executor does, so an unknown remote, a non-ssh URL, a
     // rewritten endpoint or an untrusted layout raises no prompt.
@@ -736,9 +859,11 @@ export function defineRemoteGit(
       const refusal = configuredAgentRefusal(agent);
       if (refusal !== undefined) return `this remote git call cannot run: ${refusal}`;
       const target = await resolveRemoteTarget(deps, planned.request, agent);
-      return "refusal" in target
-        ? `this remote git call cannot run: ${target.refusal}`
-        : null;
+      if ("refusal" in target) return `this remote git call cannot run: ${target.refusal}`;
+      if (planned.request.operation === "push") {
+        pins.set(call, { request: planned.request, layout: { ...target.layout } });
+      }
+      return null;
     },
   };
 }

@@ -17,14 +17,14 @@ operations (`status`, `diff`, `log`) continue to work.
 Git hooks and helpers retain the native tool's containment and network limits.
 The tool uses the primary workspace, never an added directory.
 On loopback turns, a resolved primary workspace also offers the host-side `remote_git` tool when
-the runtime holds workspace-root anchors: typed `ls-remote` (read remote refs)
-and `fetch` (sync one remote's `refs/remotes/<remote>/*`, no tags, submodules
-or `FETCH_HEAD`, pruning only with `prune: true`) over an SSH remote. It runs
+the runtime holds workspace-root anchors. It offers `ls-remote` (read remote refs),
+`fetch` (sync one remote's `refs/remotes/<remote>/*`, no tags, submodules
+or `FETCH_HEAD`, pruning only with `prune: true`) and [push](#push-approval). It runs
 git on the host, outside Codex's sandbox and isolated `HOME`, so a session can
 reach an SSH remote with the operator's credential source without forwarding
-`SSH_AUTH_SOCK` into Codex. Its arguments are the remote name and, for
-`ls-remote`, ref patterns — never flags, a URL or a refspec; only ssh remotes
-are reached. The tool verifies the trusted git layout and refuses endpoint
+`SSH_AUTH_SOCK` into Codex. It accepts a configured remote name and, for
+`ls-remote`, optional ref patterns. Only SSH remotes are reached.
+The tool verifies the trusted git layout and refuses endpoint
 rewrites by `url.*.insteadOf` detected at resolution time. It pins `core.sshCommand` to
 non-interactive SSH with agent forwarding and connection reuse disabled,
 and every call asks the operator (`ask` under both
@@ -34,7 +34,8 @@ operator's explicit `[remote_git] ssh_auth_sock` /
 tree receives the socket path through `SSH_AUTH_SOCK`. Codex receives neither
 setting. The tool ignores ambient `SSH_AUTH_SOCK`. A configured path that
 does not name a live Unix socket fails the
-call with a message naming the setting. `push` is not offered by this tool.
+call with a message naming the setting.
+
 A command's name is mapped to letters, digits, `_` and `-`; two commands whose
 mapped names collide are both left out.
 The bridge is an MCP server that the runtime hosts on a Unix socket in an
@@ -311,3 +312,39 @@ turn fails with `The Codex runner's ChatGPT sign-in is missing or has expired.
 Sign its home in again with cd prototype && npm run codex-chatgpt-login, then
 retry the turn`. Any other JSON-RPC error the agent returns is reported by its
 code only (`reported that the turn failed (JSON-RPC -32603)`), never its text.
+
+## Push approval
+
+Native and bridged loopback calls use the same `remote_git` command. For
+`operation: "push"`, supply all four arguments below.
+
+| Argument | Required value |
+| --- | --- |
+| `remote` | Configured remote name, even for `origin` |
+| `endpoint` | Exact SSH URL from `remote.<remote>.url`, such as `git@example.org:team/repo.git` |
+| `branch` | Current short branch name, such as `feature/example` |
+| `head` | Current 40-character lowercase SHA-1 commit ID from `git rev-parse HEAD` |
+
+Push accepts SSH endpoints containing only ASCII letters, digits and
+`._@:/~-`. The remote must have a default branch with a commit. Its name
+must use the same restricted branch syntax as the local branch.
+
+The runtime checks the local checkout and destination before prompting.
+Each approval covers one call, including an SSH lookup of the remote's
+symbolic HEAD. After approval it rechecks the layout, branch, commit and
+endpoint both before and after the SSH lookup. It refuses a separate
+`pushurl`, a matching
+`pushInsteadOf` rewrite or a configured remote named after the URL itself. It checks
+the effective URL before pushing. Keep trusted host and repository Git
+configuration stable until the push finishes. Git reads it again when
+starting the push. The tool compares the requested branch with
+`main`, `master` and the live default branch without regard to ASCII case
+and refuses any match. The lookup must identify one symbolic HEAD and its
+commit. Other refs ending in `/HEAD` do not count. Local tracking refs cannot establish
+the default. The lookup and push are separate Git operations. Server-side
+branch protection remains authoritative if the default changes between them.
+
+The destination is always `refs/heads/<branch>`. The tool accepts no
+flags, force options or caller-supplied refspecs. It sends no extra tags or
+submodules. Durable tool events redact the endpoint and the Git result.
+This operation neither runs `publish/*` nor opens a pull request.

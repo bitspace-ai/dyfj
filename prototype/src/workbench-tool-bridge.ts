@@ -736,7 +736,7 @@ export async function bindCodexTurn(
   const git = input.workspaceRoot === undefined
     ? undefined
     : defineGit(input.workspaceRoot, ports);
-  // Host-side remote git (ls-remote, fetch) needs the runtime's workspace-root
+  // Host-side remote git needs the runtime's workspace-root
   // anchors, like the file tools; without them it is simply not offered.
   const remoteGit = input.loopback !== true || input.workspaceRoot === undefined ||
       ports.rootAnchors === undefined
