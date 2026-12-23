@@ -21,7 +21,7 @@
   "dependencies": {
     "@agentclientprotocol/codex-acp": "2.14.1",
     "@agentclientprotocol/sdk": "2.15.0",
-    "@anthropic-ai/sandbox-runtime": "0.0.83",
+    "@anthropic-ai/sandbox-runtime": "0.0.84",
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/server": "2.5.0",
     "mysql2": "3.26.6",
