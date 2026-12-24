@@ -183,12 +183,16 @@ describe("runWorkbenchTurn streaming", () => {
     );
     assert.strictEqual(newlineTransport.requests.length, 0);
 
+    const at = String.fromCharCode(64);
     const setEnv = new MapEnv({ OMLX_API_KEY: "omlx-only-secret" });
     for (
       const badUrl of [
         "http://127.0.0.1:18080/v1",
         "http://[::1]:8000/v1",
         "http://@localhost:8000/v1",
+        `http:///${at}localhost:8000/v1`,
+        `http://\\${at}localhost:8000/v1`,
+        `http://\t/${at}localhost:8000/v1`,
         "http://:@127.0.0.1:8000/v1",
         "http://localhost:8000/v1?extra=1",
         "http://localhost:8000/v1?",
@@ -214,6 +218,34 @@ describe("runWorkbenchTurn streaming", () => {
       );
       assert.strictEqual(blockedTransport.requests.length, 0);
     }
+
+    // Backslash terminates the authority in HTTP URLs, so `@` after `\` is
+    // part of the path, not userinfo in the authority.
+    const backslashPathTransport = new ScriptedHttpTransport([{
+      respond: {
+        body: JSON.stringify({
+          choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+      },
+    }]);
+    await runWorkbenchTurn({
+      systemPrompt: "system",
+      prompt: "hello",
+      routing: { modelId: "omlx-backslash-path" },
+      models: [{
+        ...defaultLocalWorkbenchModels()[0],
+        slug: "omlx-backslash-path",
+        baseUrl: `http://localhost:8000\\v1${at}x`,
+      }],
+      getEnv: (name) => setEnv.get(name),
+      fetchFn: backslashPathTransport.fetch,
+    });
+    backslashPathTransport.assertDone();
+    assert.strictEqual(
+      backslashPathTransport.requests[0].headers.authorization,
+      "Bearer omlx-only-secret",
+    );
 
     for (
       const [provider, baseUrl] of [

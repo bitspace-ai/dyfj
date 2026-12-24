@@ -13,9 +13,11 @@ const allowedLocalProviderHosts = new Set([
 /**
  * Whether a local base URL uses `http:` with a hostname in the allowed
  * loopback hostname set (`localhost`, `127.0.0.1`, `::1`, `[::1]`). When `pin`
- * is given, also requires the parsed hostname to be in `pin.hosts` (intersected
- * with that set), the effective port to equal `pin.port`, no `@` in the
- * authority component, and no `?` or `#` characters in the URL string.
+ * is given, also requires the effective port to equal `pin.port`, the parsed
+ * hostname to be in `pin.hosts` (intersected with that set) when `pin.hosts`
+ * is supplied, no ASCII control characters, no extra slashes or backslashes
+ * after `http://`, no `@` in the authority component (delimited by `/`, `\`,
+ * `?`, or `#`), and no `?` or `#` characters in the URL string.
  */
 export function isAllowedLocalProviderBaseUrl(
   baseUrl: string,
@@ -34,15 +36,22 @@ export function isAllowedLocalProviderBaseUrl(
     if (pin.hosts !== undefined && !pin.hosts.has(host)) {
       return false;
     }
-    const authority = baseUrl.slice("http://".length).split(/[/?#]/, 1)[0];
+    if (/[\x00-\x1f\x7f]/.test(baseUrl)) return false;
+    const trimmed = baseUrl.trim();
+    if (!trimmed.toLowerCase().startsWith("http://")) return false;
+    const afterScheme = trimmed.slice("http://".length);
+    if (afterScheme.startsWith("/") || afterScheme.startsWith("\\")) {
+      return false;
+    }
+    const authority = afterScheme.split(/[/\\?#]/, 1)[0] ?? "";
     if (
       authority.includes("@") ||
       parsed.username !== "" ||
       parsed.password !== "" ||
       parsed.search !== "" ||
       parsed.hash !== "" ||
-      baseUrl.includes("?") ||
-      baseUrl.includes("#")
+      trimmed.includes("?") ||
+      trimmed.includes("#")
     ) {
       return false;
     }
