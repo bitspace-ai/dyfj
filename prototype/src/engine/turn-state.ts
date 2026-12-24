@@ -259,6 +259,7 @@ export interface TurnState {
   turnInputTokens: number;
   turnOutputTokens: number;
   turnCostUsd: number;
+  shadowSpend: { pricedNanoUsd: number; reservedNanoUsd: number };
   /** The basis of `turnCostUsd`; null until a call is recorded. */
   turnCostBasis: CostBasis | null;
   providerCallOrder: number;
@@ -334,6 +335,7 @@ export function newTurnState(
     turnInputTokens: 0,
     turnOutputTokens: 0,
     turnCostUsd: 0,
+    shadowSpend: { pricedNanoUsd: 0, reservedNanoUsd: 0 },
     turnCostBasis: null,
     providerCallOrder: 0,
     stepUsage: [],

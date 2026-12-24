@@ -57,6 +57,15 @@ describe("decisions config: a present table", () => {
     assert.deepStrictEqual([...parsed.hooks], [...DEFAULT_DECISIONS_HOOKS]);
   });
 
+  it("accepts a finite nonnegative per-turn shadow ceiling", () => {
+    for (const value of [0, 0.003]) {
+      assert.equal(parseDecisionsConfig(table({ turn_limit_usd: value }), WHERE)?.turnLimitUsd, value);
+    }
+    for (const value of [-1, Infinity, NaN, "0", false]) {
+      assert.throws(() => parseDecisionsConfig(table({ turn_limit_usd: value }), WHERE), /turn_limit_usd/);
+    }
+  });
+
   it("parses an explicit shadow configuration", () => {
     const parsed = parseDecisionsConfig(
       table({

@@ -553,6 +553,7 @@ function turnReceipt(state: TurnState, ports: NativeTurnPorts): string {
     tier: state.selectedForReceipt?.tier ?? 0,
     routingReason: state.routingReason,
     totalCostUsd: summary.totalCostUsd,
+    shadowSpend: state.shadowSpend,
     sessionCostUsd: session.budget.sessionSpentUsd,
     costBasis: state.turnCostBasis ?? "catalog_estimate",
     totalTokensInput: summary.totalTokensInput,

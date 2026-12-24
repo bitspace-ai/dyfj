@@ -316,6 +316,8 @@ model = "jev-latest"
 timeout_ms = 3000
 # UTF-8 byte ceiling for the state packet, an integer from 1024 through 32768.
 max_state_bytes = 16384
+# Optional shared ceiling in USD per turn. Omit for uncapped shadow calls.
+turn_limit_usd = 0.01
 # Hook points the gate is asked at, from "pre_turn" and "post_tool". At most
 # two entries, counted before duplicates collapse.
 hooks = ["pre_turn", "post_tool"]
@@ -341,13 +343,28 @@ fixed order (`pre_turn`, then `post_tool`) whatever order the file lists.
 The schema has the `decision_evaluated` event type with its store builder
 (`schema/migrations/033_events_decision_evaluated.sql`). On companion turns,
 `pre_turn` runs after the transcript loads and `post_tool` runs after each
-tool step's progress is noted. Each enabled hook asks its built-in questions
+tool step's progress is noted. Each hook with enough budget asks its built-in questions
 in one call and records the outcome as a `decision_evaluated` event. The
 packet carries the active model, transcript token figures, bounded prompt
 and conversation prefixes, and tool-call and failure metadata. Tool messages,
 assistant messages that declare tool calls, and pinned compression summaries
 contribute roles only. The packet shrinks optional fields before serialization
 to stay within `max_state_bytes` as valid JSON, then hashes the JSON it sends.
+
+Both hooks share `turn_limit_usd`, a finite nonnegative amount. Zero skips
+all evaluations. Before dispatch the engine reserves $0.002752512 for the
+[default Jev request limit](https://docs.typesafe.ai/models) of 64k tokens
+(65,536 at the standard $0.042 per million). The adapter does not enable
+long context. A smaller remaining allowance silently skips the hook, with
+no prompt or evaluation event. Positive reported usage replaces the
+reservation at standard rates. Errors and missing or zero usage retain
+the reservation for the rest of the turn.
+
+The receipt shows estimated shadow cost and any outstanding reservation
+separately. Main model totals and turn, session and daily budget checks
+exclude shadow calls so observation cannot change the loop. The ceiling
+resets each turn. It assumes the configured model respects the documented
+request limit and standard price.
 
 Packet preparation and backend failures are recorded by error class and
 the turn continues. The event has no packet digest or byte count if packet

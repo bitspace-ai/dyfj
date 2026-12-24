@@ -8,6 +8,7 @@
  *   model = "jev-latest"
  *   timeout_ms = 3000
  *   max_state_bytes = 16384
+ *   turn_limit_usd = 0.01
  *   hooks = ["pre_turn", "post_tool"]
  *
  * Absent `[decisions]` means null. This module constructs and evaluates no
@@ -18,12 +19,8 @@
  *
  * `mode = "off"` is the explicit disabled form; it parses (so an operator can
  * park the section and keep their other keys) and builds no gate.
- * `mode = "shadow"` is the intended shadow posture: the gate is evaluated and
- * its answers recorded without changing routing. Nothing in this change
- * evaluates or records anything - the modes are configuration only, and the
- * gate backend, the `decision_evaluated` event and the engine hooks land
- * later. Live routing is not a mode in this file: it is later work with its
- * own validation and its own receipt evidence.
+ * In `mode = "shadow"` the engine records evaluations without changing routing.
+ * Both hooks share the optional per-turn ceiling. Zero skips every call.
  *
  * Hook names are validated here, so an unknown hook fails at config load.
  */
@@ -96,6 +93,7 @@ const DECISIONS_KEYS: ReadonlySet<string> = new Set([
   "model",
   "timeout_ms",
   "max_state_bytes",
+  "turn_limit_usd",
   "hooks",
 ]);
 
@@ -107,6 +105,7 @@ export interface DecisionsConfig {
   readonly timeoutMs: number;
   /** UTF-8 byte ceiling for the state packet sent to the decision model. */
   readonly maxStateBytes: number;
+  readonly turnLimitUsd?: number;
   /** Hook points the gate is asked at in the intended gate. Empty enables none. */
   readonly hooks: readonly DecisionHookName[];
 }
@@ -233,7 +232,13 @@ export function parseDecisionsConfig(
       );
     }
   }
+  const turnLimitUsd = values["turn_limit_usd"];
+  if (turnLimitUsd !== undefined &&
+      (typeof turnLimitUsd !== "number" || !Number.isFinite(turnLimitUsd) || turnLimitUsd < 0)) {
+    throw new Error(`config: decisions.turn_limit_usd must be finite and nonnegative in ${configLabel(where)}`);
+  }
   return Object.freeze({
+    ...(turnLimitUsd === undefined ? {} : { turnLimitUsd }),
     mode: readMode(values["mode"], where),
     provider: readProvider(values["provider"], where),
     model: readModel(values["model"], where),

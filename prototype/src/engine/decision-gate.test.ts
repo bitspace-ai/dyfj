@@ -50,6 +50,7 @@ import { createCommandRegistry } from "../tools/mod.ts";
 interface StubGateOptions {
   /** Probability every predicate answer reports. Default 0.5. */
   readonly probability?: number;
+  readonly missingUsage?: boolean;
   /** Make `evaluate` fail with this error instead of answering. */
   readonly failWith?: Error;
   readonly onEvaluate?: (signal: AbortSignal | undefined) => void;
@@ -95,7 +96,7 @@ function stubGate(options: StubGateOptions = {}): DecisionGate & {
         model: "stub-model",
         hookPoint: request.hookPoint,
         answers,
-        usage: { inputTokens: 120, outputTokens: 0, costUsd: 0.00000504 },
+        usage: options.missingUsage ? { inputTokens: 0, outputTokens: 0, costUsd: 0 } : { inputTokens: 120, outputTokens: 0, costUsd: 0.00000504 },
         durationMs: 12,
       };
     },
@@ -532,6 +533,37 @@ test("a turn without a gate writes no decision events", async () => {
   ]);
   const rows = await decisionRows(run, frames);
   assert.equal(rows.length, 0);
+});
+
+test("both shadow hooks share one ceiling that resets each turn", async () => {
+  const gate = stubGate();
+  for (const turnLimitUsd of [0, 0.002752511, 0.002752512, 0.002757552]) {
+    const { error, result, decisionResources } = await loopTurn([
+      toolReply([LIST("a")]),
+      toolReply([LIST("b", "./")]),
+      chatReply({ content: "done exploring" }),
+    ], { gate, gateConfig: { turnLimitUsd } });
+    assert.equal(error, null);
+    assert.equal(result?.text, "done exploring");
+    const count = turnLimitUsd < 0.002752512 ? 0 : turnLimitUsd === 0.002752512 ? 1 : 2;
+    assert.deepEqual(decisionResources, ["pre_turn", "post_tool"].slice(0, count));
+    if (count === 2) assert.match(result!.receipt, /Shadow cost:.*0[.]000010080/);
+    if (!count) assert.doesNotMatch(result!.receipt, /Shadow cost/);
+  }
+  assert.equal(gate.requests.length, 3);
+});
+
+test("unknown shadow charges retain their reservation", async () => {
+  for (const options of [{ failWith: new Error("timeout") }, { missingUsage: true }]) {
+    const gate = stubGate(options);
+    const { result, error } = await loopTurn([
+      toolReply([LIST("a")]),
+      chatReply({ content: "done" }),
+    ], { gate, gateConfig: { turnLimitUsd: 0.003 } });
+    assert.equal(error, null);
+    assert.equal(gate.requests.length, 1);
+    assert.match(result!.receipt, /reserved.*0[.]002752512/);
+  }
 });
 
 test("hooks outside the configured list are not evaluated", async () => {

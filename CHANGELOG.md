@@ -11,6 +11,11 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Shadow evaluation spend (BIT-1077).** Set `turn_limit_usd` in
+  `[decisions]` to cap shadow calls across both hooks per turn. The receipt
+  separates estimated shadow cost and uncertain charges from model spend.
+  When the next call cannot fit, the turn continues without that evaluation.
+
 - **Approve a single SSH branch push (BIT-1091).** Native and bridged
   loopback turns can use `remote_git` to push the checked-out branch at
   its exact HEAD to the same branch name. Each push approval covers one remote,
