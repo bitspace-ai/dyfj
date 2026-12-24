@@ -222,6 +222,14 @@ export interface RecentToolCall {
   outcome: "ok" | "failed" | "refused";
 }
 
+export interface ShadowSpend {
+  pricedNanoUsd: number;
+  reservedNanoUsd: number;
+  skipped: number;
+  minimumNanoUsd?: number;
+  exceededReserve: boolean;
+}
+
 export interface TurnState {
   readonly session: TurnSession;
   readonly audit: TurnAudit;
@@ -259,6 +267,7 @@ export interface TurnState {
   turnInputTokens: number;
   turnOutputTokens: number;
   turnCostUsd: number;
+  shadowSpend: ShadowSpend;
   /** The basis of `turnCostUsd`; null until a call is recorded. */
   turnCostBasis: CostBasis | null;
   providerCallOrder: number;
@@ -334,6 +343,7 @@ export function newTurnState(
     turnInputTokens: 0,
     turnOutputTokens: 0,
     turnCostUsd: 0,
+    shadowSpend: { pricedNanoUsd: 0, reservedNanoUsd: 0, skipped: 0, exceededReserve: false },
     turnCostBasis: null,
     providerCallOrder: 0,
     stepUsage: [],

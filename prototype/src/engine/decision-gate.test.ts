@@ -40,6 +40,7 @@ import {
   PRE_TURN_QUESTION_VERSIONS,
   type DecisionGateServices,
 } from "./decision-gate.ts";
+import { DecisionGateRequestInvalidError, HostedProviderCredentialMissingError, jevUsageCost } from "../providers/mod.ts";
 import { formatSummaryMessage } from "../context/mod.ts";
 import { newTurnState, type TurnSession, type TurnState } from "./turn-state.ts";
 import { BudgetTracker } from "../budget/mod.ts";
@@ -50,6 +51,7 @@ import { createCommandRegistry } from "../tools/mod.ts";
 interface StubGateOptions {
   /** Probability every predicate answer reports. Default 0.5. */
   readonly probability?: number;
+  readonly inputTokens?: number;
   /** Make `evaluate` fail with this error instead of answering. */
   readonly failWith?: Error;
   readonly onEvaluate?: (signal: AbortSignal | undefined) => void;
@@ -95,7 +97,7 @@ function stubGate(options: StubGateOptions = {}): DecisionGate & {
         model: "stub-model",
         hookPoint: request.hookPoint,
         answers,
-        usage: { inputTokens: 120, outputTokens: 0, costUsd: 0.00000504 },
+        usage: jevUsageCost(options.inputTokens ?? 120, 0),
         durationMs: 12,
       };
     },
@@ -532,6 +534,76 @@ test("a turn without a gate writes no decision events", async () => {
   ]);
   const rows = await decisionRows(run, frames);
   assert.equal(rows.length, 0);
+});
+
+test("both shadow hooks share one ceiling that resets each turn", async () => {
+  const gate = stubGate();
+  for (const turnLimitUsd of [0, 0.002752511, 0.002752512, 0.002757552]) {
+    const { error, result, decisionResources } = await loopTurn([
+      toolReply([LIST("a")]),
+      toolReply([LIST("b", "./")]),
+      chatReply({ content: "done exploring" }),
+    ], { gate, gateConfig: { turnLimitUsd } });
+    assert.equal(error, null);
+    assert.equal(result?.text, "done exploring");
+    const count = turnLimitUsd < 0.002752512 ? 0 : turnLimitUsd === 0.002752512 ? 1 : 2;
+    assert.deepEqual(decisionResources, ["pre_turn", "post_tool"].slice(0, count));
+    if (count === 2) assert.match(result!.receipt, /Shadow cost:.*0[.]000010080/);
+    if (!count) assert.doesNotMatch(result!.receipt, /Shadow cost/);
+    assert.ok(result!.receipt.includes(`Shadow hooks skipped: ${3 - count}`));
+    assert.equal(result!.receipt.includes("below one request ($0.002752512)"), turnLimitUsd === 0.002752511);
+  }
+  assert.equal(gate.requests.length, 3);
+});
+
+test("positive limits below one request explain why no shadow calls ran", async () => {
+  const gate = stubGate();
+  const { result } = await loopTurn([chatReply({ content: "done" })], {
+    gate, gateConfig: { turnLimitUsd: 0.002 },
+  });
+  assert.equal(gate.requests.length, 0);
+  assert.ok(result!.receipt.includes("below one request ($0.002752512)"));
+});
+
+test("local gate refusals release the reservation for the next hook", async () => {
+  for (const failWith of [
+    new DecisionGateRequestInvalidError("invalid question"),
+    new HostedProviderCredentialMissingError("jev", "TYPESAFE_API_KEY"),
+  ]) {
+    const gate = stubGate({ failWith });
+    const { result, decisionResources } = await loopTurn([
+      toolReply([LIST("a")]), chatReply({ content: "done" }),
+    ], { gate, gateConfig: { turnLimitUsd: 0.003 } });
+    assert.deepEqual(decisionResources, ["pre_turn", "post_tool"]);
+    assert.doesNotMatch(result!.receipt, /reserved|Shadow hooks skipped/);
+  }
+});
+
+test("charges above the request reserve are visible and stop further capped calls", async () => {
+  for (const turnLimitUsd of [0.002752512, 0.01]) {
+    const gate = stubGate({ inputTokens: 100_000 });
+    const { result, decisionResources } = await loopTurn([
+      toolReply([LIST("a")]), chatReply({ content: "done" }),
+    ], { gate, gateConfig: { turnLimitUsd } });
+    assert.equal(result?.text, "done");
+    assert.deepEqual(decisionResources, ["pre_turn"]);
+    assert.match(result.receipt, /Shadow cost:.*0[.]004200000/);
+    assert.match(result.receipt, /charge exceeded the request reservation/);
+    assert.match(result.receipt, /Shadow hooks skipped: 1/);
+  }
+});
+
+test("unknown shadow charges retain their reservation", async () => {
+  for (const options of [{ failWith: new Error("timeout") }, { inputTokens: 0 }]) {
+    const gate = stubGate(options);
+    const { result, error } = await loopTurn([
+      toolReply([LIST("a")]),
+      chatReply({ content: "done" }),
+    ], { gate, gateConfig: { turnLimitUsd: 0.003 } });
+    assert.equal(error, null);
+    assert.equal(gate.requests.length, 1);
+    assert.match(result!.receipt, /reserved.*0[.]002752512/);
+  }
 });
 
 test("hooks outside the configured list are not evaluated", async () => {

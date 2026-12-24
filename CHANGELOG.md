@@ -11,6 +11,12 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Shadow evaluation spend (BIT-1077).** Set `turn_limit_usd` in
+  `[decisions]` to limit estimated spend across both hooks per turn at
+  Jev’s standard price and documented request size. The receipt separates
+  shadow costs and uncertain charges from model spend, counts skipped hooks
+  and warns if a charge exceeds the reservation. The turn continues.
+
 - **Approve a single SSH branch push (BIT-1091).** Native and bridged
   loopback turns can use `remote_git` to push the checked-out branch at
   its exact HEAD to the same branch name. Each push approval covers one remote,

@@ -10,7 +10,12 @@ import {
   type DecisionHookPoint,
   type DecisionQuestion,
 } from "../contract/mod.ts";
-import type { WorkbenchMessage } from "../providers/mod.ts";
+import {
+  DecisionGateRequestInvalidError,
+  HostedProviderCredentialMissingError,
+  jevUsageCost,
+  type WorkbenchMessage,
+} from "../providers/mod.ts";
 import { generateSpanId, generateULID, sanitizeBoundaryText } from "../kernel/mod.ts";
 import { CONVERSATION_SUMMARY_MARKER } from "../context/mod.ts";
 import { decisionEvaluatedEvent } from "../store/events/builders.ts";
@@ -47,6 +52,11 @@ export interface DecisionStatePacket {
 
 /** The bounded prefix carried for the turn's current user prompt. */
 const PROMPT_PREFIX_BYTES = 4 * 1024;
+
+// Jev's default 64k request context covers state and all questions together.
+// The adapter never enables long context. Integer nanodollars keep exact fits
+// stable across repeated reservations at the standard input rate.
+const CALL_RESERVE = Math.round(jevUsageCost(65_536, 0).costUsd * 1e9);
 /** Number of recent transcript messages sampled for the packet. */
 const RECENT_MESSAGES = 3;
 /** The bounded prefix carried for each recent conversation message. */
@@ -347,6 +357,14 @@ export async function runShadowEvaluation(input: {
 }): Promise<void> {
   const { services, state, store, hookPoint, signal } = input;
   if (signal?.aborted) return;
+  const spend = state.shadowSpend;
+  const ceiling = services.config.turnLimitUsd;
+  const projected = spend.pricedNanoUsd + spend.reservedNanoUsd + CALL_RESERVE;
+  if (ceiling !== undefined && (spend.exceededReserve || projected / 1e9 > ceiling)) {
+    spend.skipped++;
+    if (ceiling > 0 && ceiling < CALL_RESERVE / 1e9) spend.minimumNanoUsd = CALL_RESERVE;
+    return;
+  }
   const questions = hookPoint === "pre_turn"
     ? buildPreTurnQuestions()
     : buildPostToolQuestions();
@@ -365,7 +383,24 @@ export async function runShadowEvaluation(input: {
       conversation: input.conversation,
       ...(input.signals === undefined ? {} : { signals: input.signals }),
     });
-    evaluation = await services.gate.evaluate({ hookPoint, state: packet.state, questions }, signal);
+    // A timeout or missing usage cannot establish that the call was free.
+    spend.reservedNanoUsd += CALL_RESERVE;
+    try {
+      evaluation = await services.gate.evaluate({ hookPoint, state: packet.state, questions }, signal);
+    } catch (error) {
+      // Only these adapter refusals establish that no request was sent.
+      if (error instanceof DecisionGateRequestInvalidError ||
+          error instanceof HostedProviderCredentialMissingError) {
+        spend.reservedNanoUsd -= CALL_RESERVE;
+      }
+      throw error;
+    }
+    const charge = Math.round(evaluation.usage.costUsd * 1e9);
+    if (Number.isSafeInteger(charge) && charge > 0 && evaluation.usage.inputTokens > 0) {
+      spend.pricedNanoUsd += charge;
+      if (charge > CALL_RESERVE) spend.exceededReserve = true;
+      spend.reservedNanoUsd -= CALL_RESERVE;
+    }
     if (
       evaluation.hookPoint !== hookPoint ||
       Object.keys(evaluation.answers).length !== Object.keys(questions).length ||
