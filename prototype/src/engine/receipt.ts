@@ -3,6 +3,7 @@
  * native turn prints and persists. Pure formatting, no I/O.
  */
 
+import type { ShadowSpend } from "./turn-state.ts";
 import type { WorkbenchCallTimings } from "../providers/mod.ts";
 import type {
   AskContextProfile,
@@ -30,7 +31,7 @@ export interface WorkbenchReceiptInput {
   routingReason: string;
   /** This turn's actual spend. */
   totalCostUsd: number;
-  shadowSpend?: { pricedNanoUsd: number; reservedNanoUsd: number };
+  shadowSpend?: ShadowSpend;
   /**
    * The session's actual spend including this turn, as the session envelope
    * counts it. Absent where no session figure applies.
@@ -193,6 +194,15 @@ export function buildWorkbenchReceipt(input: WorkbenchReceiptInput): string {
         (input.shadowSpend.reservedNanoUsd
           ? `, unknown usage reserved $${(input.shadowSpend.reservedNanoUsd / 1e9).toFixed(9)}`
           : "")]
+      : []),
+    ...(input.shadowSpend?.exceededReserve
+      ? ["Shadow warning: a charge exceeded the request reservation."]
+      : []),
+    ...(input.shadowSpend?.skipped
+      ? [`Shadow hooks skipped: ${input.shadowSpend.skipped} (turn limit)`]
+      : []),
+    ...(input.shadowSpend?.minimumNanoUsd
+      ? [`Shadow warning: turn_limit_usd is below one request ($${(input.shadowSpend.minimumNanoUsd / 1e9).toFixed(9)}).`]
       : []),
     ...(input.sessionCostUsd === undefined
       ? []

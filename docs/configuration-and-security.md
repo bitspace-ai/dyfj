@@ -356,15 +356,22 @@ all evaluations. Before dispatch the engine reserves $0.002752512 for the
 [default Jev request limit](https://docs.typesafe.ai/models) of 64k tokens
 (65,536 at the standard $0.042 per million). The adapter does not enable
 long context. A smaller remaining allowance silently skips the hook, with
-no prompt or evaluation event. Positive reported usage replaces the
-reservation at standard rates. Errors and missing or zero usage retain
-the reservation for the rest of the turn.
+no prompt or evaluation event. The receipt counts skipped hooks and
+warns when a positive limit cannot cover even one request.
+
+Packet preparation precedes reservation. A missing credential or an invalid
+request rejected locally releases the reservation. Other gate errors,
+including timeouts, and missing or zero usage retain it for the rest of the
+turn. Positive usage returned by the gate replaces the reservation at
+standard rates before the engine checks whether the answers match.
 
 The receipt shows estimated shadow cost and any outstanding reservation
 separately. Main model totals and turn, session and daily budget checks
-exclude shadow calls so observation cannot change the loop. The ceiling
-resets each turn. It assumes the configured model respects the documented
-request limit and standard price.
+exclude shadow calls, so their cost cannot trigger a budget prompt.
+The ceiling resets each turn and assumes the documented request limit
+and standard price. If a charge exceeds the reservation, the receipt
+flags it and the engine skips further hooks for that turn when a limit
+is configured. The charge already incurred can exceed the limit.
 
 Packet preparation and backend failures are recorded by error class and
 the turn continues. The event has no packet digest or byte count if packet

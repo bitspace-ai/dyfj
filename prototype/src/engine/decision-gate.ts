@@ -10,7 +10,12 @@ import {
   type DecisionHookPoint,
   type DecisionQuestion,
 } from "../contract/mod.ts";
-import { jevUsageCost, type WorkbenchMessage } from "../providers/mod.ts";
+import {
+  DecisionGateRequestInvalidError,
+  HostedProviderCredentialMissingError,
+  jevUsageCost,
+  type WorkbenchMessage,
+} from "../providers/mod.ts";
 import { generateSpanId, generateULID, sanitizeBoundaryText } from "../kernel/mod.ts";
 import { CONVERSATION_SUMMARY_MARKER } from "../context/mod.ts";
 import { decisionEvaluatedEvent } from "../store/events/builders.ts";
@@ -355,7 +360,11 @@ export async function runShadowEvaluation(input: {
   const spend = state.shadowSpend;
   const ceiling = services.config.turnLimitUsd;
   const projected = spend.pricedNanoUsd + spend.reservedNanoUsd + CALL_RESERVE;
-  if (ceiling !== undefined && projected / 1e9 > ceiling) return;
+  if (ceiling !== undefined && (spend.exceededReserve || projected / 1e9 > ceiling)) {
+    spend.skipped++;
+    if (ceiling > 0 && ceiling < CALL_RESERVE / 1e9) spend.minimumNanoUsd = CALL_RESERVE;
+    return;
+  }
   const questions = hookPoint === "pre_turn"
     ? buildPreTurnQuestions()
     : buildPostToolQuestions();
@@ -376,10 +385,20 @@ export async function runShadowEvaluation(input: {
     });
     // A timeout or missing usage cannot establish that the call was free.
     spend.reservedNanoUsd += CALL_RESERVE;
-    evaluation = await services.gate.evaluate({ hookPoint, state: packet.state, questions }, signal);
+    try {
+      evaluation = await services.gate.evaluate({ hookPoint, state: packet.state, questions }, signal);
+    } catch (error) {
+      // Only these adapter refusals establish that no request was sent.
+      if (error instanceof DecisionGateRequestInvalidError ||
+          error instanceof HostedProviderCredentialMissingError) {
+        spend.reservedNanoUsd -= CALL_RESERVE;
+      }
+      throw error;
+    }
     const charge = Math.round(evaluation.usage.costUsd * 1e9);
     if (Number.isSafeInteger(charge) && charge > 0 && evaluation.usage.inputTokens > 0) {
       spend.pricedNanoUsd += charge;
+      if (charge > CALL_RESERVE) spend.exceededReserve = true;
       spend.reservedNanoUsd -= CALL_RESERVE;
     }
     if (
