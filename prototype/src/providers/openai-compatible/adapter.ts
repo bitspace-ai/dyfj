@@ -51,6 +51,7 @@ import {
   openAICompatibleLocalProviders,
   openAIHostedProviderContracts,
   openAIHostedProviders,
+  openAILocalProviderKeyContracts,
 } from "./providers.ts";
 import {
   buildOpenAIChatRequest,
@@ -100,6 +101,31 @@ export const openAICompatibleAdapter: ProviderAdapter = {
     const { model } = request;
     const hostedContract = openAIHostedProviderContracts.get(model.provider);
     if (hostedContract === undefined) {
+      const localContract = openAILocalProviderKeyContracts.get(model.provider);
+      const localApiKey = localContract === undefined
+        ? undefined
+        : io.env.get(localContract.keyEnvVar)?.trim();
+      if (localApiKey) {
+        if (!/^[\x21-\x7e]+$/.test(localApiKey)) {
+          throw new Error(
+            `${localContract!.keyEnvVar} must contain only printable ASCII characters with no whitespace`,
+          );
+        }
+        if (
+          !isAllowedLocalProviderBaseUrl(model.baseUrl, {
+            hosts: localContract!.hosts,
+            port: localContract!.port,
+          })
+        ) {
+          throw new WorkbenchLocalProviderBaseUrlError(
+            model.slug,
+            model.baseUrl,
+          );
+        }
+        return executeOpenAICompatibleTurn(request, io, {
+          authHeader: `Bearer ${localApiKey}`,
+        });
+      }
       return executeOpenAICompatibleTurn(request, io, {});
     }
     const apiKey = io.env.get(hostedContract.keyEnvVar);

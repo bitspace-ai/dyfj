@@ -89,6 +89,7 @@ import { RUNTIME_ENV_GRANTS } from "./runtime-policy.ts";
     assert.strictEqual(secrets.has("OPENAI_API_KEY"), true);
     assert.strictEqual(secrets.has("OPENROUTER_API_KEY"), true);
     assert.strictEqual(secrets.has("GEMINI_API_KEY"), true);
+    assert.strictEqual(secrets.has("OMLX_API_KEY"), true);
     assert.strictEqual(secrets.has("DYFJ_MEMORY_MCP_TOKEN"), true);
     // A plain value key is never a secret pointer.
     assert.strictEqual(secrets.has("DYFJ_MEMORY_MCP_URL"), false);

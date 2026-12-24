@@ -1,7 +1,7 @@
 /**
  * The providers the OpenAI-compatible adapter serves: local servers reached
- * over loopback without a key, and hosted providers pinned to one https host
- * and one bearer-key variable each.
+ * over loopback (optionally with a reviewed bearer-key variable), and hosted
+ * providers pinned to one https host and one bearer-key variable each.
  */
 
 export const openAICompatibleLocalProviders: ReadonlySet<string> = new Set([
@@ -9,6 +9,28 @@ export const openAICompatibleLocalProviders: ReadonlySet<string> = new Set([
   "llama-cpp",
   "ollama",
   "mlx-lm",
+]);
+
+/**
+ * Optional bearer-key contracts for local OpenAI-compatible providers: the env
+ * var read for the bearer token, the allowed parsed hostnames, and the
+ * effective port the token is pinned to. Keeping these static in reviewed code
+ * restricts credential attachment to those parsed hostnames and port. When the
+ * variable is unset or blank after trimming, no Authorization header is sent so
+ * unauthenticated local servers keep working.
+ */
+export const openAILocalProviderKeyContracts: ReadonlyMap<
+  string,
+  { keyEnvVar: string; hosts: ReadonlySet<string>; port: string }
+> = new Map([
+  [
+    "omlx",
+    {
+      keyEnvVar: "OMLX_API_KEY",
+      hosts: new Set(["localhost", "127.0.0.1"]),
+      port: "8000",
+    },
+  ],
 ]);
 /**
  * Hosted OpenAI-compatible providers: the env var each reads its bearer key

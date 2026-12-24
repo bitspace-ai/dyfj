@@ -10,7 +10,17 @@ const allowedLocalProviderHosts = new Set([
   "[::1]",
 ]);
 
-export function isAllowedLocalProviderBaseUrl(baseUrl: string): boolean {
+/**
+ * Whether a local base URL uses `http:` with a hostname in the allowed
+ * loopback hostname set (`localhost`, `127.0.0.1`, `::1`, `[::1]`). When `pin`
+ * is given, also requires the parsed hostname to be in `pin.hosts` (intersected
+ * with that set), the effective port to equal `pin.port`, no `@` in the
+ * authority component, and no `?` or `#` characters in the URL string.
+ */
+export function isAllowedLocalProviderBaseUrl(
+  baseUrl: string,
+  pin?: { port: string; hosts?: ReadonlySet<string> },
+): boolean {
   let parsed: URL;
   try {
     parsed = new URL(baseUrl);
@@ -18,7 +28,28 @@ export function isAllowedLocalProviderBaseUrl(baseUrl: string): boolean {
     return false;
   }
   if (parsed.protocol !== "http:") return false;
-  return allowedLocalProviderHosts.has(parsed.hostname.toLowerCase());
+  const host = parsed.hostname.toLowerCase();
+  if (!allowedLocalProviderHosts.has(host)) return false;
+  if (pin !== undefined) {
+    if (pin.hosts !== undefined && !pin.hosts.has(host)) {
+      return false;
+    }
+    const authority = baseUrl.slice("http://".length).split(/[/?#]/, 1)[0];
+    if (
+      authority.includes("@") ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.search !== "" ||
+      parsed.hash !== "" ||
+      baseUrl.includes("?") ||
+      baseUrl.includes("#")
+    ) {
+      return false;
+    }
+    const port = parsed.port || "80";
+    if (port !== pin.port) return false;
+  }
+  return true;
 }
 
 /**
