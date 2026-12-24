@@ -81,6 +81,7 @@ describe("runWorkbenchTurn streaming", () => {
       prompt: "hello",
       routing: { modelId: "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit" },
       models: defaultLocalWorkbenchModels(),
+      getEnv: () => undefined,
       fetchFn: transport.fetch,
     });
 
@@ -309,6 +310,7 @@ describe("runWorkbenchTurn streaming", () => {
       prompt: "hello",
       routing: { modelId: "mlx-community--Qwen3-Coder-30B-A3B-Instruct-8bit" },
       models: defaultLocalWorkbenchModels(),
+      getEnv: () => undefined,
       fetchFn: transport.fetch,
     });
     transport.assertDone();

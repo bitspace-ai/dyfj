@@ -1,8 +1,9 @@
 /**
  * The OpenAI-compatible adapter: chat/completions over SSE or JSON, for local
- * loopback servers (no key) and hosted providers pinned to their https host
- * and bearer key. It is the one adapter that streams tool calls and recovers
- * tool calls a model leaked as text markup.
+ * loopback servers (with optional pinned bearer auth for oMLX) and hosted
+ * providers pinned to their https host and bearer key. It is the one adapter
+ * that streams tool calls and recovers tool calls a model leaked as text
+ * markup.
  */
 import { DomainError } from "../../contract/mod.ts";
 import {
@@ -120,6 +121,7 @@ export const openAICompatibleAdapter: ProviderAdapter = {
           throw new WorkbenchLocalProviderBaseUrlError(
             model.slug,
             model.baseUrl,
+            "does not match the pinned local endpoint for authenticated requests",
           );
         }
         return executeOpenAICompatibleTurn(request, io, {
@@ -221,8 +223,8 @@ function requestEffort(request: ProviderTurnRequest) {
 
 /**
  * Execute one OpenAI-compatible chat/completions turn. Shared by the local
- * provider path (no auth) and the hosted OpenAI path (bearer key). The caller
- * has already validated the base URL and provider.
+ * provider path (optional bearer key) and the hosted OpenAI path (bearer key).
+ * The caller has already validated the base URL and provider.
  */
 async function executeOpenAICompatibleTurn(
   request: ProviderTurnRequest,
