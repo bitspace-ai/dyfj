@@ -716,9 +716,9 @@ describe("the srt sandbox (BIT-662 acceptance)", { skip }, () => {
         const strictLoopback = await bash(
           `${shellQuote(process.execPath)} -e ${
             shellQuote(
-              `const net = require("node:net"); const s = net.connect(${listener.port}, "127.0.0.1", () => { console.error("STRICT_CONNECTED"); s.end(); process.exit(3); }); s.on("error", (e) => { console.error("STRICT_LOOPBACK_DENIED:" + e.code); process.exit(0); });`,
+              'const net = require("node:net"); const s = net.connect(Number(process.argv[1]), "127.0.0.1", () => { console.error("STRICT_CONNECTED"); s.end(); process.exit(3); }); s.on("error", (e) => { console.error("STRICT_LOOPBACK_DENIED:" + e.code); process.exit(0); });',
             )
-          }`,
+          } ${shellQuote(String(listener.port))}`,
         );
         assert.match(strictLoopback, /STRICT_LOOPBACK_DENIED:(EPERM|EACCES)/);
         const strictPty = await bash(
@@ -758,11 +758,9 @@ except OSError as e:
         const unixConnectOut = await bashLoopback(
           `${shellQuote(process.execPath)} -e ${
             shellQuote(
-              `const net = require("node:net"); const s = net.connect(${
-                JSON.stringify(sockPath)
-              }, () => { console.error("UNIX_CONNECTED"); s.end(); process.exit(3); }); s.on("error", (e) => { console.error("UNIX_DENIED:" + e.code); process.exit(0); });`,
+              'const net = require("node:net"); const s = net.connect(process.argv[1], () => { console.error("UNIX_CONNECTED"); s.end(); process.exit(3); }); s.on("error", (e) => { console.error("UNIX_DENIED:" + e.code); process.exit(0); });',
             )
-          }`,
+          } ${shellQuote(sockPath)}`,
         );
         assert.equal(unixConnectOut.code, 0, unixConnectOut.stderr);
         assert.match(unixConnectOut.stderr, /UNIX_DENIED:(EPERM|EACCES)/);
@@ -774,11 +772,9 @@ except OSError as e:
         const unixBindOut = await bashLoopback(
           `${shellQuote(process.execPath)} -e ${
             shellQuote(
-              `const net = require("node:net"); const srv = net.createServer(); srv.on("error", (e) => { console.error("UNIX_BIND_DENIED:" + e.code); process.exit(0); }); srv.listen(${
-                JSON.stringify(bindSockPath)
-              }, () => { console.error("UNIX_BOUND"); srv.close(); process.exit(3); });`,
+              'const net = require("node:net"); const srv = net.createServer(); srv.on("error", (e) => { console.error("UNIX_BIND_DENIED:" + e.code); process.exit(0); }); srv.listen(process.argv[1], () => { console.error("UNIX_BOUND"); srv.close(); process.exit(3); });',
             )
-          }`,
+          } ${shellQuote(bindSockPath)}`,
         );
         assert.equal(unixBindOut.code, 0, unixBindOut.stderr);
         assert.match(unixBindOut.stderr, /UNIX_BIND_DENIED:(EPERM|EACCES)/);
