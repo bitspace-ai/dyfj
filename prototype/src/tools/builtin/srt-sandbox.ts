@@ -74,11 +74,23 @@ export interface SandboxRun {
   stdin?: string;
   signal?: AbortSignal;
   onOutput?: (chunk: Uint8Array) => void;
+  /**
+   * Allow loopback TCP (bind, inbound, and localhost outbound) and
+   * pseudo-terminals for this wrapped command only, keeping filesystem,
+   * credential denyRead, non-loopback outbound network allowlist and Unix
+   * socket blocks enforced (BIT-1112).
+   */
+  loopbackAndPty?: boolean;
 }
 
 /** The sandbox port the tools receive from the composition root. */
 export interface CommandSandbox {
   readonly status: SandboxStatus;
+  /**
+   * True when this active sandbox supports per-command `sandbox: "loopback-pty"`
+   * (macOS Seatbelt with `srt.updateConfig`, BIT-1112).
+   */
+  readonly supportsLoopbackPty?: boolean;
   /** The policy for a workspace, as the next run there would get it. */
   policy(root: string): Promise<WorkspacePolicy>;
   /**
@@ -131,6 +143,7 @@ export interface SrtLibrary {
   isSupportedPlatform(): boolean;
   checkDependencies(): { errors: string[] };
   initialize(config: SandboxRuntimeConfig): Promise<void>;
+  updateConfig?(config: SandboxRuntimeConfig): void;
   wrapWithSandbox(
     command: string,
     binShell: string,
@@ -156,6 +169,12 @@ const srtLibrary: SrtLibrary = {
   isSupportedPlatform: () => SandboxManager.isSupportedPlatform(),
   checkDependencies: () => SandboxManager.checkDependencies(),
   initialize: (config) => SandboxManager.initialize(config),
+  ...(typeof SandboxManager.updateConfig === "function"
+    ? {
+      updateConfig: (config: SandboxRuntimeConfig) =>
+        SandboxManager.updateConfig(config),
+    }
+    : {}),
   wrapWithSandbox: (command, binShell, custom, abortSignal, options) =>
     SandboxManager.wrapWithSandbox(
       command,
@@ -218,6 +237,8 @@ export interface BootOptions {
   readLayout?: GitLayoutReader;
   /** srt's scratch directory; tests point it elsewhere only to check the ownership refusal. */
   scratchDir?: string;
+  /** Platform override for unit tests; defaults to `process.platform`. */
+  platform?: NodeJS.Platform;
 }
 
 /**
@@ -237,10 +258,233 @@ export function ensureScratchDir(dir: string): void {
   }
 }
 
+interface WrapLockState {
+  queue: Promise<void>;
+  poisoned?: Error;
+  baseConfig?: SandboxRuntimeConfig;
+}
+
+// Keyed by SrtLibrary object identity so multiple createSandbox instances
+// sharing the same library (such as the process-singleton SandboxManager)
+// serialize config toggles, restore that library's initialized config, and
+// share poison state.
+const wrapLocks = new WeakMap<SrtLibrary, WrapLockState>();
+
+function getWrapLock(srt: SrtLibrary): WrapLockState {
+  let state = wrapLocks.get(srt);
+  if (state === undefined) {
+    state = { queue: Promise.resolve() };
+    wrapLocks.set(srt, state);
+  }
+  return state;
+}
+
+class WrapTimeoutError extends Error {}
+
+const RESTORE_POISON = new Error("sandbox config restoration failed");
+const ABANDONED_POISON = new Error("sandbox wrap abandoned while still pending");
+const TIMEOUT_POISON = new Error("timed out wrapping sandbox command");
+
+function remainingBudgetMs(deadlineAt: number, fallbackMs: number): number {
+  if (!Number.isFinite(deadlineAt)) return fallbackMs;
+  return deadlineAt - Date.now();
+}
+
+async function waitWithAbortAndTimeout<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  timeoutError: Error,
+): Promise<T> {
+  signal?.throwIfAborted();
+  if (Number.isFinite(timeoutMs) && timeoutMs <= 0) {
+    throw timeoutError;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const waiters: Promise<T>[] = [promise];
+  if (signal !== undefined) {
+    waiters.push(
+      new Promise<T>((_resolve, reject) => {
+        onAbort = () =>
+          reject(signal.reason ?? new Error("sandbox wrap aborted"));
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    );
+  }
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    waiters.push(
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => reject(timeoutError), timeoutMs);
+      }),
+    );
+  }
+  try {
+    return await Promise.race(waiters);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (signal !== undefined && onAbort !== undefined) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
+function assertNotPoisoned(state: WrapLockState): void {
+  if (state.poisoned !== undefined) {
+    throw new Error(
+      `sandbox wrap lock poisoned; refusing further commands (${state.poisoned.message})`,
+    );
+  }
+}
+
+/**
+ * Serializes `wrapWithSandbox` calls per `SrtLibrary` object so temporarily
+ * toggling `allowLocalBinding` does not overlap another wrap on that library,
+ * observes timeout and caller-supplied `AbortSignal` while queued, and poisons
+ * the library fail-closed if restoring config throws or if an abort/timeout
+ * leaves an active wrap unresolved.
+ */
+async function withSrtWrapLock<T>(
+  srt: SrtLibrary,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const state = getWrapLock(srt);
+  assertNotPoisoned(state);
+  const previous = state.queue;
+  let release!: () => void;
+  state.queue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    await waitWithAbortAndTimeout(
+      previous,
+      signal,
+      timeoutMs,
+      new WrapTimeoutError("timed out waiting for sandbox wrap lock"),
+    );
+  } catch (error) {
+    void previous.finally(release);
+    throw error;
+  }
+  try {
+    assertNotPoisoned(state);
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+async function wrapWithOptionalLoopbackPty(
+  srt: SrtLibrary,
+  baseConfig: SandboxRuntimeConfig,
+  command: string,
+  filesystem: WorkspacePolicy["filesystem"],
+  loopbackAndPty: boolean,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  commandId: string | undefined,
+): Promise<string> {
+  const state = getWrapLock(srt);
+  const restoreConfig = state.baseConfig ?? baseConfig;
+  const opts = commandId === undefined ? undefined : { commandId };
+  const runWrap = async (
+    custom: Partial<SandboxRuntimeConfig>,
+  ): Promise<string> => {
+    signal?.throwIfAborted();
+    if (Number.isFinite(timeoutMs) && timeoutMs <= 0) {
+      throw new WrapTimeoutError("timed out before wrapping sandbox command");
+    }
+    let settled = false;
+    const rawWrap = Promise.resolve().then(() =>
+      srt.wrapWithSandbox(command, "bash", custom, signal, opts)
+    );
+    void rawWrap.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    try {
+      return await waitWithAbortAndTimeout(
+        rawWrap,
+        signal,
+        timeoutMs,
+        new WrapTimeoutError("timed out wrapping sandbox command"),
+      );
+    } catch (err) {
+      if (!settled) {
+        // Assign a fixed content-free poison immediately before inspecting
+        // `err`, so an unusual thrown object can never bypass poisoning.
+        state.poisoned = ABANDONED_POISON;
+        try {
+          if (err instanceof WrapTimeoutError) {
+            state.poisoned = TIMEOUT_POISON;
+          }
+        } catch {
+          // Keep ABANDONED_POISON.
+        }
+        void rawWrap.then(
+          () => {
+            try {
+              srt.cleanupAfterCommand();
+            } catch {
+              // Late cleanup is best-effort on an abandoned wrap.
+            }
+          },
+          () => {},
+        );
+      }
+      throw err;
+    }
+  };
+  if (!loopbackAndPty) {
+    return await runWrap({ filesystem });
+  }
+  let wrappedResult: string | undefined;
+  let primaryError: unknown;
+  let hasPrimaryError = false;
+  try {
+    srt.updateConfig!({
+      ...restoreConfig,
+      network: { ...restoreConfig.network, allowLocalBinding: true },
+    });
+    wrappedResult = await runWrap({ filesystem, allowPty: true });
+  } catch (err) {
+    primaryError = err;
+    hasPrimaryError = true;
+  }
+  try {
+    srt.updateConfig!(restoreConfig);
+  } catch (restoreError) {
+    // Assign the fixed content-free poison error before touching anything
+    // else so no secondary conversion error can bypass poisoning.
+    state.poisoned = RESTORE_POISON;
+    if (wrappedResult !== undefined) {
+      try {
+        srt.cleanupAfterCommand();
+      } catch {
+        // Keep the restoration failure as the surfaced error.
+      }
+    }
+    if (!hasPrimaryError) throw restoreError;
+  }
+  if (hasPrimaryError) throw primaryError;
+  return wrappedResult!;
+}
+
 function createSandbox(
   srt: SrtLibrary,
   options: BootOptions,
   baseEnv: Record<string, string>,
+  baseConfig: SandboxRuntimeConfig,
 ): CommandSandbox {
   // The git layout (git directories and session branch) is pinned per
   // workspace, from the first time this runtime compiles a policy there,
@@ -294,45 +538,81 @@ function createSandbox(
   };
   /** An unguessable per-command attribution key, as srt requires. */
   const commandId = () => randomBytes(16).toString("base64url");
+  const platform = options.platform ?? process.platform;
   const runShell = async (
     command: string,
     run: SandboxRun,
   ): Promise<BoundedResult> => {
+    const loopbackAndPty = run.loopbackAndPty === true;
+    if (loopbackAndPty) {
+      if (platform !== "darwin") {
+        throw new Error(
+          "sandbox loopback-pty is currently supported on macOS only",
+        );
+      }
+      if (srt.updateConfig === undefined) {
+        throw new Error("sandbox backend does not support loopback-pty");
+      }
+    }
+    const deadlineAt = Number.isFinite(run.timeoutMs) && run.timeoutMs > 0
+      ? Date.now() + run.timeoutMs
+      : Number.POSITIVE_INFINITY;
     const { filesystem } = await policy(run.root);
     const extraDomains = options.allowDomainsFor === undefined
       ? []
       : await options.allowDomainsFor(run.root).catch(() => []);
     const id = extraDomains.length === 0 ? undefined : commandId();
-    if (id !== undefined) {
-      srt.registerCommandNetworkLists(id, { allowedDomains: [...extraDomains] });
-    }
+    let registered = false;
     let wrapped: string;
     try {
-      wrapped = await srt.wrapWithSandbox(
-        command,
-        "bash",
-        { filesystem },
-        undefined,
-        id === undefined ? undefined : { commandId: id },
+      wrapped = await withSrtWrapLock(
+        srt,
+        run.signal,
+        remainingBudgetMs(deadlineAt, run.timeoutMs),
+        async () => {
+          if (id !== undefined) {
+            registered = true;
+            srt.registerCommandNetworkLists(id, {
+              allowedDomains: [...extraDomains],
+            });
+          }
+          return await wrapWithOptionalLoopbackPty(
+            srt,
+            baseConfig,
+            command,
+            filesystem,
+            loopbackAndPty,
+            run.signal,
+            remainingBudgetMs(deadlineAt, run.timeoutMs),
+            id,
+          );
+        },
       );
     } catch (error) {
-      if (id !== undefined) srt.unregisterCommandNetworkLists(id);
+      if (registered && id !== undefined) srt.unregisterCommandNetworkLists(id);
       throw error;
     }
     // srt returns the command unchanged when it has no restriction to
     // apply. Every policy here has some, so an unchanged command means the
     // sandbox did not engage: refuse rather than run it bare.
     if (wrapped === command) {
-      if (id !== undefined) srt.unregisterCommandNetworkLists(id);
+      if (registered && id !== undefined) srt.unregisterCommandNetworkLists(id);
+      srt.cleanupAfterCommand();
       throw new Error("the sandbox did not wrap the command; refusing to run it");
     }
     try {
+      const execTimeoutMs = Number.isFinite(deadlineAt)
+        ? deadlineAt - Date.now()
+        : run.timeoutMs;
+      if (Number.isFinite(deadlineAt) && execTimeoutMs <= 0) {
+        throw new WrapTimeoutError("timed out before executing sandbox command");
+      }
       return await runBounded({
         command: "bash",
         args: ["-c", wrapped],
         cwd: run.cwd,
         env: run.env,
-        timeoutMs: run.timeoutMs,
+        timeoutMs: execTimeoutMs,
         signal: run.signal,
         onOutput: run.onOutput,
         ...(run.stdin === undefined ? {} : { stdin: run.stdin }),
@@ -340,12 +620,13 @@ function createSandbox(
     } finally {
       // Unregister before cleanup: a registration that outlives its command
       // keeps its id worth presenting.
-      if (id !== undefined) srt.unregisterCommandNetworkLists(id);
+      if (registered && id !== undefined) srt.unregisterCommandNetworkLists(id);
       srt.cleanupAfterCommand();
     }
   };
   return {
     status: { state: "on", backend: SRT_BACKEND },
+    supportsLoopbackPty: platform === "darwin" && srt.updateConfig !== undefined,
     policy,
     runShell,
     runArgv: (argv, run) => runShell(argv.map(shellQuote).join(" "), run),
@@ -448,6 +729,14 @@ export async function bootSandbox(
   const env = options.env ?? processEnv;
   if (sandboxSwitchedOff(env)) return offSandbox("DYFJ_SANDBOX=off");
   const srt = options.srt ?? srtLibrary;
+  const baseConfig: SandboxRuntimeConfig = {
+    network: sandboxNetwork(options.allowDomains ?? []),
+    filesystem: {
+      denyRead: [],
+      allowWrite: [],
+      denyWrite: [],
+    },
+  };
   try {
     if (!srt.isSupportedPlatform()) {
       return offSandbox(`unsupported platform (${process.platform})`);
@@ -457,14 +746,8 @@ export async function bootSandbox(
       return offSandbox(`missing dependencies: ${deps.errors.join("; ")}`);
     }
     ensureScratchDir(options.scratchDir ?? SRT_SCRATCH_DIR);
-    await srt.initialize({
-      network: sandboxNetwork(options.allowDomains ?? []),
-      filesystem: {
-        denyRead: [],
-        allowWrite: [],
-        denyWrite: [],
-      },
-    });
+    await srt.initialize(baseConfig);
+    getWrapLock(srt).baseConfig = baseConfig;
   } catch (error) {
     // initialize may have opened its proxies before it failed.
     await srt.reset().catch(() => {});
@@ -478,6 +761,7 @@ export async function bootSandbox(
     srt,
     { ...options, denyRead: [...(options.denyRead ?? []), runtimeDir] },
     baseEnv,
+    baseConfig,
   );
   const failure = await probeSandbox(sandbox, baseEnv, options.listenProbe)
     .catch((error) => `the probe could not run: ${(error as Error).message}`);

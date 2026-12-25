@@ -306,7 +306,16 @@ plan (`specs/README.md`, decision D29).
   call allowed by itself, and a rule that reads an argument may only tighten a
   decision, never loosen it, except for the read-only `bash` allowlist declared
   above. `dispatch/send`'s `child` argument is the first such declaration;
-  configured MCP write tools may declare their own.
+  configured MCP write tools may declare their own. On the macOS `srt`
+  sandboxed route, `bash`'s `sandbox: "loopback-pty"` argument likewise only
+  tightens an ordinary sandboxed allow into an `ask` or `deny` (refused off
+  loopback, on unsupported platforms/backends, when unattested, or with
+  `unsandboxed: true`); under the `operator` posture with session grants
+  active, answering `s` scopes the session grant to `["sandbox"]` across
+  commands, working directories, and timeouts within that session and sandbox
+  backend only when the client acknowledges displaying `grantDescription`
+  (`grantDescriptionDisplayed: true`), while `strict` keeps exact-command
+  matching.
 - **Decision records.** Every permission decision, whichever path makes it, is
   written as one `policy_decision` event: what was asked, what decided it,
   whether the operator was asked and what they answered. A model's judgment may
@@ -653,6 +662,10 @@ Reserved space for new questions as they accumulate.
 
 Document revisions only (code and behavior changes live in [CHANGELOG.md](CHANGELOG.md)). The complete history from 2026-04-26 onward is in [docs/revision-history.md](docs/revision-history.md).
 
+- 2026-12-25 - Section 1 documents macOS `srt` `bash` `sandbox: "loopback-pty"`
+  tightening and its `operator`-posture capability-scoped session grant
+  (requiring client `grantDescriptionDisplayed: true` acknowledgment) vs
+  `strict` exact-command scoping (BIT-1112).
 - 2026-12-21 - Section 1 distinguishes the milestone from the optional
   operator-approved SSH push through `remote_git` (BIT-1091).
 - 2026-12-14 - Section 1's decision-record runtime status now records every

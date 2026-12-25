@@ -29,7 +29,11 @@ import type {
   ContainmentVerdict,
   SessionGrants,
 } from "./definition.ts";
-import { type CommandPolicyContext, UNSANDBOXED_ASK_BASIS } from "./policy.ts";
+import {
+  type CommandPolicyContext,
+  SANDBOX_CAPABILITY_ASK_BASIS,
+  UNSANDBOXED_ASK_BASIS,
+} from "./policy.ts";
 import {
   argumentsDigest,
   authorityForBasis,
@@ -358,11 +362,19 @@ export function planToolCallDecision(
   // has always been built from it. A registry that answers a lookup with a
   // command carrying another id (an alias, a projection) must not let a grant
   // recorded for one id cover the other.
+  const capabilityGrantScope =
+    policy.authzBasis === SANDBOX_CAPABILITY_ASK_BASIS &&
+    policyContext.permissionLevel === "operator";
+  const grantArgs = optedIn
+    ? undefined
+    : capabilityGrantScope
+    ? ["sandbox"] as readonly string[]
+    : command.grantArguments;
   const rendered = grants === undefined || scope === null
     ? undefined
     : renderGrant(
       call,
-      optedIn ? undefined : command.grantArguments,
+      grantArgs,
       optedIn,
       scope,
     );

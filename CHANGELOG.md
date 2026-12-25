@@ -11,6 +11,30 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Session-grantable `sandbox: "loopback-pty"` mode on `bash` (BIT-1112).**
+  On macOS when `srt` is active and exposes `updateConfig`, `bash` advertises
+  and accepts `sandbox: "loopback-pty"` to run a command inside Seatbelt with
+  `network.allowLocalBinding: true` and `allowPty: true` while keeping
+  filesystem write/read limits, credential `deny_read`, non-loopback outbound
+  domain allowlists, and Unix socket blocks enforced (loopback TCP reaches
+  `localhost`/`127.0.0.1` ports on the host). `srt-sandbox.ts` serializes
+  `wrapWithSandbox` per `SrtLibrary` around the temporary `updateConfig`
+  toggle, observes timeout and any caller-supplied `AbortSignal` while queued,
+  restores the initialized config for that library after each wrap, and poisons
+  the library lock fail-closed if restoration throws or if an abort/timeout
+  leaves an active wrap unresolved. Calls using `sandbox: "loopback-pty"` fail
+  closed off loopback, on unsupported platforms/backends, when the sandbox is
+  unattested, or when combined with `unsandboxed: true`, and otherwise ask on
+  loopback when no prior session grant matches. Under the `operator` posture
+  with session grants active, `s` records an in-memory per-session grant keyed
+  by `["bash", { "sandbox": "loopback-pty" }, "sandboxed:<backend>"]` (isolated
+  per session id) only when the client confirms displaying `grantDescription`
+  (`grantDescriptionDisplayed: true`); older clients without that confirmation
+  authorize only the single call. Under `strict`, `s` stays exact-command
+  scoped; valid `unsandboxed: true` calls reaching approval remain
+  non-grantable and ask on loopback each time. Both REPLs render optional
+  `grantDescription` text on ordinary grantable prompts and display complete
+  `loopback-pty` commands without truncation.
 - **Optional bearer authentication for local oMLX (BIT-1114).** Declared
   `OMLX_API_KEY` as an engine secret pointer (resolvable via
   `[secrets.pointers]` in `~/.dyfj/config.toml` or the environment) and added

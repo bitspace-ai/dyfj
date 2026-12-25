@@ -160,6 +160,18 @@ export interface Containment {
    * is refused off loopback (`tools/policy.ts`).
    */
   escapesSandbox?(call: CommandCall): boolean;
+  /**
+   * Returns a widened sandbox capability name (such as `"loopback-pty"`,
+   * BIT-1112) when a call asks to run inside the OS sandbox with an extra
+   * capability beyond the default profile. Like `escapesSandbox`, this only
+   * turns an allow into a prompt (grantable for the session) or a refusal.
+   */
+  sandboxCapability?(call: CommandCall): string | undefined;
+  /**
+   * True when the active sandbox supports the named widened capability on
+   * this host/platform (BIT-1112). Absent or false fails closed in policy.
+   */
+  supportsSandboxCapability?(capability: string): boolean;
 }
 
 export interface CommandDefinition<TResult = unknown> {
@@ -193,10 +205,10 @@ export interface CommandDefinition<TResult = unknown> {
    */
   containment?: Containment;
   /**
-   * The approval prompt may offer "allow this exact call for the rest of the
-   * session" (BIT-707). The grant matches the command id and every argument
-   * (or `grantArguments` when set) exactly, lives in the runtime's memory for
-   * that session only, and is never persisted.
+   * The approval prompt may offer a session grant (BIT-707). By default the
+   * grant matches the command id and every argument (or `grantArguments` when
+   * set, or `["sandbox"]` for a widened sandbox capability under the operator
+   * posture, BIT-1112) and is held in memory per session id.
    */
   grantable?: boolean;
   /** Modes eligible for an explicit operator opt-in to session grants. */
@@ -206,9 +218,20 @@ export interface CommandDefinition<TResult = unknown> {
   /**
    * Argument names that scope a session grant on a `grantable` command
    * (for example `["child"]` on `dispatch/send`, BIT-907). When absent, a
-   * session grant matches every argument on the call.
+   * session grant matches every argument on the call unless policy narrows a
+   * widened sandbox capability grant (`["sandbox"]` under `operator`, BIT-1112).
    */
   grantArguments?: readonly string[];
+  /**
+   * Custom description of what answering `s` (session grant) covers for a
+   * call whose session grant is wider than an exact-command match (BIT-1112).
+   * Absent or returning `undefined`, the REPL displays its default
+   * exact-command wording.
+   */
+  grantDescription?: (
+    call: CommandCall,
+    context?: { readonly permissionLevel?: string },
+  ) => string | undefined;
   /**
    * Projects or enriches the arguments sent to the approval prompt when policy
    * decides `ask` (BIT-907). Called only after `precheck` passes and no session
@@ -353,15 +376,29 @@ export interface ToolApprovalRequest {
   callId: string;
   title: string;
   arguments: Record<string, unknown>;
-  /** The operator may answer "allow this exact call for the rest of the session". */
+  /**
+   * True when the runtime offers a session grant (`s`) on this prompt
+   * (BIT-707). When `grantDescription` is absent, the REPL displays its
+   * default wording; when present, `grantDescription` states the custom
+   * session scope (BIT-1112).
+   */
   grantable?: boolean;
+  /** Optional custom description for what `s` (session grant) covers. */
+  grantDescription?: string;
 }
 
 export interface ToolApprovalVerdict {
   decision: "approve" | "deny";
   reason?: string;
-  /** On an approval: also allow this exact call for the rest of the session. */
+  /** On an approval: also allow this call (or declared session scope) for the rest of the session. */
   scope?: "session";
+  /**
+   * True when the client confirmed rendering `ToolApprovalRequest.grantDescription`
+   * before returning `scope: "session"` (BIT-1112). Older clients omit this,
+   * keeping widened-scope prompts single-use instead of silently granting more
+   * than the prompt described.
+   */
+  grantDescriptionDisplayed?: boolean;
   /**
    * Who gave the answer, for the decision record: `"operator"` when a person
    * answered, `"policy"` when the approver was unavailable and denied. Absent

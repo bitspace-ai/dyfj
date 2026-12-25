@@ -63,10 +63,14 @@ pub enum Verdict {
         decision: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
-        /// `session` on an approval that also allows this exact call for the
-        /// rest of the session.
+        /// `session` on an approval that also allows this call (or the
+        /// displayed custom grant scope) for the rest of the session.
         #[serde(skip_serializing_if = "Option::is_none")]
         scope: Option<&'static str>,
+        /// Set when the client displayed a custom `grantDescription` before
+        /// accepting `scope: "session"` (BIT-1112).
+        #[serde(rename = "grantDescriptionDisplayed", skip_serializing_if = "Option::is_none")]
+        grant_description_displayed: Option<bool>,
     },
     Select {
         decision: &'static str,
@@ -77,19 +81,48 @@ pub enum Verdict {
 
 impl Verdict {
     pub fn approve() -> Self {
-        Verdict::Decision { decision: "approve", reason: None, scope: None }
+        Verdict::Decision {
+            decision: "approve",
+            reason: None,
+            scope: None,
+            grant_description_displayed: None,
+        }
     }
     /// Approve, and allow this exact call for the rest of the session.
     pub fn approve_for_session() -> Self {
-        Verdict::Decision { decision: "approve", reason: None, scope: Some("session") }
+        Verdict::Decision {
+            decision: "approve",
+            reason: None,
+            scope: Some("session"),
+            grant_description_displayed: None,
+        }
+    }
+    /// Approve for the session after rendering a custom `grantDescription`.
+    pub fn approve_for_session_with_description() -> Self {
+        Verdict::Decision {
+            decision: "approve",
+            reason: None,
+            scope: Some("session"),
+            grant_description_displayed: Some(true),
+        }
     }
     pub fn deny(reason: impl Into<String>) -> Self {
-        Verdict::Decision { decision: "deny", reason: Some(reason.into()), scope: None }
+        Verdict::Decision {
+            decision: "deny",
+            reason: Some(reason.into()),
+            scope: None,
+            grant_description_displayed: None,
+        }
     }
     /// Ctrl-C at the approval prompt. The runtime treats `abort` as an
     /// interrupted approval and stops the turn. It is not a denial.
     pub fn abort() -> Self {
-        Verdict::Decision { decision: "abort", reason: None, scope: None }
+        Verdict::Decision {
+            decision: "abort",
+            reason: None,
+            scope: None,
+            grant_description_displayed: None,
+        }
     }
     pub fn select(option_id: impl Into<String>) -> Self {
         Verdict::Select { decision: "select", option_id: option_id.into() }

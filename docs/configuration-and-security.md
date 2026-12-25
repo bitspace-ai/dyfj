@@ -632,6 +632,24 @@ and `~/.dyfj` read-denied and GitHub domains always network-denied:
   objects in the shared object store, and the single checked-out branch's ref,
   lock file, and reflog, while other branches, other worktrees, and the shared
   config/hooks/info and pointer files stay write-denied.
+- **Per-command `sandbox: "loopback-pty"` on macOS `bash`:** when `srt` is
+  active on macOS and exposes `updateConfig`, keeps the command inside Seatbelt
+  (filesystem limits, credential `deny_read`, non-loopback outbound domain
+  allowlists, and Unix socket blocks stay enforced) while enabling loopback TCP
+  and PTYs for that single wrapped command only (wrapping is serialized per
+  `SrtLibrary`, restores the library's initialized config after each wrap, and
+  poisons that library's lock fail-closed if restoration throws or if an
+  abort/timeout leaves an active wrap unresolved). Calls fail closed off
+  loopback, on unsupported platforms/backends, when the sandbox is inactive, or
+  when combined with `unsandboxed: true`, and otherwise ask on loopback when no
+  prior session grant matches. Under `operator` with session grants active, `s`
+  grants `sandbox: "loopback-pty"` in memory per session id only when the
+  client confirms displaying `grantDescription` (older clients authorize only
+  the single invocation); under `strict`, `s` stays exact-command scoped.
+  _Stated residual:_ macOS Seatbelt's `allowLocalBinding` permits TCP connects
+  to `localhost`/`127.0.0.1` ports on the host (not only ports bound by the
+  command itself), so host services listening on loopback should enforce their
+  own authentication.
 - **Publish layout check:** `publish` verifies that the layout is a trusted
   linked worktree or main checkout whose shared `config`, `config.worktree`,
   `hooks`, and `info`, as well as `commondir` and `gitdir` under the
