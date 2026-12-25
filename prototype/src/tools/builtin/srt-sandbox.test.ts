@@ -899,3 +899,496 @@ describe("a restrictive workspace-policy lookup that fails", () => {
     assert.equal(wrapped.length, before);
   });
 });
+
+describe("per-command loopback-pty sandbox mode (BIT-1112)", () => {
+  it("toggles allowLocalBinding and passes allowPty only for that wrap, then restores baseConfig when widening or wrapping throws", async () => {
+    const events: string[] = [];
+    let shouldFailWrap = false;
+    let shouldFailWiden = false;
+    const sandbox = await bootSandbox({
+      listenProbe: probeListeners(),
+      env: new MapEnv({ PATH: pathWithProbeBash() }),
+      platform: "darwin",
+      srt: fakeSrt({
+        updateConfig: (cfg) => {
+          const isLoopback = cfg.network?.allowLocalBinding === true;
+          events.push(`update:${isLoopback ? "loopback" : "base"}`);
+          if (isLoopback && shouldFailWiden) {
+            throw new Error("boom during widen");
+          }
+        },
+        wrapWithSandbox: (command, _shell, custom) => {
+          events.push(`wrap:pty=${custom.allowPty === true}`);
+          if (shouldFailWrap) throw new Error("boom during wrap");
+          return probeSatisfyingWrap(command);
+        },
+      }),
+      scratchDir: join(base, "scratch"),
+      readLayout: layout(null),
+    });
+    assert.equal(sandbox.status.state, "on", JSON.stringify(sandbox.status));
+    events.length = 0;
+
+    const ok = await sandbox.runShell("true", {
+      root: base,
+      cwd: base,
+      timeoutMs: 5_000,
+      env: {},
+      loopbackAndPty: true,
+    });
+    assert.equal(ok.code, 0);
+    assert.deepEqual(events, [
+      "update:loopback",
+      "wrap:pty=true",
+      "update:base",
+    ]);
+
+    events.length = 0;
+    shouldFailWrap = true;
+    await assert.rejects(
+      () =>
+        sandbox.runShell("true", {
+          root: base,
+          cwd: base,
+          timeoutMs: 5_000,
+          env: {},
+          loopbackAndPty: true,
+        }),
+      /boom during wrap/,
+    );
+    assert.deepEqual(events, [
+      "update:loopback",
+      "wrap:pty=true",
+      "update:base",
+    ]);
+
+    events.length = 0;
+    shouldFailWrap = false;
+    shouldFailWiden = true;
+    await assert.rejects(
+      () =>
+        sandbox.runShell("true", {
+          root: base,
+          cwd: base,
+          timeoutMs: 5_000,
+          env: {},
+          loopbackAndPty: true,
+        }),
+      /boom during widen/,
+    );
+    assert.deepEqual(events, ["update:loopback", "update:base"]);
+
+    // Subsequent ordinary wrap still runs cleanly with base config and no allowPty.
+    events.length = 0;
+    shouldFailWiden = false;
+    await sandbox.runShell("true", {
+      root: base,
+      cwd: base,
+      timeoutMs: 5_000,
+      env: {},
+    });
+    assert.deepEqual(events, ["wrap:pty=false"]);
+  });
+
+  it("serializes concurrent wraps across instances sharing one srt library so ordinary commands never see allowLocalBinding enabled", async () => {
+    let activeLoopback = false;
+    let inFlightWraps = 0;
+    let maxConcurrentWraps = 0;
+    const observed: Array<{ cmd: string; loopback: boolean; pty: boolean }> = [];
+    let releaseFirst!: () => void;
+    const firstEntered = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let unblockFirst!: () => void;
+    const firstWait = new Promise<void>((resolve) => {
+      unblockFirst = resolve;
+    });
+    let strictReachedLock!: () => void;
+    const strictQueued = new Promise<void>((resolve) => {
+      strictReachedLock = resolve;
+    });
+    let trackStrict = false;
+    const sharedSrt = fakeSrt({
+      updateConfig: (cfg) => {
+        activeLoopback = cfg.network?.allowLocalBinding === true;
+      },
+      wrapWithSandbox: async (command, _shell, custom) => {
+        inFlightWraps += 1;
+        maxConcurrentWraps = Math.max(maxConcurrentWraps, inFlightWraps);
+        try {
+          if (command === "echo widened") {
+            observed.push({
+              cmd: command,
+              loopback: activeLoopback,
+              pty: custom.allowPty === true,
+            });
+            releaseFirst();
+            await firstWait;
+          } else if (command === "echo strict") {
+            observed.push({
+              cmd: command,
+              loopback: activeLoopback,
+              pty: custom.allowPty === true,
+            });
+          }
+          return probeSatisfyingWrap(command);
+        } finally {
+          inFlightWraps -= 1;
+        }
+      },
+    });
+    const probePath = pathWithProbeBash();
+    const sandboxA = await bootSandbox({
+      listenProbe: probeListeners(),
+      env: new MapEnv({ PATH: probePath }),
+      platform: "darwin",
+      srt: sharedSrt,
+      scratchDir: join(base, "scratch-a"),
+      readLayout: layout(null),
+    });
+    const sandboxB = await bootSandbox({
+      listenProbe: probeListeners(),
+      env: new MapEnv({ PATH: probePath }),
+      platform: "darwin",
+      srt: sharedSrt,
+      scratchDir: join(base, "scratch-b"),
+      readLayout: layout(null),
+      allowDomainsFor: () => {
+        if (trackStrict) strictReachedLock();
+        return Promise.resolve([]);
+      },
+    });
+    assert.equal(sandboxA.status.state, "on", JSON.stringify(sandboxA.status));
+    assert.equal(sandboxB.status.state, "on", JSON.stringify(sandboxB.status));
+    trackStrict = true;
+
+    const widened = sandboxA.runShell("echo widened", {
+      root: base,
+      cwd: base,
+      timeoutMs: 5_000,
+      env: {},
+      loopbackAndPty: true,
+    });
+    await firstEntered;
+    const strict = sandboxB.runShell("echo strict", {
+      root: base,
+      cwd: base,
+      timeoutMs: 5_000,
+      env: {},
+    });
+    await strictQueued;
+    // Yield a macrotask so strict would have entered wrapWithSandbox if unserialized.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(observed, [
+      { cmd: "echo widened", loopback: true, pty: true },
+    ]);
+    unblockFirst();
+    await Promise.all([widened, strict]);
+    assert.equal(maxConcurrentWraps, 1);
+    assert.deepEqual(observed, [
+      { cmd: "echo widened", loopback: true, pty: true },
+      { cmd: "echo strict", loopback: false, pty: false },
+    ]);
+  });
+
+  it("poisons the backend lock fail-closed if restoring baseConfig throws even an unstringifiable value or malformed Error and cleans up", async () => {
+    const probePath = pathWithProbeBash();
+    for (
+      const makeThrown of [
+        () => Object.create(null),
+        () => Object.assign(new Error(), { message: Object.create(null) }),
+      ]
+    ) {
+      let failRestore = false;
+      let wrapCalls = 0;
+      let cleanups = 0;
+      const sandbox = await bootSandbox({
+        listenProbe: probeListeners(),
+        env: new MapEnv({ PATH: probePath }),
+        platform: "darwin",
+        srt: fakeSrt({
+          updateConfig: (cfg) => {
+            if (failRestore && cfg.network?.allowLocalBinding !== true) {
+              throw makeThrown();
+            }
+          },
+          wrapWithSandbox: (command) => {
+            wrapCalls += 1;
+            return probeSatisfyingWrap(command);
+          },
+          cleanupAfterCommand: () => {
+            cleanups += 1;
+          },
+        }),
+        scratchDir: join(base, `scratch-${Math.random().toString(36).slice(2)}`),
+        readLayout: layout(null),
+      });
+      assert.equal(sandbox.status.state, "on", JSON.stringify(sandbox.status));
+      failRestore = true;
+      wrapCalls = 0;
+      cleanups = 0;
+
+      await assert.rejects(
+        () =>
+          sandbox.runShell("true", {
+            root: base,
+            cwd: base,
+            timeoutMs: 5_000,
+            env: {},
+            loopbackAndPty: true,
+          }),
+        (err) => err !== null && typeof err === "object",
+      );
+      assert.equal(cleanups, 1);
+      const wrapsAfterRestoreFail = wrapCalls;
+      // Subsequent ordinary commands must fail closed without wrapping.
+      await assert.rejects(
+        () =>
+          sandbox.runShell("true", {
+            root: base,
+            cwd: base,
+            timeoutMs: 5_000,
+            env: {},
+          }),
+        /sandbox wrap lock poisoned/,
+      );
+      assert.equal(wrapCalls, wrapsAfterRestoreFail);
+    }
+  });
+
+  it("poisons the backend lock when an active wrap is aborted while ignoring cancellation so no subsequent wrap can overlap", async () => {
+    let releaseStuck!: () => void;
+    const stuckEntered = new Promise<void>((resolve) => {
+      releaseStuck = resolve;
+    });
+    let finishStuck!: () => void;
+    const stuckDone = new Promise<void>((resolve) => {
+      finishStuck = resolve;
+    });
+    let wrapCalls = 0;
+    let cleanups = 0;
+    const sandbox = await bootSandbox({
+      listenProbe: probeListeners(),
+      env: new MapEnv({ PATH: pathWithProbeBash() }),
+      platform: "darwin",
+      srt: fakeSrt({
+        updateConfig: () => {},
+        cleanupAfterCommand: () => {
+          cleanups += 1;
+        },
+        wrapWithSandbox: async (command) => {
+          wrapCalls += 1;
+          if (command === "echo stuck") {
+            releaseStuck();
+            // Deliberately ignores AbortSignal and remains pending.
+            await stuckDone;
+          }
+          return probeSatisfyingWrap(command);
+        },
+      }),
+      scratchDir: join(base, "scratch"),
+      readLayout: layout(null),
+    });
+    assert.equal(sandbox.status.state, "on", JSON.stringify(sandbox.status));
+    wrapCalls = 0;
+    cleanups = 0;
+
+    const ac = new AbortController();
+    const stuck = sandbox.runShell("echo stuck", {
+      root: base,
+      cwd: base,
+      timeoutMs: 5_000,
+      env: {},
+      signal: ac.signal,
+    });
+    await stuckEntered;
+    ac.abort(new Error("abort active wrap"));
+    await assert.rejects(() => stuck, /abort active wrap/);
+
+    // While the abandoned wrap is still pending, another wrap must fail closed
+    // rather than entering concurrently.
+    await assert.rejects(
+      () =>
+        sandbox.runShell("echo overlap", {
+          root: base,
+          cwd: base,
+          timeoutMs: 5_000,
+          env: {},
+          loopbackAndPty: true,
+        }),
+      /sandbox wrap lock poisoned/,
+    );
+    assert.equal(wrapCalls, 1);
+
+    // Once the abandoned wrap eventually settles, late cleanup runs once.
+    finishStuck();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(cleanups, 1);
+  });
+
+  it("aborts a queued wrap waiter promptly without registering network lists or stalling later callers", async () => {
+    let releaseFirst!: () => void;
+    const firstEntered = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let unblockFirst!: () => void;
+    const firstWait = new Promise<void>((resolve) => {
+      unblockFirst = resolve;
+    });
+    let waiterReachedLock!: () => void;
+    const waiterQueued = new Promise<void>((resolve) => {
+      waiterReachedLock = resolve;
+    });
+    let trackWaiter = false;
+    let registrations = 0;
+    const sandbox = await bootSandbox({
+      listenProbe: probeListeners(),
+      env: new MapEnv({ PATH: pathWithProbeBash() }),
+      platform: "darwin",
+      allowDomainsFor: () => {
+        if (trackWaiter) {
+          trackWaiter = false;
+          waiterReachedLock();
+        }
+        return Promise.resolve(["example.com"]);
+      },
+      srt: fakeSrt({
+        updateConfig: () => {},
+        registerCommandNetworkLists: () => {
+          registrations += 1;
+        },
+        wrapWithSandbox: async (command) => {
+          if (command === "echo hold") {
+            releaseFirst();
+            await firstWait;
+          }
+          return probeSatisfyingWrap(command);
+        },
+      }),
+      scratchDir: join(base, "scratch"),
+      readLayout: layout(null),
+    });
+    assert.equal(sandbox.status.state, "on", JSON.stringify(sandbox.status));
+    registrations = 0;
+
+    const first = sandbox.runShell("echo hold", {
+      root: base,
+      cwd: base,
+      timeoutMs: 5_000,
+      env: {},
+      loopbackAndPty: true,
+    });
+    await firstEntered;
+    assert.equal(registrations, 1);
+
+    const ac = new AbortController();
+    trackWaiter = true;
+    const aborted = sandbox.runShell("echo cancelled", {
+      root: base,
+      cwd: base,
+      timeoutMs: 5_000,
+      env: {},
+      signal: ac.signal,
+    });
+    await waiterQueued;
+    // Yield a macrotask so `aborted` is parked on the wrap lock before aborting.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const after = sandbox.runShell("echo after", {
+      root: base,
+      cwd: base,
+      timeoutMs: 5_000,
+      env: {},
+    });
+    ac.abort(new Error("caller cancelled"));
+    await assert.rejects(() => aborted, /caller cancelled/);
+    // The cancelled waiter never registered network lists while queued.
+    assert.equal(registrations, 1);
+
+    unblockFirst();
+    const [firstRes, afterRes] = await Promise.all([first, after]);
+    assert.equal(firstRes.code, 0);
+    assert.equal(afterRes.code, 0);
+    assert.equal(registrations, 2);
+  });
+
+  it("refuses loopback-pty on non-macOS platforms without touching srt config", async () => {
+    let updated = 0;
+    const sandbox = await bootSandbox({
+      listenProbe: probeListeners(),
+      env: new MapEnv({ PATH: pathWithProbeBash() }),
+      platform: "linux",
+      srt: fakeSrt({
+        wrapWithSandbox: probeSatisfyingWrap,
+        updateConfig: () => {
+          updated += 1;
+        },
+      }),
+      scratchDir: join(base, "scratch"),
+      readLayout: layout(null),
+    });
+    assert.equal(sandbox.status.state, "on", JSON.stringify(sandbox.status));
+    await assert.rejects(
+      () =>
+        sandbox.runShell("true", {
+          root: base,
+          cwd: base,
+          timeoutMs: 5_000,
+          env: {},
+          loopbackAndPty: true,
+        }),
+      /supported on macOS only/,
+    );
+    assert.equal(updated, 0);
+  });
+
+  it("refuses an expired budget before wrapping without poisoning the shared lock", async () => {
+    let wrapCalls = 0;
+    let delayDomains = false;
+    const sandbox = await bootSandbox({
+      listenProbe: probeListeners(),
+      env: new MapEnv({ PATH: pathWithProbeBash() }),
+      platform: "darwin",
+      allowDomainsFor: async () => {
+        if (delayDomains) {
+          await new Promise((resolve) => setTimeout(resolve, 40));
+        }
+        return [];
+      },
+      srt: fakeSrt({
+        updateConfig: () => {},
+        wrapWithSandbox: (command) => {
+          wrapCalls += 1;
+          return probeSatisfyingWrap(command);
+        },
+      }),
+      scratchDir: join(base, "scratch"),
+      readLayout: layout(null),
+    });
+    assert.equal(sandbox.status.state, "on", JSON.stringify(sandbox.status));
+    wrapCalls = 0;
+    delayDomains = true;
+
+    await assert.rejects(
+      () =>
+        sandbox.runShell("true", {
+          root: base,
+          cwd: base,
+          timeoutMs: 15,
+          env: {},
+          loopbackAndPty: true,
+        }),
+      /timed out/,
+    );
+    // Exhausted budget never started wrapWithSandbox and did not poison the lock.
+    assert.equal(wrapCalls, 0);
+    delayDomains = false;
+    const ok = await sandbox.runShell("true", {
+      root: base,
+      cwd: base,
+      timeoutMs: 5_000,
+      env: {},
+    });
+    assert.equal(ok.code, 0);
+    assert.equal(wrapCalls, 1);
+  });
+});

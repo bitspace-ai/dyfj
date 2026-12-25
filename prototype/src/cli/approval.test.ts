@@ -442,6 +442,35 @@ describe("promptMidTurnApproval: allow for the rest of the session", () => {
     assert.deepStrictEqual(verdict, { decision: "deny", reason: "operator declined" });
     assert.deepStrictEqual(fake.prompts, ["   approve? [y/N] "]);
   });
+
+  it("renders custom grantDescription, returns grantDescriptionDisplayed, shows full loopback-pty command, and keeps reason bounded (BIT-1112)", async () => {
+    const longCommand = `${"a".repeat(120)}_MIDDLE_MARKER_${"b".repeat(140)} && echo TAIL_MARKER_END`;
+    const longReason = `${"r".repeat(260)}_HIDDEN_REASON_TAIL`;
+    const fake = fakeIo(["s"]);
+    const verdict = await promptMidTurnApproval(
+      fake.io,
+      {
+        commandId: "bash",
+        title: "Run Bash Command IN SANDBOX WITH LOOPBACK + PTY",
+        arguments: { command: longCommand, sandbox: "loopback-pty", reason: longReason },
+        grantable: true,
+        grantDescription: "allow sandboxed loopback + PTY commands for the rest of this session",
+      },
+      true,
+    );
+    assert.deepStrictEqual(verdict, {
+      decision: "approve",
+      scope: "session",
+      grantDescriptionDisplayed: true,
+    });
+    const rendered = fake.stderr.join("\n");
+    assert.ok(
+      rendered.includes("s = yes, and allow sandboxed loopback + PTY commands for the rest of this session"),
+      rendered,
+    );
+    assert.ok(rendered.includes(longCommand), rendered);
+    assert.ok(!rendered.includes("_HIDDEN_REASON_TAIL"), rendered);
+  });
 });
 
 describe("a non-interactive spend approval's reason as the operator sees it", () => {

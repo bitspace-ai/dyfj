@@ -336,20 +336,34 @@ function asksUnsandboxed(call: CommandCall): boolean {
   return call.arguments.unsandboxed === true;
 }
 
+/** Whether a call on the sandboxed route asks for loopback TCP + PTYs inside the sandbox. */
+function asksLoopbackPty(call: CommandCall): boolean {
+  return call.arguments.sandbox === "loopback-pty";
+}
+
 /**
  * The approval prompt names the effective deadline, e.g. `(timeout 300 s)`,
- * and, for an unsandboxed call, that it runs outside the sandbox and why.
+ * and, for an unsandboxed or widened-sandbox call, what it gains (and a
+ * bounded nonblank preview of its reason when supplied).
  */
 function bashApprovalTitle(call: CommandCall, maxSec: number): string {
   const resolved = resolveBashTimeoutMs(call.arguments.timeoutSec, maxSec);
   const title = "timeoutMs" in resolved
     ? `${TITLE} (timeout ${resolved.timeoutMs / 1_000} s)`
     : TITLE;
-  return asksUnsandboxed(call)
-    ? `${title} OUTSIDE THE SANDBOX, reason: ${
+  if (asksUnsandboxed(call)) {
+    return `${title} OUTSIDE THE SANDBOX, reason: ${
       String(call.arguments.reason).slice(0, MAX_TITLE_REASON)
-    }`
-    : title;
+    }`;
+  }
+  if (asksLoopbackPty(call)) {
+    const reasonText = typeof call.arguments.reason === "string"
+      ? call.arguments.reason.slice(0, 4_096).trim().slice(0, MAX_TITLE_REASON)
+      : "";
+    const reason = reasonText !== "" ? `, reason: ${reasonText}` : "";
+    return `${title} IN SANDBOX WITH LOOPBACK + PTY (file, non-loopback outbound net, and Unix socket limits stay on)${reason}`;
+  }
+  return title;
 }
 
 // ── Command definition ───────────────────────────────────────────────────────
@@ -401,6 +415,7 @@ export function bashReach(route: BashRoute): string {
 function sandboxedBashRunner(
   sandbox: CommandSandbox,
   root: string,
+  loopbackAndPty = false,
 ): BashRunner {
   return async (command, cwd, timeoutMs, env) => {
     const result = await sandbox.runShell(command, {
@@ -408,6 +423,7 @@ function sandboxedBashRunner(
       cwd,
       timeoutMs,
       env: { ...env, npm_config_cache: SANDBOX_NPM_CACHE },
+      ...(loopbackAndPty ? { loopbackAndPty: true } : {}),
     });
     if (result.code !== 0 && /\.git\b/.test(result.stderr)) {
       const policy = await sandbox.policy(root).catch(() => undefined);
@@ -454,7 +470,10 @@ export function bashApproval(route: BashRoute): string {
 }
 
 /** bash's description, per route. */
-function bashDescription(route: BashRoute): string {
+function bashDescription(
+  route: BashRoute,
+  supportsLoopbackPty: boolean,
+): string {
   return (
     "Run a shell command via `bash -c`. The working directory is the workspace " +
     "root, or the workspace directory cwd names" +
@@ -462,11 +481,22 @@ function bashDescription(route: BashRoute): string {
     "Returns the exit status and combined stdout/stderr. " +
     bashApproval(route) +
     (route === "sandboxed"
-      ? "If a command fails only " +
-        "because the sandbox refuses it (\"Operation not permitted\", a " +
-        "refused connection, a 403 from the proxy) and it must run, call " +
-        "again with unsandboxed: true and a reason: it then runs NOT " +
-        "sandboxed, and the operator is asked every time. " +
+      ? (supportsLoopbackPty
+        ? "If a command needs only loopback TCP (localhost/127.0.0.1) or " +
+          "pseudo-terminals (PTYs) (such as local server or terminal tests), " +
+          "pass sandbox: \"loopback-pty\" instead of unsandboxed: true: it " +
+          "stays inside the OS sandbox (filesystem, credential deny-read, " +
+          "non-loopback outbound network and Unix socket limits stay on), " +
+          "and under the operator posture with session grants active, the " +
+          "operator can approve it once for the rest of the session. " +
+          "If a command fails for another sandbox restriction and must run " +
+          "unconfined, call again with unsandboxed: true and a reason: it " +
+          "then runs NOT sandboxed, and valid requests ask on loopback each time. "
+        : "If a command fails only " +
+          "because the sandbox refuses it (\"Operation not permitted\", a " +
+          "refused connection, a 403 from the proxy) and it must run, call " +
+          "again with unsandboxed: true and a reason: it then runs NOT " +
+          "sandboxed, and valid requests ask on loopback each time. ") +
         `The command and its whole process tree are stopped after ${DEFAULT_TIMEOUT_SEC} s ` +
         `by default; pass timeoutSec, up to the ${MAX_TIMEOUT_SEC} s ceiling, only when ` +
         "a command needs longer (a full test run, for example). A larger value is " +
@@ -485,7 +515,11 @@ function bashDescription(route: BashRoute): string {
 }
 
 /** bash's input schema: the escape's arguments exist only on the sandboxed route. */
-function bashInputSchema(route: BashRoute, maxSec: number): JsonSchemaObject {
+function bashInputSchema(
+  route: BashRoute,
+  maxSec: number,
+  supportsLoopbackPty: boolean,
+): JsonSchemaObject {
   return {
     type: "object",
     required: ["command"],
@@ -512,19 +546,39 @@ function bashInputSchema(route: BashRoute, maxSec: number): JsonSchemaObject {
       },
       ...(route === "sandboxed"
         ? {
+          ...(supportsLoopbackPty
+            ? {
+              sandbox: {
+                type: "string",
+                enum: ["loopback-pty"],
+                description:
+                  "Keep this command inside the OS sandbox while enabling " +
+                  "loopback TCP (localhost/127.0.0.1) and pseudo-terminals (PTYs). " +
+                  "Filesystem, credential deny-read, non-loopback outbound network " +
+                  "and Unix socket limits stay enforced. Prefer this over " +
+                  "unsandboxed for local server and terminal tests; under the " +
+                  "operator posture with session grants active, the operator can " +
+                  "grant it for the rest of the session. Cannot be combined with " +
+                  "unsandboxed: true.",
+              },
+            }
+            : {}),
           unsandboxed: {
             type: "boolean",
             description:
               "Run this command outside the sandbox, with the operator's " +
-              "full access. The operator is asked every time, and it is " +
-              "refused without a reason. Use it only for a command the " +
+              "full access. Valid requests ask on loopback each time, and it " +
+              "is refused without a reason. Use it only for a command the " +
               "sandbox refused.",
           },
           reason: {
             type: "string",
-            description:
-              "Required with unsandboxed: why the command cannot run in " +
-              "the sandbox. The operator sees it in the approval prompt.",
+            description: supportsLoopbackPty
+              ? "Required with unsandboxed: true (optional with sandbox: \"loopback-pty\"): " +
+                "why the command needs the extra access. A bounded preview is " +
+                "shown when approval is requested."
+              : "Required with unsandboxed: why the command cannot run in " +
+                "the sandbox. The operator sees it in the approval prompt.",
           },
         }
         : {}),
@@ -572,7 +626,14 @@ export function defineBash(
   // Contained, approval comes from the attested envelope (BIT-736), and the
   // read-only classifier is not used: it stays for the native route only.
   const containment = route === "sandboxed"
-    ? { ...sandboxContainment(sandbox!), escapesSandbox: asksUnsandboxed }
+    ? {
+      ...sandboxContainment(sandbox!),
+      escapesSandbox: asksUnsandboxed,
+      sandboxCapability: (call: CommandCall) =>
+        asksLoopbackPty(call) ? "loopback-pty" : undefined,
+      supportsSandboxCapability: (capability: string) =>
+        capability === "loopback-pty" && sandbox!.supportsLoopbackPty === true,
+    }
     : route !== "contained"
     ? undefined
     : createContainment(socket!, opts.dialExecutor, {
@@ -583,20 +644,30 @@ export function defineBash(
       },
       deadlineArgument: "timeoutSec",
     });
+  const supportsLoopbackPty = route === "sandboxed" &&
+    sandbox!.supportsLoopbackPty === true;
   return {
     id: "bash",
     ...(containment === undefined ? {} : { containment }),
     title: TITLE,
-    description: bashDescription(route),
-    inputSchema: bashInputSchema(route, maxSec),
+    description: bashDescription(route, supportsLoopbackPty),
+    inputSchema: bashInputSchema(route, maxSec, supportsLoopbackPty),
     approvalTitle: (call) => bashApprovalTitle(call, maxSec),
+    grantDescription: (call, context) =>
+      asksLoopbackPty(call) && context?.permissionLevel === "operator"
+        ? "allow sandboxed loopback + PTY commands for the rest of this session (file, non-loopback outbound net, and Unix socket limits stay on)"
+        : undefined,
     // The read-only classifier serves the native route only: on the other
     // two, the boundary decides, not shell parsing.
     ...(route === "native"
       ? { readOnlyCall: (call: CommandCall) => readOnlyBashCall(root, call) }
       : {}),
-    // The prompt may offer "allow this exact command for the rest of the
-    // session"; the grant matches command, cwd and timeoutSec exactly.
+    // Ordinary and `strict` bash prompts offer an exact-command session grant
+    // (matching command, cwd, and timeoutSec). Under the `operator` posture,
+    // `sandbox: "loopback-pty"` prompts offer a capability-wide session grant
+    // keyed by `["sandbox"]` (covering different commands, cwds, and timeouts
+    // in that session and sandbox backend) only when the client acknowledges
+    // displaying `grantDescription` (`grantDescriptionDisplayed: true`).
     grantable: true,
     permission: {
       // run.process is an exec-class effect: the no-exec invariant in
@@ -641,16 +712,30 @@ export function defineBash(
       // operator for it (it is never auto-allowed or session-granted); this
       // check keeps an executor reached any other way from running it.
       const unsandboxed = route === "sandboxed" && asksUnsandboxed(call);
+      const loopbackAndPty = route === "sandboxed" && asksLoopbackPty(call);
+      if (unsandboxed && loopbackAndPty) {
+        return "error: sandbox and unsandboxed cannot be used together";
+      }
       if (
         unsandboxed &&
         context.authzBasis !== "policy:allow:operator-approved"
       ) {
         return "error: an unsandboxed command runs only with the operator's approval";
       }
+      if (
+        loopbackAndPty &&
+        context.authzBasis !== "policy:allow:operator-approved" &&
+        context.authzBasis !== "policy:allow:operator-approved-session-grant" &&
+        context.authzBasis !== "policy:allow:session-grant"
+      ) {
+        return "error: sandbox loopback-pty runs only with operator approval or a session grant";
+      }
       return executeBash(cwd.cwd, String(call.arguments.command), {
         timeoutMs: timeout.timeoutMs,
         runner: unsandboxed
           ? opts.runner
+          : loopbackAndPty
+          ? sandboxedBashRunner(sandbox!, root, true)
           : route === "contained" && runner !== undefined
           ? (command, at, timeoutMs, env) =>
             runner(command, at, timeoutMs, env, context.binding)

@@ -29,10 +29,19 @@ export function toApprovalVerdict(response: unknown): ToolApprovalVerdict {
     : {};
   if (r.decision === "approve") {
     // Only the exact `scope: "session"` widens an approval; anything else
-    // approves this call once.
-    return r.scope === "session"
-      ? { decision: "approve", scope: "session", source: "operator" }
-      : { decision: "approve", source: "operator" };
+    // approves this call once. `grantDescriptionDisplayed: true` confirms the
+    // client rendered any custom `grantDescription` scope before granting.
+    if (r.scope === "session") {
+      return r.grantDescriptionDisplayed === true
+        ? {
+          decision: "approve",
+          scope: "session",
+          grantDescriptionDisplayed: true,
+          source: "operator",
+        }
+        : { decision: "approve", scope: "session", source: "operator" };
+    }
+    return { decision: "approve", source: "operator" };
   }
   return {
     decision: "deny",

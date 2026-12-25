@@ -172,6 +172,7 @@ const BASIS_AUTHORITY: ReadonlyMap<string, DecisionAuthority> = new Map<
   ["policy:allow:sandboxed", "rule"],
   ["policy:ask:envelope-limit", "rule"],
   ["policy:ask:unsandboxed", "rule"],
+  ["policy:ask:sandbox-capability", "rule"],
   // A rule refused or stopped the call before it asked anyone.
   ["policy:deny:invalid-arguments", "rule"],
   ["policy:deny:unknown-command", "rule"],
@@ -179,6 +180,9 @@ const BASIS_AUTHORITY: ReadonlyMap<string, DecisionAuthority> = new Map<
   ["policy:deny:precheck", "rule"],
   ["policy:deny:unsandboxed-without-reason", "rule"],
   ["policy:deny:unsandboxed-headless", "rule"],
+  ["policy:deny:sandbox-conflict", "rule"],
+  ["policy:deny:sandbox-capability-unavailable", "rule"],
+  ["policy:deny:sandbox-capability-headless", "rule"],
 ]);
 
 /**

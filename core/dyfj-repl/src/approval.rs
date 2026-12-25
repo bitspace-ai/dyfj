@@ -285,8 +285,18 @@ async fn decide(input: &mpsc::Sender<Ask>, params: &Value, mut preamble: String)
         // Only a request the runtime marks grantable offers "allow for the
         // rest of the session"; elsewhere `s` is not consent.
         if params.get("grantable").and_then(Value::as_bool) == Some(true) {
-            preamble.push_str("   s = yes, and allow this exact command for the rest of this session\n");
-            return yes_no_or_session(input, &preamble).await;
+            let grant_desc = params
+                .get("grantDescription")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match grant_desc {
+                Some(desc) => preamble.push_str(&format!("   s = yes, and {}\n", visible(desc))),
+                None => preamble.push_str(
+                    "   s = yes, and allow this exact command for the rest of this session\n",
+                ),
+            }
+            return yes_no_or_session(input, &preamble, grant_desc.is_some()).await;
         }
         return yes_no(input, &preamble).await;
     }
@@ -314,12 +324,20 @@ async fn yes_no(input: &mpsc::Sender<Ask>, preamble: &str) -> Outcome {
     }
 }
 
-async fn yes_no_or_session(input: &mpsc::Sender<Ask>, preamble: &str) -> Outcome {
+async fn yes_no_or_session(
+    input: &mpsc::Sender<Ask>,
+    preamble: &str,
+    custom_grant_description: bool,
+) -> Outcome {
     match read(input, preamble, "   approve? [y/N/s] ").await {
         ReadResult::Line(answer) if is_yes(&answer) => Outcome::Verdict(Verdict::approve()),
-        ReadResult::Line(answer) if is_session(&answer) => {
-            Outcome::Verdict(Verdict::approve_for_session())
-        }
+        ReadResult::Line(answer) if is_session(&answer) => Outcome::Verdict(
+            if custom_grant_description {
+                Verdict::approve_for_session_with_description()
+            } else {
+                Verdict::approve_for_session()
+            },
+        ),
         ReadResult::Line(_) => Outcome::Verdict(Verdict::deny("operator declined")),
         ReadResult::Cancelled => Outcome::Cancelled,
         ReadResult::Unavailable => {
@@ -729,6 +747,32 @@ mod tests {
         assert_eq!(verdict_json(ask(&tx, &params).await), r#"{"decision":"approve","scope":"session"}"#);
         assert_eq!(answer(&params, "Session").await, r#"{"decision":"approve","scope":"session"}"#);
         assert_eq!(answer(&params, "y").await, r#"{"decision":"approve"}"#);
+    }
+
+    #[tokio::test]
+    async fn a_grantable_request_with_grant_description_renders_that_scope() {
+        let params = json!({
+            "title": "Run Bash Command (timeout 120 s) IN SANDBOX WITH LOOPBACK + PTY",
+            "arguments": {"command": "cargo test", "sandbox": "loopback-pty"},
+            "grantable": true,
+            "grantDescription": "allow sandboxed loopback + PTY commands for the rest of this session"
+        });
+        let (tx, mut rx) = mpsc::channel(1);
+        tokio::spawn(async move {
+            let Ask::Approval { preamble, question, respond } = rx.recv().await.unwrap() else {
+                panic!("expected an approval read");
+            };
+            assert!(
+                preamble.contains("s = yes, and allow sandboxed loopback + PTY commands for the rest of this session"),
+                "{preamble}"
+            );
+            assert!(question.contains("approve? [y/N/s]"), "{question}");
+            let _ = respond.send(ReadOutcome::Line("s".into()));
+        });
+        assert_eq!(
+            verdict_json(ask(&tx, &params).await),
+            r#"{"decision":"approve","scope":"session","grantDescriptionDisplayed":true}"#
+        );
     }
 
     #[tokio::test]

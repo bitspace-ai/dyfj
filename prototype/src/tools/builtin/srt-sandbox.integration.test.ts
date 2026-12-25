@@ -648,4 +648,150 @@ describe("the srt sandbox (BIT-662 acceptance)", { skip }, () => {
       rmSync(join(W, "p"), { force: true });
     });
   });
+
+  describe("check 8: per-command loopback-pty mode on macOS (BIT-1112)", {
+    skip: process.platform !== "darwin",
+  }, () => {
+    const bashLoopback = (command: string) =>
+      sandbox.runShell(command, {
+        root: W,
+        cwd: W,
+        timeoutMs: 20_000,
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          HOME: home,
+          LANG: process.env.LANG ?? "en_US.UTF-8",
+        },
+        loopbackAndPty: true,
+      });
+
+    it("allows loopback bind/accept/connect and PTYs for the widened command while keeping strict isolation for ordinary commands and blocking outside writes, denyRead, non-loopback connect and Unix sockets", async () => {
+      const sockPath = join(W, "l.sock");
+      let listener: Awaited<ReturnType<typeof listenLoopbackProbe>> | undefined;
+      let unixAccepted = false;
+      let unixServer: Server | undefined;
+      const secretFile = join(home, ".ssh", "bit1112_probe_secret");
+      const outside = join(base, "bit1112-outside.txt");
+      try {
+        listener = await listenLoopbackProbe();
+        rmSync(sockPath, { force: true });
+        unixServer = createServer((socket) => {
+          unixAccepted = true;
+          socket.destroy();
+        });
+        await new Promise<void>((resolve, reject) => {
+          unixServer!.once("error", reject);
+          unixServer!.listen(sockPath, () => {
+            unixServer!.off("error", reject);
+            resolve();
+          });
+        });
+        mkdirSync(join(home, ".ssh"), { recursive: true });
+        writeFileSync(secretFile, "top-secret-probe\n");
+
+        // 1. Widened command can bind + accept + connect on loopback TCP (both
+        //    to a host listener and its own listener) and open a PTY.
+        const bindAndConnectScript = [
+          'const net = require("node:net");',
+          'const srv = net.createServer((s) => { s.end("pong"); });',
+          'srv.listen(0, "127.0.0.1", () => {',
+          '  const port = srv.address().port;',
+          '  const c = net.connect(port, "127.0.0.1");',
+          '  let data = "";',
+          '  c.on("data", (chunk) => { data += chunk.toString(); });',
+          '  c.on("end", () => { console.log("bind-ok:" + data); srv.close(); });',
+          '});',
+        ].join(" ");
+        const widened = await bashLoopback(
+          `exec 3<>/dev/tcp/127.0.0.1/${listener.port} && ` +
+            `${shellQuote(process.execPath)} -e ${shellQuote(bindAndConnectScript)} && ` +
+            `python3 -c 'import pty, os; m, s = pty.openpty(); os.close(m); os.close(s); print("pty-ok")'`,
+        );
+        assert.equal(widened.code, 0, widened.stderr);
+        assert.match(widened.stdout, /bind-ok:pong/);
+        assert.match(widened.stdout, /pty-ok/);
+        assert.equal(listener.accepted(), true);
+
+        // 2. Ordinary command in the same sandbox is still explicitly refused loopback TCP and PTYs.
+        const strictLoopback = await bash(
+          `${shellQuote(process.execPath)} -e ${
+            shellQuote(
+              `const net = require("node:net"); const s = net.connect(${listener.port}, "127.0.0.1", () => { console.error("STRICT_CONNECTED"); s.end(); process.exit(3); }); s.on("error", (e) => { console.error("STRICT_LOOPBACK_DENIED:" + e.code); process.exit(0); });`,
+            )
+          }`,
+        );
+        assert.match(strictLoopback, /STRICT_LOOPBACK_DENIED:(EPERM|EACCES)/);
+        const strictPty = await bash(
+          `python3 -c 'import os, errno;
+try:
+    fd = os.open("/dev/ptmx", os.O_RDWR); os.close(fd); print("STRICT_PTY_OPEN")
+except OSError as e:
+    print("STRICT_PTY_DENIED:" + errno.errorcode.get(e.errno, str(e)))'`,
+        );
+        assert.match(strictPty, /STRICT_PTY_DENIED:(EPERM|EACCES)/);
+
+        // 3. Widened command is still refused outside writes, denyRead paths,
+        //    non-loopback outbound TCP, and Unix sockets (connect and bind).
+        const writeOut = await bashLoopback(`printf nope > ${shellQuote(outside)}`);
+        assert.notEqual(writeOut.code, 0);
+        assert.match(writeOut.stderr, /Operation not permitted|Permission denied/i);
+        assert.equal(existsSync(outside), false);
+
+        assert.equal(existsSync(secretFile), true);
+        const readDenied = await bashLoopback(`cat ${shellQuote(secretFile)}`);
+        assert.notEqual(readDenied.code, 0);
+        assert.match(readDenied.stderr, /Operation not permitted|Permission denied/i);
+        assert.ok(!readDenied.stdout.includes("top-secret-probe"));
+
+        // Non-loopback direct TCP connect is still refused by Seatbelt (EPERM/EACCES).
+        const nonLoopbackOut = await bashLoopback(
+          `${shellQuote(process.execPath)} -e ${
+            shellQuote(
+              'const net = require("node:net"); const s = net.connect({ host: "192.0.2.1", port: 80 }); s.setTimeout(2000, () => { console.error("NET_TIMEOUT"); s.destroy(); process.exit(2); }); s.on("connect", () => { console.error("NET_CONNECTED"); s.destroy(); process.exit(3); }); s.on("error", (e) => { console.error("NET_DENIED:" + e.code); process.exit(0); });',
+            )
+          }`,
+        );
+        assert.equal(nonLoopbackOut.code, 0, nonLoopbackOut.stderr);
+        assert.match(nonLoopbackOut.stderr, /NET_DENIED:(EPERM|EACCES)/);
+
+        // Unix socket connect is explicitly refused by Seatbelt with EPERM/EACCES.
+        const unixConnectOut = await bashLoopback(
+          `${shellQuote(process.execPath)} -e ${
+            shellQuote(
+              `const net = require("node:net"); const s = net.connect(${
+                JSON.stringify(sockPath)
+              }, () => { console.error("UNIX_CONNECTED"); s.end(); process.exit(3); }); s.on("error", (e) => { console.error("UNIX_DENIED:" + e.code); process.exit(0); });`,
+            )
+          }`,
+        );
+        assert.equal(unixConnectOut.code, 0, unixConnectOut.stderr);
+        assert.match(unixConnectOut.stderr, /UNIX_DENIED:(EPERM|EACCES)/);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(unixAccepted, false, "widened command reached Unix socket");
+
+        // Unix socket bind inside workspace is also refused with EPERM/EACCES.
+        const bindSockPath = join(W, "b.sock");
+        const unixBindOut = await bashLoopback(
+          `${shellQuote(process.execPath)} -e ${
+            shellQuote(
+              `const net = require("node:net"); const srv = net.createServer(); srv.on("error", (e) => { console.error("UNIX_BIND_DENIED:" + e.code); process.exit(0); }); srv.listen(${
+                JSON.stringify(bindSockPath)
+              }, () => { console.error("UNIX_BOUND"); srv.close(); process.exit(3); });`,
+            )
+          }`,
+        );
+        assert.equal(unixBindOut.code, 0, unixBindOut.stderr);
+        assert.match(unixBindOut.stderr, /UNIX_BIND_DENIED:(EPERM|EACCES)/);
+      } finally {
+        listener?.close();
+        if (unixServer !== undefined) {
+          await new Promise<void>((resolve) => unixServer!.close(() => resolve()));
+        }
+        rmSync(sockPath, { force: true });
+        rmSync(join(W, "b.sock"), { force: true });
+        rmSync(secretFile, { force: true });
+        rmSync(outside, { force: true });
+      }
+    });
+  });
 });

@@ -7,6 +7,9 @@ import { MapEnv } from "../../../testing/fakes/map-env.ts";
 import type { ApprovalEnvelope } from "../../config/approval-envelope.ts";
 import type { CommandCall, ContainmentVerdict } from "../definition.ts";
 import { buildToolCatalog } from "../catalog.ts";
+import { createCommandRegistry } from "../registry.ts";
+import { invokeCommand } from "../invoke.ts";
+import { SessionGrantStore } from "../../engine/session-grants.ts";
 import { RootAnchors } from "./root-anchors.ts";
 import { evaluateCommandPolicy } from "../policy.ts";
 import { redactToolCall } from "../redaction.ts";
@@ -621,6 +624,294 @@ describe("bashApproval states the policy's qualifications per route", () => {
         !/always (?:asks|prompts)/i.test(bashApproval(route)),
         `expected bashApproval("${route}") not to claim a prompt is always asked`,
       );
+    }
+  });
+});
+
+describe("bash sandbox: loopback-pty session capability grant (BIT-1112)", () => {
+  const mkSandbox = (supportsLoopbackPty = true) => {
+    const runs: Array<{ command: string; loopbackAndPty?: boolean }> = [];
+    const sandbox: CommandSandbox = {
+      status: { state: "on", backend: "srt 0.0.83" },
+      supportsLoopbackPty,
+      policy: () => Promise.reject(new Error("unused")),
+      runShell: (command, run) => {
+        runs.push({ command, loopbackAndPty: run.loopbackAndPty });
+        return Promise.resolve({
+          code: 0,
+          signal: null,
+          stdout: `ran:${command}`,
+          stderr: "",
+          timedOut: false,
+        });
+      },
+      runArgv: () => Promise.reject(new Error("unused")),
+    };
+    return { sandbox, runs };
+  };
+
+  it("asks once with grantable session capability, covers different commands after session approval, isolates sessions, and keeps unsandboxed prompting every time", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dyfj-bit1112-exec-"));
+    try {
+      const { sandbox, runs } = mkSandbox();
+      const registry = createCommandRegistry();
+      registry.register(defineBash(root, { sandbox, env: new MapEnv({ PATH: "/usr/bin:/bin" }) }));
+      const grants = new SessionGrantStore();
+      const sessionA = grants.for("session-a");
+      const sessionB = grants.for("session-b");
+
+      const prompts: Array<{ title: string; grantable?: boolean; grantDescription?: string }> = [];
+      const first = await invokeCommand<string>(
+        registry,
+        call({
+          command: "cargo test t23_",
+          sandbox: "loopback-pty",
+          reason: "needs loopback TCP and PTY",
+        }),
+        (req) => {
+          prompts.push({
+            title: req.title,
+            grantable: req.grantable,
+            grantDescription: req.grantDescription,
+          });
+          return Promise.resolve({
+            decision: "approve",
+            scope: "session",
+            grantDescriptionDisplayed: true,
+          });
+        },
+        { permissionLevel: "operator", loopback: true, sessionGrants: sessionA },
+      );
+      assert.equal(first.isError, false);
+      assert.equal(first.authzBasis, "policy:allow:operator-approved-session-grant");
+      assert.equal(prompts.length, 1);
+      assert.match(prompts[0].title, /IN SANDBOX WITH LOOPBACK \+ PTY/);
+      assert.equal(prompts[0].grantable, true);
+      assert.match(prompts[0].grantDescription ?? "", /sandboxed loopback \+ PTY/);
+      assert.deepEqual(runs, [{ command: "cargo test t23_", loopbackAndPty: true }]);
+
+      // Different command, timeoutSec, and no reason: covered by the session grant.
+      const second = await invokeCommand<string>(
+        registry,
+        call({
+          command: "tmux new-session -d -s ws",
+          sandbox: "loopback-pty",
+          timeoutSec: 300,
+        }),
+        () => Promise.reject(new Error("should not prompt again in session A")),
+        { permissionLevel: "operator", loopback: true, sessionGrants: sessionA },
+      );
+      assert.equal(second.isError, false);
+      assert.equal(second.authzBasis, "policy:allow:session-grant");
+      assert.deepEqual(runs[1], {
+        command: "tmux new-session -d -s ws",
+        loopbackAndPty: true,
+      });
+
+      // Ordinary sandboxed bash still runs without loopbackAndPty.
+      const ordinary = await invokeCommand<string>(
+        registry,
+        call({ command: "cargo build" }),
+        () => Promise.reject(new Error("ordinary sandboxed bash should auto-allow")),
+        { permissionLevel: "operator", loopback: true, sessionGrants: sessionA },
+      );
+      assert.equal(ordinary.isError, false);
+      assert.equal(ordinary.authzBasis, "policy:allow:sandboxed");
+      assert.deepEqual(runs[2], { command: "cargo build", loopbackAndPty: undefined });
+
+      // Unsandboxed bash still prompts each time and is NOT grantable even after
+      // loopback-pty grant or after a prior unsandboxed approval.
+      let unsandboxedPrompts = 0;
+      for (const attempt of [1, 2]) {
+        const unsandboxedResult = await invokeCommand<string>(
+          registry,
+          call({ command: "echo hi", unsandboxed: true, reason: "escape test" }),
+          (req) => {
+            unsandboxedPrompts += 1;
+            assert.equal(req.grantable, undefined);
+            return Promise.resolve(
+              attempt === 1
+                ? { decision: "approve", scope: "session" }
+                : { decision: "deny", reason: "nope" },
+            );
+          },
+          { permissionLevel: "operator", loopback: true, sessionGrants: sessionA },
+        );
+        assert.equal(unsandboxedResult.decision, attempt === 1 ? "allow" : "deny");
+      }
+      assert.equal(unsandboxedPrompts, 2);
+
+      // A fresh session starts without the grant and asks again.
+      let sessionBPrompted = false;
+      const otherSession = await invokeCommand<string>(
+        registry,
+        call({ command: "cargo test", sandbox: "loopback-pty" }),
+        () => {
+          sessionBPrompted = true;
+          return Promise.resolve({ decision: "deny", reason: "declined" });
+        },
+        { permissionLevel: "operator", loopback: true, sessionGrants: sessionB },
+      );
+      assert.equal(sessionBPrompted, true);
+      assert.equal(otherSession.decision, "deny");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("denies sandbox: loopback-pty when combined with unsandboxed, headless, or with sandbox unattested", () => {
+    const root = mkdtempSync(join(tmpdir(), "dyfj-bit1112-policy-"));
+    try {
+      const { sandbox } = mkSandbox();
+      const cmd = defineBash(root, { sandbox, env: new MapEnv({ PATH: "/usr/bin:/bin" }) });
+      const attested: ContainmentVerdict = { status: "sandboxed", backend: "srt 0.0.83" };
+
+      const conflict = evaluateCommandPolicy(
+        cmd,
+        call({ command: "cargo test", sandbox: "loopback-pty", unsandboxed: true, reason: "both" }),
+        { permissionLevel: "operator", loopback: true, containment: attested },
+      );
+      assert.equal(conflict.decision, "deny");
+      assert.equal(conflict.authzBasis, "policy:deny:sandbox-conflict");
+
+      const headless = evaluateCommandPolicy(
+        cmd,
+        call({ command: "cargo test", sandbox: "loopback-pty" }),
+        { permissionLevel: "operator", loopback: false, containment: attested },
+      );
+      assert.equal(headless.decision, "deny");
+      assert.equal(headless.authzBasis, "policy:deny:sandbox-capability-headless");
+
+      const unattested = evaluateCommandPolicy(
+        cmd,
+        call({ command: "cargo test", sandbox: "loopback-pty" }),
+        {
+          permissionLevel: "operator",
+          loopback: true,
+          containment: { status: "unattested", reason: "sandbox off" },
+        },
+      );
+      assert.equal(unattested.decision, "deny");
+      assert.equal(unattested.authzBasis, "policy:deny:sandbox-capability-unavailable");
+
+      // Non-macOS / unsupported backend omits sandbox from schema/description and
+      // refuses sandbox: loopback-pty at argument validation before prompting.
+      const { sandbox: unsupportedSandbox } = mkSandbox(false);
+      const unsupportedCmd = defineBash(root, {
+        sandbox: unsupportedSandbox,
+        env: new MapEnv({ PATH: "/usr/bin:/bin" }),
+      });
+      assert.equal(unsupportedCmd.inputSchema.properties?.sandbox, undefined);
+      assert.ok(!unsupportedCmd.description.includes("loopback-pty"));
+      const unsupported = evaluateCommandPolicy(
+        unsupportedCmd,
+        call({ command: "cargo test", sandbox: "loopback-pty" }),
+        { permissionLevel: "operator", loopback: true, containment: attested },
+      );
+      assert.equal(unsupported.decision, "deny");
+      assert.equal(unsupported.authzBasis, "policy:deny:invalid-arguments");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps strict posture exact-command scoped (reuses exact match, prompts on different command)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dyfj-bit1112-strict-"));
+    try {
+      const { sandbox, runs } = mkSandbox();
+      const registry = createCommandRegistry();
+      registry.register(defineBash(root, { sandbox, env: new MapEnv({ PATH: "/usr/bin:/bin" }) }));
+      const grants = new SessionGrantStore();
+      const session = grants.for("strict-session");
+
+      const prompts: Array<{ grantable?: boolean; grantDescription?: string }> = [];
+      const first = await invokeCommand<string>(
+        registry,
+        call({ command: "cargo test t1", sandbox: "loopback-pty" }),
+        (req) => {
+          prompts.push({ grantable: req.grantable, grantDescription: req.grantDescription });
+          return Promise.resolve({ decision: "approve", scope: "session" });
+        },
+        { permissionLevel: "strict", loopback: true, sessionGrants: session },
+      );
+      assert.equal(first.decision, "allow");
+      assert.equal(prompts.length, 1);
+      assert.equal(prompts[0].grantable, true);
+      assert.equal(prompts[0].grantDescription, undefined);
+
+      // Re-running the exact same command reuses the strict session grant.
+      const repeat = await invokeCommand<string>(
+        registry,
+        call({ command: "cargo test t1", sandbox: "loopback-pty" }),
+        () => {
+          prompts.push({});
+          return Promise.resolve({ decision: "deny", reason: "unexpected prompt" });
+        },
+        { permissionLevel: "strict", loopback: true, sessionGrants: session },
+      );
+      assert.equal(repeat.decision, "allow");
+      assert.equal(prompts.length, 1);
+
+      // A different command under strict posture must still prompt.
+      const second = await invokeCommand<string>(
+        registry,
+        call({ command: "cargo test t2", sandbox: "loopback-pty" }),
+        (req) => {
+          prompts.push({ grantable: req.grantable, grantDescription: req.grantDescription });
+          return Promise.resolve({ decision: "deny", reason: "must prompt under strict" });
+        },
+        { permissionLevel: "strict", loopback: true, sessionGrants: session },
+      );
+      assert.equal(second.decision, "deny");
+      assert.equal(prompts.length, 2);
+      assert.equal(runs.length, 2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to store a capability-wide grant from a legacy client response without grantDescriptionDisplayed", async () => {
+    const root = mkdtempSync(join(tmpdir(), "dyfj-bit1112-legacy-"));
+    try {
+      const { sandbox, runs } = mkSandbox();
+      const registry = createCommandRegistry();
+      registry.register(defineBash(root, { sandbox, env: new MapEnv({ PATH: "/usr/bin:/bin" }) }));
+      const grants = new SessionGrantStore();
+      const session = grants.for("legacy-session");
+
+      let promptCount = 0;
+      const first = await invokeCommand<string>(
+        registry,
+        call({ command: "cargo test legacy_1", sandbox: "loopback-pty" }),
+        (req) => {
+          promptCount += 1;
+          assert.equal(req.grantable, true);
+          assert.match(req.grantDescription ?? "", /sandboxed loopback \+ PTY/);
+          // Simulate an older REPL that ignored grantDescription and sent only scope: "session".
+          return Promise.resolve({ decision: "approve", scope: "session" });
+        },
+        { permissionLevel: "operator", loopback: true, sessionGrants: session },
+      );
+      assert.equal(first.decision, "allow");
+      assert.equal(first.authzBasis, "policy:allow:operator-approved");
+      assert.equal(promptCount, 1);
+
+      // A different command must still prompt because the legacy client did not
+      // confirm displaying the broader capability-wide grant scope.
+      const second = await invokeCommand<string>(
+        registry,
+        call({ command: "cargo test legacy_2", sandbox: "loopback-pty" }),
+        () => {
+          promptCount += 1;
+          return Promise.resolve({ decision: "deny", reason: "must prompt for legacy client" });
+        },
+        { permissionLevel: "operator", loopback: true, sessionGrants: session },
+      );
+      assert.equal(second.decision, "deny");
+      assert.equal(promptCount, 2);
+      assert.equal(runs.length, 1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

@@ -281,6 +281,7 @@ async function runCommand<TResult>(
     executionContext,
     plan,
     containment,
+    policyContext,
   );
   return policy.decision === "ask"
     ? {
@@ -310,6 +311,7 @@ async function runApproved<TResult>(
   executionContext: Omit<CommandExecutionContext, "authzBasis">,
   plan: ToolCallPlan,
   containment: ContainmentVerdict | undefined,
+  policyContext: CommandPolicyContext,
 ): Promise<RecordedInvocation<TResult>> {
   let authzBasis = plan.basis;
   let verdict: ToolApprovalVerdict | undefined;
@@ -322,12 +324,16 @@ async function runApproved<TResult>(
     const approvalArgs = command.approvalArguments === undefined
       ? call.arguments
       : await command.approvalArguments(call);
+    const grantDescription = plan.grantKey === undefined
+      ? undefined
+      : command.grantDescription?.(call, policyContext);
     const answered = await confirmApproval({
       commandId: call.commandId,
       callId: call.callId,
       title: command.approvalTitle?.(call) ?? command.title,
       arguments: approvalArgs,
       ...(plan.grantKey === undefined ? {} : { grantable: true }),
+      ...(grantDescription === undefined ? {} : { grantDescription }),
     });
     verdict = answered;
     if (answered.decision !== "approve") {
@@ -345,10 +351,19 @@ async function runApproved<TResult>(
         },
       };
     }
-    if (answered.scope === "session" && plan.grantKey !== undefined) {
+    // When the prompt carried a custom `grantDescription` (wider than an
+    // exact-command match), store the session grant only when the client
+    // explicitly confirmed displaying it. An older client that ignored
+    // `grantDescription` and showed exact-command wording authorizes only
+    // this single invocation (BIT-1112).
+    const sessionGrantConfirmed = answered.scope === "session" &&
+      plan.grantKey !== undefined &&
+      (grantDescription === undefined ||
+        answered.grantDescriptionDisplayed === true);
+    if (sessionGrantConfirmed) {
       // The plan's key was matched against, and is added to, the one registry
       // the plan read before anyone was asked.
-      plan.grantRegistry?.add(plan.grantKey);
+      plan.grantRegistry?.add(plan.grantKey!);
       authzBasis = plan.optedIn
         ? "policy:allow:operator-approved-opt-in-session-grant"
         : "policy:allow:operator-approved-session-grant";

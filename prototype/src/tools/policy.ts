@@ -69,6 +69,14 @@ export interface CommandPolicyContext {
 /** The basis of an unsandboxed prompt; only explicit eligible-mode opt-ins permit a session grant. */
 export const UNSANDBOXED_ASK_BASIS = "policy:ask:unsandboxed";
 
+/**
+ * The basis of a prompt for a widened in-sandbox capability (such as
+ * `sandbox: "loopback-pty"`, BIT-1112): still runs inside the OS sandbox,
+ * asks on loopback when no prior session grant matches, and is eligible for a
+ * session grant when session grants and containment scope are available.
+ */
+export const SANDBOX_CAPABILITY_ASK_BASIS = "policy:ask:sandbox-capability";
+
 export function evaluateCommandPolicy(
   command: CommandDefinition,
   call: CommandCall,
@@ -274,7 +282,16 @@ function evaluateSandboxedPolicy(
   context: CommandPolicyContext,
 ): CommandPolicyResult {
   const verdict = context.containment;
-  if (command.containment?.escapesSandbox?.(call) === true) {
+  const escapes = command.containment?.escapesSandbox?.(call) === true;
+  const capability = command.containment?.sandboxCapability?.(call);
+  if (escapes && capability !== undefined) {
+    return {
+      decision: "deny",
+      authzBasis: "policy:deny:sandbox-conflict",
+      reason: "sandbox and unsandboxed cannot be used together",
+    };
+  }
+  if (escapes) {
     const reason = call.arguments.reason;
     if (typeof reason !== "string" || reason.trim() === "") {
       return {
@@ -296,6 +313,36 @@ function evaluateSandboxedPolicy(
       decision: "ask",
       authzBasis: UNSANDBOXED_ASK_BASIS,
       reason: "command asks to run outside the sandbox",
+    };
+  }
+  if (capability !== undefined) {
+    if (verdict?.status !== "sandboxed") {
+      return {
+        decision: "deny",
+        authzBasis: "policy:deny:sandbox-capability-unavailable",
+        reason: `sandbox ${capability} requires an active sandbox`,
+      };
+    }
+    if (command.containment?.supportsSandboxCapability?.(capability) !== true) {
+      return {
+        decision: "deny",
+        authzBasis: "policy:deny:sandbox-capability-unavailable",
+        reason: `sandbox ${capability} is not supported on this platform`,
+      };
+    }
+    if (context.loopback !== true) {
+      return {
+        decision: "deny",
+        authzBasis: "policy:deny:sandbox-capability-headless",
+        reason:
+          `sandbox ${capability} runs only with an operator present to approve it`,
+      };
+    }
+    return {
+      decision: "ask",
+      authzBasis: SANDBOX_CAPABILITY_ASK_BASIS,
+      reason:
+        `command asks to run in the sandbox with ${capability} (loopback TCP and PTYs; filesystem, credential deny-read, non-loopback outbound network and Unix socket limits stay on)`,
     };
   }
   if (

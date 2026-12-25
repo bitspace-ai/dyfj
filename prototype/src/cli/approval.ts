@@ -136,19 +136,28 @@ export async function promptMidTurnApproval(
     ? r.title
     : String(r.commandId ?? "tool");
   io.err(`\n⚠  approve ${escapeApprovalText(title)}?`);
+  const isLoopbackPty = r.commandId === "bash" &&
+    typeof r.arguments === "object" &&
+    r.arguments !== null &&
+    (r.arguments as Record<string, unknown>).sandbox === "loopback-pty";
   io.err(
     formatApprovalArgs(
       r.arguments,
       r.commandId === "dispatch/start" ? 400 : 200,
+      isLoopbackPty ? new Set(["command"]) : undefined,
     ),
   );
   // Only a request the runtime marks grantable offers "allow for the rest of
   // the session"; elsewhere `s` is not consent and denies like any other line.
   const grantable = r.grantable === true;
+  const hasCustomGrantDesc = grantable &&
+    typeof r.grantDescription === "string" &&
+    r.grantDescription.trim() !== "";
   if (grantable) {
-    io.err(
-      "   s = yes, and allow this exact command for the rest of this session",
-    );
+    const grantDesc = hasCustomGrantDesc
+      ? escapeApprovalText(r.grantDescription as string)
+      : "allow this exact command for the rest of this session";
+    io.err(`   s = yes, and ${grantDesc}`);
   }
   const answer = await io.readLine(
     grantable ? "   approve? [y/N/s] " : "   approve? [y/N] ",
@@ -159,7 +168,9 @@ export async function promptMidTurnApproval(
     return { decision: "approve" };
   }
   if (grantable && answer !== null && /^s(ession)?$/i.test(answer.trim())) {
-    return { decision: "approve", scope: "session" };
+    return hasCustomGrantDesc
+      ? { decision: "approve", scope: "session", grantDescriptionDisplayed: true }
+      : { decision: "approve", scope: "session" };
   }
   return { decision: "deny", reason: "operator declined" };
 }
@@ -220,15 +231,20 @@ export function escapeApprovalText(text: string): string {
   );
 }
 
-function formatApprovalArgs(args: unknown, previewChars = 200): string {
+function formatApprovalArgs(
+  args: unknown,
+  previewChars = 200,
+  fullKeys?: ReadonlySet<string>,
+): string {
   if (typeof args !== "object" || args === null) {
     return `   ${escapeApprovalText(String(args))}`;
   }
   const lines: string[] = [];
   for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
     const raw = typeof value === "string" ? value : JSON.stringify(value);
-    const preview = raw.length > previewChars
-      ? `${raw.slice(0, previewChars)}… (${raw.length} chars)`
+    const limit = fullKeys?.has(key) ? Number.POSITIVE_INFINITY : previewChars;
+    const preview = raw.length > limit
+      ? `${raw.slice(0, limit)}… (${raw.length} chars)`
       : raw;
     lines.push(
       `   ${escapeApprovalText(key)}: ${
