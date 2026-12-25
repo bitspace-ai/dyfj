@@ -23,7 +23,7 @@ README are tracked separately in its Revision history section.
   restores the initialized config for that library after each wrap, and poisons
   the library lock fail-closed if restoration throws or if an abort/timeout
   leaves an active wrap unresolved. Calls using `sandbox: "loopback-pty"` fail
-  closed headless, on unsupported platforms/backends, when the sandbox is
+  closed off loopback, on unsupported platforms/backends, when the sandbox is
   unattested, or when combined with `unsandboxed: true`, and otherwise ask on
   loopback when no prior session grant matches. Under the `operator` posture
   with session grants active, `s` records an in-memory per-session grant keyed

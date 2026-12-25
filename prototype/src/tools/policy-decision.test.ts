@@ -165,8 +165,8 @@ describe("agentPermissionEffects: ACP tool kind to OperationEffect", () => {
 describe("authorityForBasis: an initial decision basis to its authority", () => {
   // What decided the decision the contract records first: a rule, an existing
   // session grant, or the fall-through default.
-  // Every entry of the mapping's table: nineteen bases, counted below so a row
-  // deleted here fails rather than quietly narrowing the coverage. A basis
+  // Every entry of the mapping's table: twenty-three bases, counted below so a
+  // row deleted here fails rather than quietly narrowing the coverage. A basis
   // added to the table needs a row here, and the counterpart check is the
   // contract's `authority` comment plus review of the table itself.
   const rows: Array<[string, DecisionAuthority]> = [
@@ -183,15 +183,19 @@ describe("authorityForBasis: an initial decision basis to its authority", () => 
     ["policy:allow:sandboxed", "rule"],
     ["policy:ask:envelope-limit", "rule"],
     ["policy:ask:unsandboxed", "rule"],
+    ["policy:ask:sandbox-capability", "rule"],
     ["policy:deny:invalid-arguments", "rule"],
     ["policy:deny:unknown-command", "rule"],
     ["policy:deny:envelope-limit", "rule"],
     ["policy:deny:precheck", "rule"],
     ["policy:deny:unsandboxed-without-reason", "rule"],
     ["policy:deny:unsandboxed-headless", "rule"],
+    ["policy:deny:sandbox-conflict", "rule"],
+    ["policy:deny:sandbox-capability-unavailable", "rule"],
+    ["policy:deny:sandbox-capability-headless", "rule"],
   ];
   it("covers every basis the mapping classifies", () => {
-    assert.equal(rows.length, 19);
+    assert.equal(rows.length, 23);
   });
   for (const [basis, expected] of rows) {
     it(`${basis} is ${expected}`, () => {
