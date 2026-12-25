@@ -135,6 +135,7 @@ export const RUNTIME_ENV_GRANTS: readonly string[] = Object.freeze([
   "GEMINI_API_KEY",
   "XAI_API_KEY",
   "TYPESAFE_API_KEY",
+  "OMLX_API_KEY",
   "DOLT_HOST",
   "DOLT_PORT",
   "DOLT_USER",

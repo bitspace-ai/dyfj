@@ -1,8 +1,9 @@
 /**
  * The OpenAI-compatible adapter: chat/completions over SSE or JSON, for local
- * loopback servers (no key) and hosted providers pinned to their https host
- * and bearer key. It is the one adapter that streams tool calls and recovers
- * tool calls a model leaked as text markup.
+ * loopback servers (with optional pinned bearer auth for oMLX) and hosted
+ * providers pinned to their https host and bearer key. It is the one adapter
+ * that streams tool calls and recovers tool calls a model leaked as text
+ * markup.
  */
 import { DomainError } from "../../contract/mod.ts";
 import {
@@ -51,6 +52,7 @@ import {
   openAICompatibleLocalProviders,
   openAIHostedProviderContracts,
   openAIHostedProviders,
+  openAILocalProviderKeyContracts,
 } from "./providers.ts";
 import {
   buildOpenAIChatRequest,
@@ -100,6 +102,32 @@ export const openAICompatibleAdapter: ProviderAdapter = {
     const { model } = request;
     const hostedContract = openAIHostedProviderContracts.get(model.provider);
     if (hostedContract === undefined) {
+      const localContract = openAILocalProviderKeyContracts.get(model.provider);
+      const localApiKey = localContract === undefined
+        ? undefined
+        : io.env.get(localContract.keyEnvVar)?.trim();
+      if (localApiKey) {
+        if (!/^[\x21-\x7e]+$/.test(localApiKey)) {
+          throw new Error(
+            `${localContract!.keyEnvVar} must contain only printable ASCII characters with no whitespace`,
+          );
+        }
+        if (
+          !isAllowedLocalProviderBaseUrl(model.baseUrl, {
+            hosts: localContract!.hosts,
+            port: localContract!.port,
+          })
+        ) {
+          throw new WorkbenchLocalProviderBaseUrlError(
+            model.slug,
+            model.baseUrl,
+            "does not match the pinned local endpoint for authenticated requests",
+          );
+        }
+        return executeOpenAICompatibleTurn(request, io, {
+          authHeader: `Bearer ${localApiKey}`,
+        });
+      }
       return executeOpenAICompatibleTurn(request, io, {});
     }
     const apiKey = io.env.get(hostedContract.keyEnvVar);
@@ -195,8 +223,8 @@ function requestEffort(request: ProviderTurnRequest) {
 
 /**
  * Execute one OpenAI-compatible chat/completions turn. Shared by the local
- * provider path (no auth) and the hosted OpenAI path (bearer key). The caller
- * has already validated the base URL and provider.
+ * provider path (optional bearer key) and the hosted OpenAI path (bearer key).
+ * The caller has already validated the base URL and provider.
  */
 async function executeOpenAICompatibleTurn(
   request: ProviderTurnRequest,

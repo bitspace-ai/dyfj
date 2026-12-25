@@ -119,9 +119,13 @@ export class WorkbenchHostedProviderBaseUrlError extends DomainError {
 export class WorkbenchLocalProviderBaseUrlError extends DomainError {
   public readonly slug: string;
   public readonly baseUrl: string;
-  constructor(slug: string, baseUrl: string) {
+  constructor(
+    slug: string,
+    baseUrl: string,
+    detail = "is not loopback-only",
+  ) {
     super(
-      `Local provider baseUrl is not loopback-only for ${errorField(slug)}`,
+      `Local provider baseUrl ${detail} for ${errorField(slug)}`,
     );
     this.slug = slug;
     this.baseUrl = baseUrl;

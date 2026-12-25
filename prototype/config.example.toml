@@ -243,6 +243,7 @@ level = "strict"
 # GEMINI_API_KEY        = "op://<vault>/<item>/credential"
 # XAI_API_KEY           = "op://<vault>/<item>/credential"
 # TYPESAFE_API_KEY      = "op://<vault>/<item>/credential"
+# OMLX_API_KEY          = "op://<vault>/<item>/credential"
 # DYFJ_MEMORY_MCP_TOKEN = "op://<vault>/<item>/credential"
 # DOLT_PASSWORD         = "op://<vault>/<item>/credential"
 

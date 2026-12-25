@@ -11,6 +11,20 @@ README are tracked separately in its Revision history section.
 
 ### Added
 
+- **Optional bearer authentication for local oMLX (BIT-1114).** Declared
+  `OMLX_API_KEY` as an engine secret pointer (resolvable via
+  `[secrets.pointers]` in `~/.dyfj/config.toml` or the environment) and added
+  `openAILocalProviderKeyContracts` in the OpenAI-compatible adapter mapping
+  `"omlx"` to `OMLX_API_KEY` on parsed hostnames `localhost` and `127.0.0.1`
+  with effective port `8000`. When `OMLX_API_KEY` is non-empty after trimming,
+  turns for rows with `provider: "omlx"` require the trimmed key to contain
+  only printable ASCII characters without whitespace (throwing a value-free
+  error otherwise), require an `http:` base URL targeting `localhost:8000` or
+  `127.0.0.1:8000` with no `@` in the authority and no `?` or `#` delimiters
+  (failing closed with `WorkbenchLocalProviderBaseUrlError` otherwise), and
+  send `Authorization: Bearer <trimmed>`. When unset or blank after trimming,
+  no `Authorization` header is sent. Rows with other local providers (`mlx-lm`,
+  `ollama`, `llama-cpp`) do not read `OMLX_API_KEY`.
 - **Approve a single SSH branch push (BIT-1091).** Native and bridged
   loopback turns can use `remote_git` to push the checked-out branch at
   its exact HEAD to the same branch name. Each push approval covers one remote,
